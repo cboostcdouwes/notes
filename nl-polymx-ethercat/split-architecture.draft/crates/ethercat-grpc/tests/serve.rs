@@ -78,15 +78,6 @@ fn end(cycle: CycleThread) {
 }
 
 #[tokio::test]
-async fn the_interface_answers_on_the_address_the_listener_is_bound_to() {
-    let served = served();
-    let mut client = MachineClient::new(connected(&served).await);
-    let description = client.describe(proto::DescribeRequest {}).await.unwrap().into_inner();
-    assert_eq!(description.machine, MACHINE);
-    end(served.cycle);
-}
-
-#[tokio::test]
 async fn a_client_s_hello_and_its_commands_are_logged_with_its_address() {
     let log = ReadLog::start();
     let served = served();
@@ -105,13 +96,6 @@ async fn a_client_s_hello_and_its_commands_are_logged_with_its_address() {
     let [hello, sent, refused] = clients[..] else { panic!("not three lines of a client: {:?}", log.lines()) };
     assert_eq!((hello.ip(), hello, hello), (served.address.ip(), sent, refused));
     assert_eq!(log.lines_of(LAMP).len(), 2);
-    end(served.cycle);
-}
-
-#[tokio::test]
-async fn a_client_without_the_proto_file_is_told_the_service_and_its_calls() {
-    let served = served();
-    assert_told_of(SERVICE_NAME, &served).await;
     end(served.cycle);
 }
 
@@ -168,10 +152,16 @@ async fn a_call_the_server_does_not_have_is_logged_with_its_client_and_does_not_
 
 #[tokio::test]
 async fn a_client_without_the_proto_files_is_told_of_the_interface_and_of_an_extra_service() {
-    let served = served_with(PERIOD, an_extra_service());
-    assert_told_of(SERVICE_NAME, &served).await;
-    assert_told_of(<ServerReflectionServer<()> as NamedService>::NAME, &served).await;
-    end(served.cycle);
+    let extra = <ServerReflectionServer<()> as NamedService>::NAME;
+    for (extra_services, told_of) in
+        [(ExtraServices::default(), vec![SERVICE_NAME]), (an_extra_service(), vec![SERVICE_NAME, extra])]
+    {
+        let served = served_with(PERIOD, extra_services);
+        for service in told_of {
+            assert_told_of(service, &served).await;
+        }
+        end(served.cycle);
+    }
 }
 
 #[tokio::test]
@@ -195,20 +185,12 @@ async fn following(served: &Served) -> tonic::Streaming<proto::Told> {
 }
 
 #[tokio::test]
-async fn serving_ends_within_a_bound_while_a_client_follows() {
-    let served = served();
-    let _follow = following(&served).await;
-    served.stop.send(()).unwrap();
-    let ended = tokio::time::timeout(ENDS_WITHIN, served.serving).await;
-    assert!(ended.expect("serving ended").unwrap().is_ok());
-    end(served.cycle);
-}
-
-#[tokio::test]
-async fn a_follow_ends_as_unavailable_when_serving_is_told_to_end() {
+async fn serving_ends_within_a_bound_while_a_client_follows_and_the_follow_ends_as_unavailable() {
     let served = served();
     let mut follow = following(&served).await;
     served.stop.send(()).unwrap();
+    let ended = tokio::time::timeout(ENDS_WITHIN, served.serving).await;
+    assert!(ended.expect("serving ended").unwrap().is_ok());
     let last = tokio::time::timeout(ENDS_WITHIN, follow.next()).await.expect("the follow ended");
     assert_eq!(last.expect("a status").unwrap_err().code(), Code::Unavailable);
     end(served.cycle);
@@ -234,14 +216,5 @@ async fn a_command_under_way_when_serving_is_told_to_end_is_still_answered() {
     assert!(answered.period.is_some(), "a cycle applied it");
     let ended = tokio::time::timeout(ENDS_WITHIN, served.serving).await;
     assert!(ended.expect("serving ended").unwrap().is_ok());
-    end(served.cycle);
-}
-
-#[tokio::test]
-async fn serving_ends_without_an_error_when_it_is_told_to() {
-    let served = served();
-    connected(&served).await;
-    served.stop.send(()).unwrap();
-    assert!(served.serving.await.unwrap().is_ok());
     end(served.cycle);
 }

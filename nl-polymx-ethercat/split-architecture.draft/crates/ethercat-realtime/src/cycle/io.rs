@@ -436,17 +436,6 @@ impl Io {
         core.control.ask_for_start_state(core.running);
     }
 
-    /// Where `command` would have the axis's move end, in the axis's unit: for an `on_command`
-    /// function that holds an axis to positions, whichever way the move is sent. The position
-    /// of a move to one; for a move by a distance, that far from where the axis's last move
-    /// ends, or from where the axis stands where it has no such end. `None` for a command that
-    /// is no such move, and for an end that is no finite number, which the cycle rejects. An
-    /// `on_command` function is asked before the cycle looks whether the axis accepts a move by a
-    /// distance at all.
-    pub fn move_end(&self, axis: Axis, command: AxisCommand) -> Option<f64> {
-        self.core.borrow().targets[usize::from(axis.0)].axis.as_ref()?.move_end(command)
-    }
-
     /// The target's value, and whether it is known: its own state, or carried by this period's
     /// exchange.
     pub(super) fn value(&self, target: TargetId) -> (Value, bool) {

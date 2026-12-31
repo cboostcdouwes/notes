@@ -62,46 +62,35 @@ pub struct Arguments {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use rstest::rstest;
 
-    fn given(arguments: &[&str]) -> Result<Arguments, clap::Error> {
-        Arguments::try_parse_from(["server", "machine.toml"].iter().chain(arguments))
-    }
-
-    #[test]
-    fn a_server_runs_on_an_interface_or_on_the_simulated_ring_and_never_on_both() {
-        assert_eq!(given(&["--interface", "eth0"]).unwrap().interface.as_deref(), Some("eth0"));
-        assert!(given(&["--sim"]).unwrap().sim);
-        assert!(given(&["--sim", "--interface", "eth0"]).is_err());
-    }
-
-    #[test]
-    fn without_a_ring_only_a_check_is_taken() {
-        assert!(given(&[]).is_err());
-        assert!(given(&["--check"]).unwrap().check);
-    }
-
-    #[cfg(feature = "describe")]
-    #[test]
-    fn a_description_is_asked_for_without_a_ring_and_not_together_with_a_check() {
-        assert!(given(&["--describe"]).unwrap().describe);
-        assert!(given(&["--describe", "--check"]).is_err());
-    }
-
-    #[test]
-    fn a_priority_outside_what_the_scheduler_has_is_refused() {
-        assert_eq!(given(&["--sim", "--priority", "80"]).unwrap().priority, Some(80));
-        for outside in ["0", "100"] {
-            assert!(given(&["--sim", "--priority", outside]).is_err(), "{outside}");
+    #[rstest]
+    #[case::a_ring("machine.toml --interface eth0")]
+    #[case::the_simulated_ring("machine.toml --sim")]
+    #[case::a_check_without_a_ring("machine.toml --check")]
+    #[cfg_attr(feature = "describe", case::a_description_without_a_ring("machine.toml --describe"))]
+    #[case::the_lowest_priority("machine.toml --sim --priority 1")]
+    #[case::the_highest_priority("machine.toml --sim --priority 99")]
+    #[case::an_address("machine.toml --sim --address 0.0.0.0:50051")]
+    fn a_server_takes(#[case] arguments: &str) {
+        if let Err(error) = given(arguments) {
+            panic!("{error}");
         }
     }
 
-    #[test]
-    fn an_address_that_is_none_is_refused() {
-        assert!(given(&["--sim", "--address", "nowhere"]).is_err());
+    #[rstest]
+    #[case::no_machine_file("--sim")]
+    #[case::neither_a_ring_nor_a_simulated_one("machine.toml")]
+    #[case::a_ring_and_a_simulated_one("machine.toml --sim --interface eth0")]
+    #[cfg_attr(feature = "describe", case::a_description_and_a_check("machine.toml --describe --check"))]
+    #[case::a_priority_below_the_lowest("machine.toml --sim --priority 0")]
+    #[case::a_priority_above_the_highest("machine.toml --sim --priority 100")]
+    #[case::an_address_that_is_none("machine.toml --sim --address nowhere")]
+    fn a_server_refuses(#[case] arguments: &str) {
+        assert!(given(arguments).is_err());
     }
 
-    #[test]
-    fn the_machine_file_has_to_be_named() {
-        assert!(Arguments::try_parse_from(["server", "--sim"]).is_err());
+    fn given(arguments: &str) -> Result<Arguments, clap::Error> {
+        Arguments::try_parse_from(["server"].into_iter().chain(arguments.split(' ')))
     }
 }

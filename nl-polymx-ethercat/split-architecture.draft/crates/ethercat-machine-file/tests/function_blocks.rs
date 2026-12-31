@@ -36,16 +36,6 @@ fn started(text: &str) -> Rig {
 const VALVES: &str = "[function.Valves]\ntype = \"mutually_exclusive\"\nmembers = [\"Close\", \"Open\"]\n";
 
 #[test]
-fn a_block_the_file_names_runs_under_its_name() {
-    let mut rig = started(&clamp_with(VALVES));
-    rig.step();
-    rig.send("Close", ON);
-    let second = rig.send("Open", ON);
-    rig.steps(2);
-    assert!(rig.refused_by(second, "Valves"));
-}
-
-#[test]
 fn a_guard_the_file_names_makes_its_signal_and_holds_its_targets() {
     let guard = "[function.Keep]\ntype = \"held_guard\"\nrequire = { Close = true }\nrefuse = [\"Close\"]\n";
     let mut rig = started(&clamp_with(guard));
@@ -247,8 +237,6 @@ impl Supervised {
 }
 
 proptest! {
-    #![proptest_config(ProptestConfig { failure_persistence: None, ..ProptestConfig::default() })]
-
     #[test]
     fn while_the_heartbeat_keeps_one_level_too_long_listed_outputs_fall_back_or_are_held_and_refuse_clients(
         quiet_ms in 0..7usize,

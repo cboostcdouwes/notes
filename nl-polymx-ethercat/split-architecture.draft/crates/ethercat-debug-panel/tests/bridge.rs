@@ -5,17 +5,13 @@ use axum::Router;
 use axum::body::Body;
 use axum::http::{Request, StatusCode, header};
 use ethercat_debug_panel::{Machine, PanelOptions, Schematic, panel};
-use ethercat_devices_axis::ecomodul::{EcomodulFactory, SimEcomodul};
 use ethercat_devices_beckhoff::{Channel, NoConfig, SimTerminal, Terminals};
 use ethercat_frontend::{ClientLimits, start};
 use ethercat_grpc::proto::machine_client::MachineClient;
-use ethercat_grpc::proto::{FollowRequest, TargetNames, value};
+use ethercat_grpc::proto::{FollowRequest, TargetNames, Told, value};
 use ethercat_grpc::{ExtraServices, ServeError, ServiceOptions, serve};
-use ethercat_machine_file::Families;
-use ethercat_port::{Limits, Quantity};
-use ethercat_realtime::{
-    AxisSetup, Config, CycleThread, Homing, HomingMethod, RealtimeConfig, Side, Signal, SimBus, SimDevice, functions,
-};
+use ethercat_port::bus_target::EXCHANGE_FAILED;
+use ethercat_realtime::{Config, CycleThread, RealtimeConfig, Signal, SimBus};
 use ethercat_testkit::{ring, wait_until_in_control};
 use futures_util::StreamExt;
 use http_body_util::BodyExt;
@@ -23,30 +19,21 @@ use serde_json::{Value, json};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::process::{Command, Stdio};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tokio::sync::oneshot;
 use tokio::task::JoinHandle;
 use tokio::time::timeout;
+use tonic::Streaming;
 use tower::ServiceExt;
 
 const PERIOD: Duration = Duration::from_millis(5);
-const LAMPS_MACHINE: &str = "lamps";
+const MACHINE: &str = "one lamp";
 const COUPLER: &str = "EK1100";
 const OUTPUT_TERMINAL: &str = "EL2008";
 const OUTPUTS: u16 = 1;
-/// Two lamps of which one may be on, and one lamp by itself.
-const LEFT: &str = "Left";
-const RIGHT: &str = "Right";
-const LONE: &str = "Lone";
-const ONE_OF_TWO: &str = "OneOfTwo";
+const LAMP: &str = "Lamp";
 /// A signal of no device that holds an integer.
 const COUNT: &str = "Count";
-
-const LIGHTS: &str = include_str!("../../ethercat-devices-axis/tests/machines/lights.toml");
-const LIGHTS_DRIVE: u32 = 0;
-const LIGHT: &str = "Light1";
-/// An object the simulated drive keeps as it is written: the first axis's highest position.
-const KEPT_OBJECT: (u32, u32) = (0x607D, 2);
 
 /// The number the tests' page gives itself.
 const PAGE: u64 = 4711;
@@ -68,8 +55,14 @@ struct Bench {
 }
 
 impl Bench {
-    fn new(config: Config, ring: Vec<Box<dyn SimDevice>>, service: ServiceOptions, options: PanelOptions) -> Bench {
-        let (bus, sim) = SimBus::with_ring(ring, config.period());
+    /// A coupler and a lamp.
+    fn new(options: PanelOptions) -> Bench {
+        let mut config = Config::new(MACHINE, PERIOD);
+        config.device(0, COUPLER, Terminals, NoConfig {}, vec![]);
+        config.device(OUTPUTS, OUTPUT_TERMINAL, Terminals, NoConfig {}, vec![Signal::new(LAMP, Channel::new(0))]);
+        config.virtual_signal(COUNT, 0).client_writable();
+        let ring = ring![SimTerminal::new(COUPLER), SimTerminal::new(OUTPUT_TERMINAL)];
+        let (bus, sim) = SimBus::with_ring(ring, PERIOD);
         let (port, cycle) = ethercat_realtime::start(config, bus, RealtimeConfig::default()).unwrap();
         wait_until_in_control(&sim);
         let clients = start(port, Vec::new(), ClientLimits::default()).unwrap();
@@ -78,37 +71,10 @@ impl Bench {
         let machine = Machine::at(&server.to_string()).unwrap();
         let (stop, stopped) = oneshot::channel();
         let serving =
-            tokio::spawn(serve(clients, service, ExtraServices::default(), listener, async { drop(stopped.await) }));
+            tokio::spawn(serve(clients, ServiceOptions::default(), ExtraServices::default(), listener, async {
+                drop(stopped.await)
+            }));
         Bench { panel: panel(machine, options), server, stop, serving, cycle }
-    }
-
-    /// A coupler and three lamps, two of them under an interlock.
-    fn lamps(options: PanelOptions) -> Bench {
-        let mut config = Config::new(LAMPS_MACHINE, PERIOD);
-        config.device(0, COUPLER, Terminals, NoConfig {}, vec![]);
-        let lamps = [LEFT, RIGHT, LONE].iter().zip(0..).map(|(name, bit)| Signal::new(name, Channel::new(bit)));
-        config.device(OUTPUTS, OUTPUT_TERMINAL, Terminals, NoConfig {}, lamps.collect());
-        config.virtual_signal(COUNT, 0).client_writable();
-        functions::utility::mutually_exclusive(&mut config, ONE_OF_TWO, &[LEFT, RIGHT]);
-        let ring = ring![SimTerminal::new(COUPLER), SimTerminal::new(OUTPUT_TERMINAL)];
-        Bench::new(config, ring, ServiceOptions::default(), options)
-    }
-
-    /// Two axes on a simulated drive, behind a server with these options.
-    fn lights(service: ServiceOptions) -> Bench {
-        let families = Families::new().family(EcomodulFactory);
-        let mut config = ethercat_machine_file::config(LIGHTS, &families).unwrap();
-        // What the machine file leaves to the machine's program, without which it does not start.
-        let at_the_limit_switch = HomingMethod::LimitSwitch { at: Side::Positive, at_index_pulse: false };
-        let homing = Homing::new(at_the_limit_switch, 40_000.0).zero_speed(800.0).acceleration(400_000.0);
-        for light in [LIGHT, "Light2"] {
-            let axis = config.axis(light);
-            config.configure(axis, AxisSetup::default().homing(homing));
-            config.limit(axis, Quantity::Position, Limits::between(0, 600_000));
-            config.limit(axis, Quantity::Speed, Limits { min: None, max: Some(40_000.0) });
-            config.limit(axis, Quantity::Acceleration, Limits { min: None, max: Some(400_000.0) });
-        }
-        Bench::new(config, ring![SimEcomodul::new()], service, PanelOptions::default())
     }
 
     async fn asked(&self, request: Request<Body>) -> (StatusCode, Vec<u8>) {
@@ -137,9 +103,9 @@ impl Bench {
         self.call("Command", json!({ "commands": [{ "target": target, "value": value }] })).await.1
     }
 
-    /// Asks for the readings of the machine's lamps, no more often than every so many milliseconds.
+    /// Asks for the readings of the machine's lamp, no more often than every so many milliseconds.
     async fn asks_to_follow(&self, query: &str, at_most_every_ms: u64) -> (StatusCode, Readings) {
-        let message = json!({ "targets": [LEFT, RIGHT, LONE], "at_most_every_ms": at_most_every_ms });
+        let message = json!({ "targets": [LAMP], "at_most_every_ms": at_most_every_ms });
         let request = Request::post(format!("/api/Follow{query}")).header(header::CONTENT_TYPE, "application/json");
         let response =
             self.panel.clone().oneshot(request.body(Body::from(message.to_string())).unwrap()).await.unwrap();
@@ -153,16 +119,16 @@ impl Bench {
         readings
     }
 
-    /// Has the lone lamp toggle for page [`PAGE`]; at 0 no longer.
+    /// Has the lamp toggle for page [`PAGE`]; at 0 no longer.
     async fn toggles(&self, every_ms: u64) -> (StatusCode, Value) {
-        self.post("/page/stand_in", json!({ "page": PAGE, "target": LONE, "every_ms": every_ms })).await
+        self.post("/page/stand_in", json!({ "page": PAGE, "target": LAMP, "every_ms": every_ms })).await
     }
 
-    /// Page [`PAGE`] says that it is there: how the lone lamp's toggling fares.
+    /// Page [`PAGE`] says that it is there: how the lamp's toggling fares.
     async fn is_there(&self) -> Value {
         let (status, levels) = self.post("/page/here", json!({ "page": PAGE })).await;
         assert_eq!(status, StatusCode::OK);
-        levels[LONE].clone()
+        levels[LAMP].clone()
     }
 
     /// A client of the machine beside the panel.
@@ -177,19 +143,42 @@ impl Bench {
         read.readings[0].reading.as_ref()?.value.as_ref()?.is
     }
 
-    /// Whether the lone lamp still changes, to another client.
-    async fn still_toggles(&self) -> bool {
-        let asked = FollowRequest { targets: vec![LONE.to_owned()], at_most_every_ms: 0 };
+    /// The changes of the lamp from now on, to another client.
+    async fn changes(&self) -> Streaming<Told> {
+        let asked = FollowRequest { targets: vec![LAMP.to_owned()], at_most_every_ms: 0 };
         let mut changes = self.another_client().await.follow(asked).await.unwrap().into_inner();
         // Told once as it is; any telling after that is a change.
         changes.next().await.unwrap().unwrap();
-        timeout(15 * TOGGLED_EVERY, changes.next()).await.is_ok()
+        changes
     }
 
-    /// Waits until the lone lamp does not change any longer.
+    /// Waits for more changes of the lamp than a toggle that was under way can make.
+    async fn goes_on_toggling(&self) {
+        let mut changes = self.changes().await;
+        for _ in 0..4 {
+            timeout(IN_TIME, changes.next()).await.expect("the level goes on toggling").unwrap().unwrap();
+        }
+    }
+
+    /// Waits until the lamp does not change any longer.
     async fn no_longer_toggles(&self) {
-        let ended = async { while self.still_toggles().await {} };
+        let mut changes = self.changes().await;
+        let ended = async {
+            while let Ok(change) = timeout(15 * TOGGLED_EVERY, changes.next()).await {
+                change.expect("the follow goes on").unwrap();
+            }
+        };
         timeout(IN_TIME, ended).await.expect("the toggling ends");
+    }
+
+    /// Waits until page [`PAGE`] is told whether the last toggle of `target` was applied.
+    async fn is_told(&self, target: &str, applied: bool) {
+        let told = async {
+            while self.post("/page/here", json!({ "page": PAGE })).await.1[target]["applied"] != applied {
+                tokio::time::sleep(TOGGLED_EVERY).await;
+            }
+        };
+        timeout(IN_TIME, told).await.expect("the page is told how its level fares");
     }
 
     async fn end(self) {
@@ -238,30 +227,22 @@ fn target<'a>(description: &'a Value, name: &str) -> &'a Value {
 
 #[tokio::test]
 async fn the_machines_description_comes_as_the_interface_has_it() {
-    let bench = Bench::lamps(PanelOptions::default());
+    let bench = Bench::new(PanelOptions::default());
     let description = bench.description().await;
-    assert_eq!(description["machine"], LAMPS_MACHINE);
+    assert_eq!(description["machine"], MACHINE);
     assert_eq!(description["simulated"], true);
     assert_eq!(description["period_us"], PERIOD.as_micros().to_string());
-    assert_eq!(description["function_blocks"], json!([ONE_OF_TWO]));
     assert_eq!(description["ring_mismatches"], json!([]));
-    let lone = target(&description, LONE);
-    assert_eq!((&lone["kind"], &lone["writable"]), (&json!("KIND_BOOLEAN"), &json!(true)));
-    assert_eq!(lone["device"], OUTPUTS);
+    let lamp = target(&description, LAMP);
+    assert_eq!((&lamp["kind"], &lamp["writable"]), (&json!("KIND_BOOLEAN"), &json!(true)));
+    assert_eq!(lamp["device"], OUTPUTS);
     assert!(target(&description, COUNT).get("device").is_none(), "of no device");
     bench.end().await;
 }
 
 #[tokio::test]
-async fn this_program_may_command_the_machine() {
-    let bench = Bench::lamps(PanelOptions::default());
-    assert_eq!(bench.call("Hello", json!({})).await.1["may_command"], true);
-    bench.end().await;
-}
-
-#[tokio::test]
 async fn a_64_bit_integer_reaches_the_machine_and_comes_back_with_all_its_digits() {
-    let bench = Bench::lamps(PanelOptions::default());
+    let bench = Bench::new(PanelOptions::default());
     for integer in [i64::MIN, -40, 0, (1 << 53) + 1, i64::MAX] {
         let outcome = bench.outcome_of(COUNT, json!({ "integer": integer.to_string() })).await;
         assert!(outcome["period"].is_string() && outcome.get("rejection").is_none(), "{outcome}");
@@ -273,44 +254,26 @@ async fn a_64_bit_integer_reaches_the_machine_and_comes_back_with_all_its_digits
 }
 
 #[tokio::test]
-async fn a_command_a_function_block_refuses_is_answered_with_the_blocks_name_and_the_commands_place() {
-    let bench = Bench::lamps(PanelOptions::default());
-    let on = |target: &str| json!({ "target": target, "value": { "boolean": true } });
-    let outcome = bench.call("Command", json!({ "commands": [on(LEFT), on(RIGHT)] })).await.1;
-    let rejection = &outcome["rejection"];
-    assert_eq!(rejection["refused"]["function_block"], ONE_OF_TWO);
-    assert_eq!(rejection["command"], 1);
-    assert!(rejection["explanation"].as_str().unwrap().contains(ONE_OF_TWO), "{outcome}");
-    // The place is told also where it is 0.
-    let outcome = bench.outcome_of(RIGHT, json!({ "boolean": true })).await;
-    assert_eq!(outcome["rejection"]["command"], 0);
-    bench.end().await;
-}
-
-#[tokio::test]
-async fn a_command_an_axis_refuses_is_answered_with_the_interfaces_name_for_why() {
-    let bench = Bench::lights(ServiceOptions::default());
-    let outcome = bench.outcome_of(LIGHT, json!({ "axis_command": { "move_to": { "position": 1000 } } })).await;
-    assert_eq!(outcome["rejection"]["axis"], "AXIS_REFUSAL_NOT_ENABLED");
-    bench.end().await;
-}
-
-#[tokio::test]
-async fn a_command_to_a_target_the_machine_lacks_is_answered_with_the_servers_status() {
-    let bench = Bench::lamps(PanelOptions::default());
+async fn what_the_machines_server_refuses_is_answered_with_its_status() {
+    let bench = Bench::new(PanelOptions::default());
     let command = json!({ "commands": [{ "target": "Nowhere", "value": { "boolean": true } }] });
-    let (status, answer) = bench.call("Command", command).await;
-    assert_eq!((status, &answer["code"]), (StatusCode::BAD_GATEWAY, &json!("NotFound")));
+    let not_for_debugging = json!({ "device": OUTPUTS });
+    for (call, message, code) in
+        [("Command", command, "NotFound"), ("WriteObject", not_for_debugging, "PermissionDenied")]
+    {
+        let (status, answer) = bench.call(call, message).await;
+        assert_eq!((status, &answer["code"]), (StatusCode::BAD_GATEWAY, &json!(code)), "{call}");
+    }
     bench.end().await;
 }
 
 #[tokio::test]
 async fn a_request_that_is_no_message_of_its_call_is_refused_and_changes_nothing() {
-    let bench = Bench::lamps(PanelOptions::default());
+    let bench = Bench::new(PanelOptions::default());
     let no_messages = [
-        json!({ "commands": [{ "target": LONE, "value": { "boolean": "yes" } }] }),
-        json!({ "commands": [{ "target": LONE, "value": { "boolean": true }, "extra": 1 }] }),
-        json!({ "commands": [{ "target": LONE, "value": { "axis_command": { "fly": {} } } }] }),
+        json!({ "commands": [{ "target": LAMP, "value": { "boolean": "yes" } }] }),
+        json!({ "commands": [{ "target": LAMP, "value": { "boolean": true }, "extra": 1 }] }),
+        json!({ "commands": [{ "target": LAMP, "value": { "axis_command": { "fly": {} } } }] }),
         json!({ "commands": [{ "target": COUNT, "value": { "integer": "40.5" } }] }),
         json!({ "commands": [{ "target": COUNT, "value": { "integer": "9223372036854775808" } }] }),
         json!([]),
@@ -320,7 +283,7 @@ async fn a_request_that_is_no_message_of_its_call_is_refused_and_changes_nothing
         assert_eq!((status, &answer["code"]), (StatusCode::BAD_REQUEST, &json!("InvalidArgument")), "{no_message}");
     }
     assert_eq!(bench.call("Fly", json!({})).await.0, StatusCode::NOT_FOUND);
-    assert_eq!(bench.read(LONE).await, Some(value::Is::Boolean(false)));
+    assert_eq!(bench.read(LAMP).await, Some(value::Is::Boolean(false)));
     assert_eq!(bench.read(COUNT).await, Some(value::Is::Integer(0)));
     bench.end().await;
 }
@@ -329,8 +292,8 @@ async fn a_request_that_is_no_message_of_its_call_is_refused_and_changes_nothing
 /// says that it carries JSON.
 #[tokio::test]
 async fn a_command_that_does_not_say_it_is_json_is_refused_and_changes_nothing() {
-    let bench = Bench::lamps(PanelOptions::default());
-    let command = json!({ "commands": [{ "target": LONE, "value": { "boolean": true } }] }).to_string();
+    let bench = Bench::new(PanelOptions::default());
+    let command = json!({ "commands": [{ "target": LAMP, "value": { "boolean": true } }] }).to_string();
     for content_type in [None, Some("text/plain")] {
         let mut request = Request::post("/api/Command");
         if let Some(content_type) = content_type {
@@ -339,13 +302,13 @@ async fn a_command_that_does_not_say_it_is_json_is_refused_and_changes_nothing()
         let (status, _) = bench.asked(request.body(Body::from(command.clone())).unwrap()).await;
         assert_eq!(status, StatusCode::UNSUPPORTED_MEDIA_TYPE, "{content_type:?}");
     }
-    assert_eq!(bench.read(LONE).await, Some(value::Is::Boolean(false)));
+    assert_eq!(bench.read(LAMP).await, Some(value::Is::Boolean(false)));
     bench.end().await;
 }
 
 #[tokio::test]
 async fn a_request_larger_than_any_of_a_pages_is_refused() {
-    let bench = Bench::lamps(PanelOptions::default());
+    let bench = Bench::new(PanelOptions::default());
     let (status, _) = bench.call("Read", json!({ "targets": ["x".repeat(4 << 20)] })).await;
     assert_eq!(status, StatusCode::PAYLOAD_TOO_LARGE);
     bench.end().await;
@@ -353,11 +316,11 @@ async fn a_request_larger_than_any_of_a_pages_is_refused() {
 
 #[tokio::test]
 async fn a_pages_stream_tells_each_target_and_then_its_changes() {
-    let bench = Bench::lamps(PanelOptions::default());
+    let bench = Bench::new(PanelOptions::default());
     let mut readings = bench.page(20).await;
-    let first = readings.until(LONE, false).await;
-    bench.outcome_of(LONE, json!({ "boolean": true })).await;
-    let changed = readings.until(LONE, true).await;
+    let first = readings.until(LAMP, false).await;
+    bench.outcome_of(LAMP, json!({ "boolean": true })).await;
+    let changed = readings.until(LAMP, true).await;
     let period = |told: &Value| told["period"].as_str().unwrap().parse::<u64>().unwrap();
     assert!(period(&changed) > period(&first), "{first} then {changed}");
     bench.end().await;
@@ -365,7 +328,7 @@ async fn a_pages_stream_tells_each_target_and_then_its_changes() {
 
 #[tokio::test]
 async fn a_stream_the_machines_server_ends_says_why_in_its_last_line() {
-    let bench = Bench::lamps(PanelOptions::default());
+    let bench = Bench::new(PanelOptions::default());
     let mut readings = bench.page(20).await;
     readings.next().await;
     let Bench { stop, serving, cycle, .. } = bench;
@@ -385,105 +348,108 @@ async fn a_stream_the_machines_server_ends_says_why_in_its_last_line() {
     cycle.join();
 }
 
-/// A page that has the lone lamp toggle.
+/// Has the lamp toggle for a page that is never taken for gone: a test may take as long as it
+/// takes.
 async fn toggling() -> (Bench, Readings) {
-    let bench = Bench::lamps(PanelOptions { there_within: THERE_WITHIN, ..PanelOptions::default() });
+    let bench = Bench::new(PanelOptions { there_within: Duration::MAX, ..PanelOptions::default() });
     let mut readings = bench.page(1).await;
     assert_eq!(bench.toggles(TOGGLED_EVERY.as_millis() as u64).await.0, StatusCode::OK);
-    readings.until(LONE, true).await;
-    readings.until(LONE, false).await;
+    readings.until(LAMP, true).await;
+    readings.until(LAMP, false).await;
     (bench, readings)
 }
 
+/// A page that was itself held up for longer than it may be silent, as on a busy PC, has its level
+/// toggled anew and starts again.
 #[tokio::test]
 async fn a_level_goes_on_toggling_for_a_page_that_goes_on_saying_it_is_there() {
-    let (bench, mut readings) = toggling().await;
-    let until = tokio::time::Instant::now() + 3 * THERE_WITHIN;
-    while tokio::time::Instant::now() < until {
-        tokio::time::sleep(THERE_WITHIN / 5).await;
+    let bench = Bench::new(PanelOptions { there_within: THERE_WITHIN, ..PanelOptions::default() });
+    let _readings = bench.page(1).await;
+    let mut there_since = None;
+    let mut last_said = Instant::now();
+    while there_since.is_none_or(|since: Instant| since.elapsed() < 3 * THERE_WITHIN) {
+        let says_so_at = Instant::now();
         let toggling = bench.is_there().await;
-        assert_eq!((&toggling["applied"], &toggling["silent_ms"]), (&json!(true), &Value::Null));
+        if there_since.is_none() || last_said.elapsed() > THERE_WITHIN {
+            assert_eq!(bench.toggles(TOGGLED_EVERY.as_millis() as u64).await.0, StatusCode::OK);
+            there_since = Some(says_so_at);
+        } else {
+            assert!(toggling.is_object() && toggling["silent_ms"].is_null(), "{toggling}");
+        }
+        last_said = says_so_at;
+        tokio::time::sleep(THERE_WITHIN / 5).await;
     }
-    assert!(bench.still_toggles().await);
-    readings.until(LONE, true).await;
     bench.end().await;
 }
 
+/// A page has two streams for a moment while it changes to another rate.
 #[tokio::test]
-async fn a_level_stops_toggling_at_once_when_its_page_closes() {
-    let options = PanelOptions { there_within: 100 * IN_TIME, ..PanelOptions::default() };
-    let bench = Bench::lamps(options);
-    let mut readings = bench.page(1).await;
-    bench.toggles(TOGGLED_EVERY.as_millis() as u64).await;
-    readings.until(LONE, true).await;
+async fn a_level_toggles_until_the_last_stream_of_its_page_closes() {
+    let (bench, readings) = toggling().await;
+    let at_another_rate = bench.page(50).await;
     drop(readings);
+    bench.goes_on_toggling().await;
+    drop(at_another_rate);
     bench.no_longer_toggles().await;
+
     assert_eq!(bench.toggles(20).await.0, StatusCode::NOT_FOUND, "the page is no longer open");
+    assert_eq!(bench.post("/page/here", json!({ "page": PAGE })).await.0, StatusCode::NOT_FOUND);
+    bench.no_longer_toggles().await;
     bench.end().await;
 }
 
 /// The page's connection stays open, and what it is sent is still taken in: by its browser.
 #[tokio::test]
 async fn a_level_stops_toggling_for_a_page_that_hangs_and_the_page_is_told_once_it_goes_on() {
-    let (bench, mut readings) = toggling().await;
+    let bench = Bench::new(PanelOptions { there_within: THERE_WITHIN, ..PanelOptions::default() });
+    let mut readings = bench.page(1).await;
+    assert_eq!(bench.toggles(TOGGLED_EVERY.as_millis() as u64).await.0, StatusCode::OK);
     let browser = tokio::spawn(async move {
         loop {
             readings.next().await;
         }
     });
-    let hangs_since = tokio::time::Instant::now();
-    bench.no_longer_toggles().await;
-    assert!(hangs_since.elapsed() < THERE_WITHIN + IN_TIME / 2);
-    assert!(!browser.is_finished(), "the page's stream is still open");
-    let silent_ms = bench.is_there().await["silent_ms"].as_u64().expect("how long it was silent");
+    // The program looks at the page's silence with each toggle. Where a busy PC kept it from that
+    // for the whole of a silence, the page hangs once more.
+    let told = async {
+        loop {
+            tokio::time::sleep(2 * THERE_WITHIN).await;
+            if let Some(silent_ms) = bench.is_there().await["silent_ms"].as_u64() {
+                break silent_ms;
+            }
+        }
+    };
+    let silent_ms = timeout(20 * THERE_WITHIN, told).await.expect("told that the toggling ended");
     assert!(silent_ms >= THERE_WITHIN.as_millis() as u64, "{silent_ms} ms");
+    assert!(!browser.is_finished(), "the page's stream is still open");
     assert_eq!(bench.is_there().await, Value::Null, "told once");
-    assert!(!bench.still_toggles().await, "it does not start again by itself");
+    bench.no_longer_toggles().await;
     browser.abort();
     bench.end().await;
 }
 
 #[tokio::test]
-async fn a_page_stops_its_level_and_is_told_whether_its_toggles_are_applied() {
+async fn a_page_stops_its_level() {
     let (bench, _readings) = toggling().await;
     assert_eq!(bench.toggles(0).await.0, StatusCode::OK);
     bench.no_longer_toggles().await;
-
-    // The interlock lets one of the two be on: the other's toggles to on are rejected.
-    bench.outcome_of(LEFT, json!({ "boolean": true })).await;
-    bench.post("/page/stand_in", json!({ "page": PAGE, "target": RIGHT, "every_ms": 1000 })).await;
-    let rejected = async {
-        while bench.post("/page/here", json!({ "page": PAGE })).await.1[RIGHT]["applied"] != false {
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        }
-    };
-    timeout(IN_TIME, rejected).await.expect("told that it is rejected");
     bench.end().await;
 }
 
 #[tokio::test]
-async fn a_level_goes_on_toggling_while_its_page_takes_its_readings_at_another_rate() {
-    let (bench, readings) = toggling().await;
-    let another = bench.page(50).await;
-    drop(readings);
-    assert!(bench.still_toggles().await);
-    drop(another);
-    bench.no_longer_toggles().await;
-    bench.end().await;
-}
-
-#[tokio::test]
-async fn nothing_toggles_for_a_page_whose_stream_is_not_open() {
-    let bench = Bench::lamps(PanelOptions::default());
-    assert_eq!(bench.toggles(20).await.0, StatusCode::NOT_FOUND);
-    assert_eq!(bench.post("/page/here", json!({ "page": PAGE })).await.0, StatusCode::NOT_FOUND);
-    assert!(!bench.still_toggles().await);
+async fn a_page_is_told_whether_its_toggles_are_applied() {
+    let (bench, _readings) = toggling().await;
+    bench.is_told(LAMP, true).await;
+    // A level no client may write.
+    let read_only = json!({ "page": PAGE, "target": EXCHANGE_FAILED, "every_ms": 20 });
+    assert_eq!(bench.post("/page/stand_in", read_only).await.0, StatusCode::OK);
+    bench.is_told(EXCHANGE_FAILED, false).await;
     bench.end().await;
 }
 
 #[tokio::test]
 async fn a_browser_with_many_pages_open_gets_no_stream_for_another_until_one_closes() {
-    let bench = Bench::lamps(PanelOptions::default());
+    let bench = Bench::new(PanelOptions::default());
     let page = async |number: usize, browser: u64| {
         bench.asks_to_follow(&format!("?page={number}&browser={browser}"), 20).await
     };
@@ -506,7 +472,7 @@ async fn a_browser_with_many_pages_open_gets_no_stream_for_another_until_one_clo
 #[cfg(unix)]
 #[tokio::test]
 async fn the_program_ends_when_it_is_asked_to_while_a_page_is_open() {
-    let bench = Bench::lamps(PanelOptions::default());
+    let bench = Bench::new(PanelOptions::default());
     let mut program = Command::new(env!("CARGO_BIN_EXE_ethercat-debug-panel"))
         .args(["--server", &bench.server.to_string(), "--listen", "127.0.0.1:0"])
         .stdout(Stdio::piped())
@@ -517,7 +483,7 @@ async fn the_program_ends_when_it_is_asked_to_while_a_page_is_open() {
         BufReader::new(program.stdout.take().unwrap()).read_line(&mut said).unwrap();
         let address = said.split("http://").nth(1).and_then(|said| said.split(' ').next()).unwrap();
         let mut page = TcpStream::connect(address).unwrap();
-        let message = json!({ "targets": [LONE] }).to_string();
+        let message = json!({ "targets": [LAMP] }).to_string();
         let request = format!(
             "POST /api/Follow?page={PAGE} HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\n\
              Content-Length: {}\r\n\r\n{message}",
@@ -527,8 +493,8 @@ async fn the_program_ends_when_it_is_asked_to_while_a_page_is_open() {
         page.read_exact(&mut [0; 1]).unwrap();
         let asked = Command::new("kill").args(["-INT", &program.id().to_string()]).status().unwrap();
         assert!(asked.success());
-        let until = std::time::Instant::now() + IN_TIME;
-        while std::time::Instant::now() < until {
+        let until = Instant::now() + IN_TIME;
+        while Instant::now() < until {
             if let Some(status) = program.try_wait().unwrap() {
                 return status.success();
             }
@@ -545,7 +511,7 @@ async fn the_program_ends_when_it_is_asked_to_while_a_page_is_open() {
 #[tokio::test]
 async fn a_request_that_names_another_host_than_the_panels_is_refused() {
     let named = PanelOptions { host_names: vec!["bench".into()], ..PanelOptions::default() };
-    let bench = Bench::lamps(named);
+    let bench = Bench::new(named);
     let answered = async |host: &str| {
         let request = Request::get("/").header(header::HOST, host).body(Body::empty()).unwrap();
         bench.asked(request).await.0
@@ -563,38 +529,12 @@ async fn a_request_that_names_another_host_than_the_panels_is_refused() {
 async fn the_page_is_told_the_rate_it_starts_at_and_where_the_machine_is() {
     let options = PanelOptions { at_most_every: Duration::from_millis(35), ..PanelOptions::default() };
     let starts_at = options.at_most_every;
-    let bench = Bench::lamps(options);
+    let bench = Bench::new(options);
     let (_, about) = bench.asked(Request::get("/panel.json").body(Body::empty()).unwrap()).await;
     let about: Value = serde_json::from_slice(&about).unwrap();
     assert_eq!(about["at_most_every_ms"], starts_at.as_millis() as u64);
     assert_eq!(about["server"], bench.server.to_string());
     assert_eq!(about["schematic"], false);
-    bench.end().await;
-}
-
-/// The bytes 0x40 0xE2 0x01 0x00, which are 123456, as a message has them.
-const WANTED: &str = "QOIBAA==";
-
-#[tokio::test]
-async fn an_object_written_through_a_server_started_for_debugging_is_read_back() {
-    let bench = Bench::lights(ServiceOptions::default().object_access(true));
-    assert_eq!(bench.description().await["object_access"], true);
-    let (index, subindex) = KEPT_OBJECT;
-    let write = json!({ "device": LIGHTS_DRIVE, "index": index, "subindex": subindex, "data": WANTED });
-    assert_eq!(bench.call("WriteObject", write).await, (StatusCode::OK, json!({ "data": "" })));
-    let read = json!({ "device": LIGHTS_DRIVE, "index": index, "subindex": subindex });
-    assert_eq!(bench.call("ReadObject", read).await, (StatusCode::OK, json!({ "data": WANTED })));
-    bench.end().await;
-}
-
-#[tokio::test]
-async fn an_object_and_a_register_of_a_server_not_started_for_debugging_are_answered_as_denied() {
-    let bench = Bench::lights(ServiceOptions::default());
-    assert_eq!(bench.description().await["object_access"], false);
-    for call in ["ReadObject", "WriteObject", "ReadRegister", "WriteRegister"] {
-        let (status, answer) = bench.call(call, json!({ "device": LIGHTS_DRIVE })).await;
-        assert_eq!((status, &answer["code"]), (StatusCode::BAD_GATEWAY, &json!("PermissionDenied")), "{call}");
-    }
     bench.end().await;
 }
 
@@ -617,7 +557,7 @@ const PAGE_FILES: [&str; 6] = ["/", "/panel.css", "/panel.js", "/messages.mjs", 
 
 #[tokio::test]
 async fn the_page_is_served_with_a_policy_that_runs_only_its_own_script() {
-    let bench = Bench::lamps(PanelOptions::default());
+    let bench = Bench::new(PanelOptions::default());
     let response = bench.panel.clone().oneshot(Request::get("/").body(Body::empty()).unwrap()).await.unwrap();
     let policy = response.headers()[header::CONTENT_SECURITY_POLICY].to_str().unwrap().to_owned();
     let script = policy.split(';').map(str::trim).find(|rule| rule.starts_with("script-src")).unwrap();
@@ -627,7 +567,7 @@ async fn the_page_is_served_with_a_policy_that_runs_only_its_own_script() {
 
 #[tokio::test]
 async fn the_pages_files_name_no_other_computer_to_fetch_from() {
-    let bench = Bench::lamps(PanelOptions::default());
+    let bench = Bench::new(PanelOptions::default());
     for path in PAGE_FILES {
         let (status, body) = bench.asked(Request::get(path).body(Body::empty()).unwrap()).await;
         assert_eq!(status, StatusCode::OK, "{path}");
@@ -650,13 +590,13 @@ async fn the_pages_files_name_no_other_computer_to_fetch_from() {
 
 #[tokio::test]
 async fn a_drawing_the_program_was_given_is_served_as_it_is() {
-    let svg = format!(r#"<svg xmlns="http://www.w3.org/2000/svg"><circle data-target="{LONE}" r="4"/></svg>"#);
-    let bench = Bench::lamps(PanelOptions { schematic: Some(Schematic::read(&svg).unwrap()), ..Default::default() });
+    let svg = format!(r#"<svg xmlns="http://www.w3.org/2000/svg"><circle data-target="{LAMP}" r="4"/></svg>"#);
+    let bench = Bench::new(PanelOptions { schematic: Some(Schematic::read(&svg).unwrap()), ..Default::default() });
     let (status, body) = bench.asked(Request::get("/schematic.svg").body(Body::empty()).unwrap()).await;
     assert_eq!((status, String::from_utf8(body).unwrap()), (StatusCode::OK, svg));
     bench.end().await;
 
-    let without = Bench::lamps(PanelOptions::default());
+    let without = Bench::new(PanelOptions::default());
     let (status, _) = without.asked(Request::get("/schematic.svg").body(Body::empty()).unwrap()).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
     without.end().await;

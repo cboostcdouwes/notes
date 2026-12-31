@@ -58,8 +58,6 @@ Nothing open.
   limit of the machine file (0x6072) alone counts (you, 2026-12-31). The drive has not been seen to take it; a drive
   that refuses it stops the start. The select was 2 on the machine, with its own limits (0x2111, 0x2112) at 300 %, as
   0x6072 is, so the sled's torque does not change by it.
-- A test helper in `ethercat-frontend/tests/abstraction.rs` waits without a bound, so a drive that never
-  leaves a state hangs the suite where it should fail.
 - The ECOMODUL declares no torque limit and writes no maximum current.
 - The iX7NH's limit switches are keys of the drive's table where the ECOMODUL's are on the axis's signal.
 
@@ -239,10 +237,7 @@ The design run's log is `frontend.md`.
   tells its own, and the start reaches the devices as the mailbox thread does. To see with `--priority 80`:
   `ps -eLo tid,cls,rtprio,comm` shows `async-io`, `ethercat-txrx` and `ethercat-cycle` at `FF 80` and `ethercat-mailbox`
   at `TS`; without the privilege the start fails; under load no overrun; the iX7NH's register writes at the start pass.
-- **Open, small**: three tests still depend on real time or on a thread's speed and can fail on a loaded PC:
-  `ethercat-frontend/tests/abstraction.rs` (`when_one_part_is_rejected_...`) and two in
-  `ethercat-machine-file/tests/runtime.rs` with upper bounds on real time. The tests of the cycle's times no
-  longer do. At a load of 77, on 2026-12-30, four tests of the light lift (`polymx-machine/tests/machine.rs`) and
+- **To know**: on a very busy PC a test can still fail, since the server then refuses commands, as it should. At a load of 77, on 2026-12-30, four tests of the light lift (`polymx-machine/tests/machine.rs`) and
   `a_client_s_hello_...` (`ethercat-grpc/tests/serve.rs`) failed too, the lift's on commands refused with `ServerLate`.
 - **To know**, the feature `simulated-ring`: it is not additive. With it on, every family and every sensor
   model must offer a simulated device or the build fails, and a machine's crate has to pass the feature on to

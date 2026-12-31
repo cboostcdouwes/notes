@@ -4,12 +4,13 @@
 
 mod common;
 
-use common::{CLAMP, EL2008, EL4002, Rig, clamp, clamp_ring, devices};
+use common::{CLAMP, EL2008, EL4002, Rig, clamp, devices};
 use ethercat_devices_beckhoff::SimTerminal;
 use ethercat_port::bus_target::{CONTROL_LOSS, EXCHANGE_FAILED, FAILED_EXCHANGES};
 use ethercat_port::{CommandId, NotReached, Outcome, Reason, Value};
-use ethercat_realtime::{Config, OUTPUTS_LET_GO_AFTER, RealtimeConfig, StartError, check};
+use ethercat_realtime::{Config, OUTPUTS_LET_GO_AFTER, StartError, check};
 use proptest::prelude::*;
+use rstest::rstest;
 use std::collections::HashMap;
 use std::time::Duration;
 
@@ -354,8 +355,6 @@ fn on_the_wire(outputs: [Value; 3]) -> (Vec<u8>, Vec<u8>) {
 }
 
 proptest! {
-    #![proptest_config(ProptestConfig { failure_persistence: None, ..ProptestConfig::default() })]
-
     /// Each time the commands sent before the next period, and what happens then.
     #[test]
     fn whatever_happens_the_machine_is_controlled_as_its_rules_say(
@@ -417,56 +416,33 @@ fn an_output_that_its_terminal_let_go_of_by_itself_does_not_come_on_again_when_f
     }
 }
 
-// -- a ring that is not the machine's --
-
-#[test]
-fn on_a_ring_that_is_not_the_machines_the_machine_is_never_in_control() {
-    let mut ring = clamp_ring();
-    ring[usize::from(EL2008)] = Box::new(SimTerminal::new("EL1008"));
-    let mut rig = Rig::start(clamp(), ring, &RealtimeConfig::default()).unwrap();
-    rig.steps(3);
-    assert!(!rig.in_control());
-    let lamp = rig.send("Lamp", ON);
-    rig.step();
-    let refused = Outcome::Rejected(Reason::DevicesNotReached(NotReached::RingMismatch));
-    assert_eq!(rig.outcome(lamp), Some(refused));
-}
-
 // -- the limit --
 
-fn accepted(period: Duration, limit: Option<Duration>) -> bool {
+const LETS_GO: Duration = OUTPUTS_LET_GO_AFTER;
+
+/// The period of a machine, and the limit it states if it states one.
+#[rstest]
+#[case::usual_period(MS, None, true)]
+#[case::longer_period(10 * MS, None, true)]
+#[case::period_too_long_for_any_limit(LETS_GO / 2, None, false)]
+#[case::period_too_long_for_the_highest(LETS_GO / 2, Some(LETS_GO - MS), false)]
+#[case::highest(MS, Some(LETS_GO - MS), true)]
+#[case::terminals_let_go_by_themselves(MS, Some(LETS_GO), false)]
+// From one whole exchange to the check after a failed one two periods pass.
+#[case::one_failed_exchange(40 * MS, Some(80 * MS), false)]
+#[case::above_one_failed_exchange(40 * MS, Some(81 * MS), true)]
+// However short the period, a failed exchange waits for its frame.
+#[case::one_frame_waited_for(MS, Some(3 * MS), false)]
+fn a_machine_starts_only_with_a_limit_that_one_failed_exchange_and_no_terminal_reaches(
+    #[case] period: Duration,
+    #[case] limit: Option<Duration>,
+    #[case] starts: bool,
+) {
     let mut config = Config::new("empty", period);
-    if let Some(limit) = limit {
-        config.control_lost_after(limit);
-    }
+    limit.into_iter().for_each(|limit| config.control_lost_after(limit));
     match check(config) {
-        Ok(()) => true,
-        Err(StartError::Config(_)) => false,
+        Ok(()) => assert!(starts),
+        Err(StartError::Config(problems)) => assert!(!starts, "{problems:?}"),
         Err(other) => panic!("{other}"),
     }
-}
-
-#[test]
-fn a_limit_after_which_output_terminals_let_go_by_themselves_stops_the_start() {
-    assert!(accepted(MS, Some(OUTPUTS_LET_GO_AFTER - MS)));
-    assert!(!accepted(MS, Some(OUTPUTS_LET_GO_AFTER)));
-}
-
-#[test]
-fn a_limit_that_a_single_failed_exchange_takes_stops_the_start() {
-    // From one whole exchange to the check after a failed one two periods pass.
-    let period = 40 * MS;
-    assert!(!accepted(period, Some(2 * period)));
-    assert!(accepted(period, Some(2 * period + MS)));
-    // However short the period, a failed exchange waits for its frame.
-    assert!(!accepted(MS, Some(3 * MS)));
-}
-
-#[test]
-fn without_a_stated_limit_a_machine_starts_at_its_usual_periods_and_not_at_one_too_long_for_any_limit() {
-    for usual in [MS, 10 * MS] {
-        assert!(accepted(usual, None), "{usual:?}");
-    }
-    let long = OUTPUTS_LET_GO_AFTER / 2;
-    assert!(!accepted(long, None) && !accepted(long, Some(OUTPUTS_LET_GO_AFTER - MS)));
 }

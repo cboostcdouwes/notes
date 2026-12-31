@@ -148,43 +148,22 @@ pub trait BusMailbox: Send {
 #[cfg(all(test, any(feature = "ethercrab", feature = "simulated-ring")))]
 mod tests {
     use super::expected_working_counter;
+    use rstest::rstest;
 
-    /// Process data bytes `(inputs, outputs)` of four sorts of device.
-    const OUTPUTS_ONLY: (usize, usize) = (0, 1);
-    const INPUTS_ONLY: (usize, usize) = (2, 0);
-    const BOTH: (usize, usize) = (6, 4);
-    const NEITHER: (usize, usize) = (0, 0);
-
-    #[test]
-    fn a_device_with_outputs_only_raises_the_counter_by_two() {
-        // Measured on a bench ring of a coupler and one EL2008 (`polymx-demos/RESULTS.md`).
-        assert_eq!(expected_working_counter([NEITHER, OUTPUTS_ONLY]), 2);
-    }
-
-    #[test]
-    fn a_device_with_inputs_only_raises_the_counter_by_one() {
-        assert_eq!(expected_working_counter([INPUTS_ONLY]), 1);
-    }
-
-    #[test]
-    fn a_device_with_inputs_and_outputs_raises_the_counter_by_three() {
-        assert_eq!(expected_working_counter([BOTH]), 3);
-    }
-
-    #[test]
-    fn a_device_without_process_data_leaves_the_counter() {
-        assert_eq!(expected_working_counter([NEITHER]), 0);
-        assert_eq!(expected_working_counter([]), 0);
-    }
-
-    #[test]
-    fn the_counter_of_a_ring_is_what_its_devices_add_together() {
-        let ring = [NEITHER, INPUTS_ONLY, OUTPUTS_ONLY, BOTH, OUTPUTS_ONLY];
-        assert_eq!(expected_working_counter(ring), 1 + 2 + 3 + 2);
-    }
-
-    #[test]
-    fn how_many_bytes_a_device_exchanges_does_not_change_what_it_adds() {
-        assert_eq!(expected_working_counter([(1, 1)]), expected_working_counter([(64, 200)]));
+    /// Each row is the process data bytes `(inputs, outputs)` of a ring's devices.
+    #[rstest]
+    #[case::no_device(&[], 0)]
+    #[case::without_process_data(&[(0, 0)], 0)]
+    #[case::inputs_only(&[(2, 0)], 1)]
+    // Measured on a bench ring of a coupler and one EL2008 (`polymx-demos/RESULTS.md`).
+    #[case::a_coupler_and_outputs_only(&[(0, 0), (0, 1)], 2)]
+    #[case::both(&[(6, 4)], 3)]
+    #[case::both_with_more_bytes(&[(64, 200)], 3)]
+    #[case::several(&[(0, 0), (2, 0), (0, 1), (6, 4), (0, 1)], 1 + 2 + 3 + 2)]
+    fn a_devices_inputs_raise_the_counter_by_one_and_its_outputs_by_two(
+        #[case] ring: &[(usize, usize)],
+        #[case] counter: u16,
+    ) {
+        assert_eq!(expected_working_counter(ring.iter().copied()), counter);
     }
 }

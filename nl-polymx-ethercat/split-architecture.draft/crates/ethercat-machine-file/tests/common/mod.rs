@@ -2,7 +2,9 @@
 
 use ethercat_devices_beckhoff::{SimTerminal, Terminals};
 use ethercat_machine_file::{Families, Machine};
-use ethercat_port::{Command, CommandId, Event, FunctionId, Outcome, Port, Reason, State, Value, bus_target};
+use ethercat_port::{
+    Command, CommandId, Event, FunctionId, Outcome, Port, Reason, State, TargetInfo, Value, bus_target,
+};
 use ethercat_realtime::{
     Config, Cycle, MailboxServer, RealtimeConfig, SimBus, SimDevice, SimHandle, StartError, Started, WakeUp, build,
     functions,
@@ -35,6 +37,21 @@ pub fn clamp() -> Config {
     config
 }
 
+/// The clamp's file with `stated` stated as well, or in place of what the file has there.
+pub fn clamp_stating(stated: &str) -> String {
+    fn state(table: &mut toml::Table, stated: toml::Table) {
+        for (key, value) in stated {
+            match (table.get_mut(&key), value) {
+                (Some(toml::Value::Table(table)), toml::Value::Table(stated)) => state(table, stated),
+                (_, value) => drop(table.insert(key, value)),
+            }
+        }
+    }
+    let mut file: toml::Table = CLAMP.parse().unwrap();
+    state(&mut file, stated.parse().expect("a row states TOML"));
+    file.to_string()
+}
+
 /// The clamp's file without its coupler, so ring position 0 is declared by nothing.
 pub fn clamp_without_its_coupler() -> String {
     let coupler = "[[device]]\nposition = 0\nmodel = \"EK1100\"\n";
@@ -45,6 +62,15 @@ pub fn clamp_without_its_coupler() -> String {
 /// The clamp's ring, simulated.
 pub fn clamp_ring() -> Vec<Box<dyn SimDevice>> {
     families().simulated_ring(&Machine::parse(CLAMP).unwrap()).unwrap()
+}
+
+/// Each of `named` holds the words that one of the problems names, and there is no other one.
+pub fn assert_each_is_named(problems: &[String], named: &[&str]) {
+    assert_eq!(problems.len(), named.len(), "{problems:#?}");
+    for words in named {
+        let names_them = |problem: &&String| words.split(' ').all(|word| problem.contains(word));
+        assert!(problems.iter().any(|problem| names_them(&problem)), "{words}: {problems:#?}");
+    }
 }
 
 pub const EL2008: u16 = 2;
@@ -178,6 +204,11 @@ impl Rig {
     pub fn reading(&self, name: &str) -> ethercat_port::Reading {
         let target = self.port.description.target(name).unwrap();
         self.state.as_ref().expect("stepped at least once").readings[usize::from(target)]
+    }
+
+    pub fn described(&self, name: &str) -> &TargetInfo {
+        let description = &self.port.description;
+        &description.targets[usize::from(description.target(name).unwrap())]
     }
 
     /// Whether the server controlled the machine in the last period.

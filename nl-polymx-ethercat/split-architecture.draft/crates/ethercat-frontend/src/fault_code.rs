@@ -12,22 +12,18 @@ mod tests {
     use super::*;
 
     #[test]
-    fn every_code_of_32_bits_is_read_as_it_is() {
-        for code in [1, i32::MAX as u32, 1 << 31, u32::MAX] {
-            assert_eq!(fault_code(Value::Integer(code.into())), Some(code));
-        }
-    }
-
-    #[test]
-    fn a_part_that_reads_none_or_0_tells_no_code() {
-        assert_eq!(fault_code(Value::Float(None)), None);
-        assert_eq!(fault_code(Value::Integer(0)), None);
-    }
-
-    #[test]
-    fn a_number_no_code_can_be_is_none() {
-        for number in [-1, i64::from(u32::MAX) + 1] {
-            assert_eq!(fault_code(Value::Integer(number)), None, "{number}");
+    fn a_code_is_a_number_of_32_bits_that_is_not_0() {
+        let integer = Value::Integer;
+        for (read, code) in [
+            (integer(1), Some(1)),
+            (integer(1 << 31), Some(1 << 31)),
+            (integer(u32::MAX.into()), Some(u32::MAX)),
+            (integer(0), None),
+            (integer(-1), None),
+            (integer(i64::from(u32::MAX) + 1), None),
+            (Value::Float(None), None),
+        ] {
+            assert_eq!(fault_code(read), code, "{read:?}");
         }
     }
 }

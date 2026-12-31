@@ -186,46 +186,27 @@ impl Pacer {
 #[cfg(test)]
 mod tests {
     use super::Pacer;
+    use rstest::rstest;
     use std::time::{Duration, Instant};
 
-    const PERIOD: Duration = Duration::from_millis(10);
-
-    #[test]
-    fn an_early_cycle_sleeps_until_the_next_deadline() {
+    /// Each row is one period of 10 ms after the other, in milliseconds since the start: when
+    /// the cycle asks for it, how long it then sleeps and how many periods it missed; and when it
+    /// wakes, and how late that is.
+    #[rstest]
+    #[case::on_time(&[((0, 0, 0), (0, 0)), ((3, 7, 0), (10, 0)), ((19, 1, 0), (20, 0))])]
+    #[case::woken_late(&[((0, 0, 0), (0, 0)), ((3, 7, 0), (12, 2)), ((13, 7, 0), (20, 0))])]
+    #[case::worked_too_long(&[((0, 0, 0), (0, 0)), ((14, 0, 0), (14, 4)), ((15, 5, 0), (20, 0))])]
+    // The periods of 10 and 20 ms passed unrun: they are skipped and not caught up.
+    #[case::missed_two(&[((0, 0, 0), (0, 0)), ((35, 0, 2), (35, 5)), ((36, 4, 0), (40, 0))])]
+    fn a_period_starts_at_its_multiple_of_the_period_or_as_soon_after_it_as_the_cycle_can(
+        #[case] periods: &[((u64, u64, u64), (u64, u64))],
+    ) {
+        let ms = Duration::from_millis;
         let start = Instant::now();
-        let mut pacer = Pacer::new(PERIOD, start);
-        assert_eq!(pacer.advance(start), (Duration::ZERO, 0));
-        assert_eq!(pacer.advance(start + Duration::from_millis(3)), (Duration::from_millis(7), 0));
-    }
-
-    #[test]
-    fn missed_periods_are_counted_and_skipped_not_caught_up() {
-        let start = Instant::now();
-        let mut pacer = Pacer::new(PERIOD, start);
-        pacer.advance(start);
-        // The next deadline was start + 10 ms; at 35 ms the ones at 10 and 20 ms passed unrun.
-        assert_eq!(pacer.advance(start + Duration::from_millis(35)), (Duration::ZERO, 2));
-        assert_eq!(pacer.advance(start + Duration::from_millis(36)), (Duration::from_millis(4), 0));
-    }
-    #[test]
-    fn a_period_is_late_by_the_time_since_its_planned_start() {
-        let start = Instant::now();
-        let mut pacer = Pacer::new(PERIOD, start);
-        pacer.advance(start);
-        // The period planned at start + 10 ms.
-        pacer.advance(start + Duration::from_millis(3));
-        assert_eq!(pacer.late(start + Duration::from_millis(9)), Duration::ZERO);
-        assert_eq!(pacer.late(start + Duration::from_millis(12)), Duration::from_millis(2));
-    }
-
-    #[test]
-    fn a_period_after_missed_ones_is_late_from_the_last_deadline_that_passed() {
-        let start = Instant::now();
-        let mut pacer = Pacer::new(PERIOD, start);
-        pacer.advance(start);
-        // The deadlines at 10 and 20 ms passed unrun; the period given is the one planned at 30 ms.
-        let now = start + Duration::from_millis(35);
-        pacer.advance(now);
-        assert_eq!(pacer.late(now), Duration::from_millis(5));
+        let mut pacer = Pacer::new(ms(10), start);
+        for ((asked, sleeps, missed), (wakes, late)) in periods {
+            assert_eq!(pacer.advance(start + ms(*asked)), (ms(*sleeps), *missed), "asked at {asked}");
+            assert_eq!(pacer.late(start + ms(*wakes)), ms(*late), "woken at {wakes}");
+        }
     }
 }

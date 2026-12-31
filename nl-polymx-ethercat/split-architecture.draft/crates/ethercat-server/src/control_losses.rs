@@ -124,7 +124,8 @@ mod tests {
     use super::*;
     use ethercat_frontend::ClientLimits;
     use ethercat_port::{Capacities, CycleEnd, Description, Reading, State, TargetInfo, TargetKind, device_condition};
-    use ethercat_testkit::log_lines::{LogLine, ReadLog};
+    use ethercat_testkit::log_lines::ReadLog;
+    use rstest::rstest;
     use std::sync::Arc;
     use tracing::Level;
 
@@ -163,30 +164,36 @@ mod tests {
         (ethercat_frontend::start(port, Vec::new(), ClientLimits::default()).unwrap(), cycle)
     }
 
-    /// The log's lines of what the target reads.
-    fn lines_of(read: &[Value]) -> Vec<LogLine> {
+    const IN_CONTROL: (Level, Option<&str>) = (Level::INFO, None);
+    const BACK: (Level, Option<&str>) = (Level::WARN, None);
+
+    const fn lost(cause: (u32, &'static str)) -> (Level, Option<&'static str>) {
+        (Level::WARN, Some(cause.1))
+    }
+
+    /// What the target reads one after the other, and each line of the log with the cause it names.
+    #[rstest]
+    #[case::a_start(&[lost_for(MISSING), lost_for(ASKED), HELD, HELD], &[IN_CONTROL])]
+    #[case::a_loss(&[HELD, lost_for(MISSING), lost_for(MISSING)], &[IN_CONTROL, lost(MISSING)])]
+    #[case::another_cause(
+        &[HELD, lost_for(MISSING), lost_for(ASKED)], &[IN_CONTROL, lost(MISSING), lost(ASKED)])]
+    #[case::the_return(&[HELD, lost_for(MISSING), HELD, HELD], &[IN_CONTROL, lost(MISSING), BACK])]
+    fn every_loss_each_other_cause_of_it_and_its_end_are_told_and_a_start_is_no_loss(
+        #[case] read: &[Value],
+        #[case] told: &[(Level, Option<&str>)],
+    ) {
         let log = ReadLog::start();
         let mut losses = ControlLosses::of(machine().0).unwrap();
         let now = Instant::now();
         for value in read {
             losses.read(*value, now);
         }
-        log.lines()
-    }
-
-    #[test]
-    fn a_loss_is_told_with_its_cause_and_the_devices_that_do_not_answer() {
-        let lines = lines_of(&[HELD, lost_for(MISSING)]);
-        let loss = &lines[1];
-        assert_eq!((loss.level, loss.field("cause")), (Level::WARN, Some(MISSING.1)));
-        assert_eq!(loss.field("not_answering"), Some("EL1008@4, EL2008@5"));
-    }
-
-    #[test]
-    fn another_cause_during_a_loss_and_the_return_are_told() {
-        let lines = lines_of(&[HELD, lost_for(MISSING), lost_for(ASKED), lost_for(ASKED), HELD]);
-        let told: Vec<_> = lines[1..].iter().map(|line| (line.level, line.field("cause"))).collect();
-        assert_eq!(told, [(Level::WARN, Some(MISSING.1)), (Level::WARN, Some(ASKED.1)), (Level::WARN, None)]);
+        let lines = log.lines();
+        assert_eq!(lines.iter().map(|line| (line.level, line.field("cause"))).collect::<Vec<_>>(), told);
+        for line in &lines {
+            let not_answering = line.field("cause").map(|_| "EL1008@4, EL2008@5");
+            assert_eq!(line.field("not_answering"), not_answering);
+        }
     }
 
     #[test]
@@ -201,12 +208,6 @@ mod tests {
         losses.read(HELD, start + LASTED);
         let back = log.lines().pop().unwrap();
         assert_eq!(back.field("lost_for"), Some(format!("{LASTED:?}").as_str()));
-    }
-
-    #[test]
-    fn the_time_from_the_start_until_control_is_there_is_told_as_no_loss() {
-        let lines = lines_of(&[lost_for(MISSING), lost_for(ASKED), HELD, HELD]);
-        assert_eq!(lines.iter().map(|line| line.level).collect::<Vec<_>>(), [Level::INFO]);
     }
 
     #[test]

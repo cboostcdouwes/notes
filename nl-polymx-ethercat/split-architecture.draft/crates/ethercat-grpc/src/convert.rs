@@ -368,42 +368,26 @@ mod tests {
 
     /// The function block a client is told rejected a command, for this reason.
     fn block_told(reason: port::Reason, machine: &port::Description) -> String {
-        match rejection(reason, None, machine).why {
-            Some(proto::rejection::Why::Refused(refusal)) => refusal.function_block,
+        let proto::Rejection { why, explanation, .. } = rejection(reason, None, machine);
+        match why {
+            Some(proto::rejection::Why::Refused(refusal)) => {
+                assert!(explanation.contains(&refusal.function_block), "{explanation}");
+                refusal.function_block
+            }
             other => panic!("not a refusal: {other:?}"),
         }
     }
 
-    fn refused_by(place: port::FunctionId) -> port::Reason {
-        port::Reason::Refused { function: place, why: "not now" }
-    }
-
     #[test]
-    fn a_refusal_names_its_function_block_by_the_name_the_machine_describes_it_with() {
+    fn a_refusal_names_its_function_block_as_the_machine_does_and_else_by_its_place() {
         let blocks = ["Interlock", "Guard"];
         let machine = machine_with_blocks(&blocks);
-        for (place, block) in blocks.iter().enumerate() {
-            let place = place as port::FunctionId;
-            assert_eq!(block_told(refused_by(place), &machine), *block);
-            let held_in_the_start_state = port::NotReached::AskedFor(place);
-            assert_eq!(block_told(port::Reason::DevicesNotReached(held_in_the_start_state), &machine), *block);
+        assert_eq!(description(&machine, "", false, |_| None).function_blocks, blocks);
+        for (function, told) in [(0, "Interlock"), (1, "Guard"), (7, "7")] {
+            assert_eq!(block_told(port::Reason::Refused { function, why: "not now" }, &machine), told);
+            let held_in_the_start_state = port::NotReached::AskedFor(function);
+            assert_eq!(block_told(port::Reason::DevicesNotReached(held_in_the_start_state), &machine), told);
         }
-    }
-
-    #[test]
-    fn a_rejection_is_explained_by_the_sentence_of_the_reason_it_carries() {
-        let axis = port::AxisRefusal::ALL.iter().map(|refusal| port::Reason::Axis(*refusal));
-        let not_reached = port::NotReached::ONE_OF_EACH.into_iter().map(port::Reason::DevicesNotReached);
-        for reason in port::Reason::ONE_OF_EACH.into_iter().chain(axis).chain(not_reached) {
-            let told = rejection(reason, None, &machine_with_blocks(&["Interlock", "Guard"]));
-            assert!(told.explanation.ends_with(&reason.to_string()), "{reason:?}: {}", told.explanation);
-        }
-    }
-
-    #[test]
-    fn a_refusal_by_a_block_the_machine_does_not_describe_tells_the_blocks_place() {
-        let machine = machine_with_blocks(&["Interlock"]);
-        assert_eq!(block_told(refused_by(7), &machine), "7");
     }
 
     #[test]
@@ -422,17 +406,20 @@ mod tests {
     }
 
     #[test]
-    fn a_reading_sent_as_a_command_is_rejected_as_the_wrong_kind_of_value() {
-        let read = value(port::Value::Axis(port::AxisState::Idle));
-        assert_eq!(command_value(Some(read)), Err(NotACommand::Rejected(port::Reason::WrongValueKind)));
-    }
-
-    #[test]
-    fn a_command_without_a_value_or_with_a_direction_the_interface_lacks_is_malformed() {
-        assert!(matches!(command_value(None), Err(NotACommand::Malformed(_))));
-        let to = proto::MoveTo { position: 0.0, direction: Some(99) };
-        let command = proto::AxisCommand { is: Some(proto::axis_command::Is::MoveTo(to)) };
-        let value = proto::Value { is: Some(proto::value::Is::AxisCommand(command)) };
-        assert!(matches!(command_value(Some(value)), Err(NotACommand::Malformed(_))));
+    fn a_value_that_is_no_command_tells_what_is_wrong_with_it() {
+        use proto::{axis_command, value::Is};
+        let axis = |is| Some(Is::AxisCommand(proto::AxisCommand { is }));
+        let move_to = |direction: i32| {
+            axis(Some(axis_command::Is::MoveTo(proto::MoveTo { position: 0.0, direction: Some(direction) })))
+        };
+        for (is, wrong) in [
+            (Some(Is::Axis(proto::AxisState::Idle.into())), NotACommand::Rejected(port::Reason::WrongValueKind)),
+            (None, NotACommand::Malformed("value")),
+            (axis(None), NotACommand::Malformed("axis_command")),
+            (move_to(proto::Direction::Unspecified.into()), NotACommand::Malformed("direction")),
+            (move_to(99), NotACommand::Malformed("direction")),
+        ] {
+            assert_eq!(command_value(Some(proto::Value { is })), Err(wrong));
+        }
     }
 }

@@ -1052,7 +1052,7 @@ fails at its first move, and one on a rotary axis goes wrong. A `fallback` value
 leaves the output as it is, without a sign.
 
 A guard's reason that names a signal of the machine is put together then (`Refusal::naming`), never in the
-cycle. A guard that holds an axis to positions asks where a move would end (`io.move_end`), so that its rule
+cycle. A guard that holds an axis to positions asks the axis's reading where a move would end (`AxisReading::move_end`), so that its rule
 holds for a move to a position and for a move by a distance alike.
 
 ### Machine protection between an axis and an actuator

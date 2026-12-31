@@ -203,6 +203,23 @@ impl<Amount: Copy> AxisReading<Amount> {
     }
 }
 
+impl AxisReading<f64> {
+    /// Where `command` would have the axis's move end, in the axis's unit: for an `on_command`
+    /// function that holds an axis to positions, whichever way the move is sent. The position
+    /// of a move to one; for a move by a distance, that far from
+    /// [where it starts](Self::move_by_starts_at). `None` for a command that is no such move, and
+    /// for an end that is no finite number, which the cycle rejects. An `on_command` function is
+    /// asked before the cycle looks whether the axis accepts a move by a distance at all.
+    pub fn move_end(&self, command: AxisCommand) -> Option<f64> {
+        let end = match command {
+            AxisCommand::MoveTo { position, .. } => position,
+            AxisCommand::MoveBy { distance } => self.move_by_starts_at() + distance,
+            _ => return None,
+        };
+        Some(end).filter(|end| end.is_finite())
+    }
+}
+
 impl AxisReading {
     pub const INITIAL: AxisReading = AxisReading {
         state: AxisState::NotHomed,
@@ -249,5 +266,37 @@ impl DeviceIo<'_> {
     /// the acceleration to make the move with. `None` in every other call.
     pub fn move_rates(&self) -> Option<MoveRates> {
         self.move_rates
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rstest::rstest;
+
+    /// The axis stands at 4, and its last move ends where the row says, if it has an end.
+    #[rstest]
+    #[case::to_a_position(Some(9.0), AxisCommand::MoveTo { position: 2.5, direction: None }, Some(2.5))]
+    #[case::from_where_the_last_move_ends(Some(9.0), AxisCommand::MoveBy { distance: -1.5 }, Some(7.5))]
+    #[case::from_where_the_axis_stands(None, AxisCommand::MoveBy { distance: -1.5 }, Some(2.5))]
+    #[case::at_no_number(None, AxisCommand::MoveBy { distance: f64::INFINITY }, None)]
+    #[case::no_move(Some(9.0), AxisCommand::Stop, None)]
+    fn a_move_ends_at_its_position_or_its_distance_further_on(
+        #[case] target: Option<f64>,
+        #[case] command: AxisCommand,
+        #[case] end: Option<f64>,
+    ) {
+        let axis = AxisReading {
+            state: AxisState::Idle,
+            position: 4.0,
+            speed: 0.0,
+            target,
+            torque: None,
+            held: false,
+            fault_code: None,
+            safe_torque_off: None,
+            referenced: true,
+        };
+        assert_eq!(axis.move_end(command), end);
     }
 }

@@ -197,21 +197,32 @@ pub fn mailbox(capacity: usize) -> (Mailbox, MailboxEnd) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use rstest::rstest;
 
     fn write_of(address: u16, bytes: usize) -> Transfer {
         Transfer::WriteRegisters { address, data: vec![0; bytes] }
     }
 
-    #[test]
-    fn a_write_that_reaches_a_register_of_the_eeprom_interface_is_refused_and_not_queued() {
+    const FIRST: u16 = *EEPROM_INTERFACE_REGISTERS.start();
+    const LAST: u16 = *EEPROM_INTERFACE_REGISTERS.end();
+
+    #[rstest]
+    #[case::first_register(write_of(FIRST, 1), false)]
+    #[case::last_register(write_of(LAST, 1), false)]
+    #[case::within(write_of(FIRST + 2, 2), false)]
+    #[case::from_before_it_into_it(write_of(FIRST - 1, 2), false)]
+    #[case::before_it(write_of(FIRST - 2, 2), true)]
+    #[case::behind_it(write_of(LAST + 1, 4), true)]
+    #[case::read(Transfer::ReadRegisters { address: FIRST, bytes: 4 }, true)]
+    #[case::object_of_that_index(Transfer::WriteObject { index: FIRST, sub: 0, data: vec![0; 2] }, true)]
+    fn only_a_write_that_reaches_the_eeprom_interface_is_refused_and_not_queued(
+        #[case] transfer: Transfer,
+        #[case] is_queued: bool,
+    ) {
         let (mailbox, end) = mailbox(4);
-        let (first, last) = (*EEPROM_INTERFACE_REGISTERS.start(), *EEPROM_INTERFACE_REGISTERS.end());
-        // Within it, at both ends, and from before it into it.
-        for reaching in [write_of(first, 1), write_of(last, 1), write_of(first + 2, 2), write_of(first - 1, 2)] {
-            let refused = mailbox.transfer(0, reaching.clone(), Box::new(drop));
-            assert_eq!(refused, Err(MailboxError::EepromInterface), "{reaching:?}");
-        }
-        assert!(end.requests.try_recv().is_err());
+        let answer = mailbox.transfer(0, transfer.clone(), Box::new(drop));
+        assert_eq!(answer, if is_queued { Ok(()) } else { Err(MailboxError::EepromInterface) });
+        assert_eq!(end.requests.try_recv().ok().map(|queued| queued.transfer), Some(transfer).filter(|_| is_queued));
     }
 
     #[test]
@@ -234,22 +245,6 @@ mod tests {
             drop(mailbox);
             let told = end_told.recv_timeout(std::time::Duration::from_secs(2));
             assert!(told.is_ok(), "round {round}: the thread sleeps on");
-        }
-    }
-
-    #[test]
-    fn a_write_beside_the_eeprom_interface_and_any_read_are_queued() {
-        let (mailbox, end) = mailbox(4);
-        let (first, last) = (*EEPROM_INTERFACE_REGISTERS.start(), *EEPROM_INTERFACE_REGISTERS.end());
-        let beside = [
-            write_of(first - 2, 2),
-            write_of(last + 1, 4),
-            Transfer::ReadRegisters { address: first, bytes: 4 },
-            Transfer::WriteObject { index: first, sub: 0, data: vec![0; 2] },
-        ];
-        for transfer in beside {
-            assert_eq!(mailbox.transfer(0, transfer.clone(), Box::new(drop)), Ok(()), "{transfer:?}");
-            assert_eq!(end.requests.try_recv().map(|queued| queued.transfer), Ok(transfer));
         }
     }
 }

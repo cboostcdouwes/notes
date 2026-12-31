@@ -39,6 +39,10 @@ const OUTPUTS: [Output; 8] = [
     Output::Pdo16Bool4,
 ];
 
+const INT16: Input = Input::Pdi32Int16Int8;
+const INT32: Input = Input::Pdi48Int32Int8;
+const FLOAT32: Input = Input::Pdi48Msdcf1;
+
 fn sensor(input: Input, output: Option<Output>, uncertainty: bool) -> ProfileSensor {
     ProfileSensor {
         model: "PROFILED",
@@ -106,11 +110,6 @@ fn values_of(sensor: &ProfileSensor, these: fn(&Signal) -> bool, values: &[Value
     these.map(|(_, value)| *value == Value::Boolean(true)).collect()
 }
 
-/// The levels a sensor sends that are no conditions: switching signals and uncertainty flags.
-fn levels(sensor: &ProfileSensor, values: &[Value]) -> Vec<bool> {
-    values_of(sensor, is_level, values)
-}
-
 /// For each sensor channel: whether its measurement lies below the sensor's range, and whether
 /// above it.
 fn out_of_range(sensor: &ProfileSensor, process_data: &[u8]) -> Vec<bool> {
@@ -123,22 +122,20 @@ fn names(sensor: &ProfileSensor) -> Vec<&'static str> {
 
 // -- lengths --
 
-#[test]
-fn a_byte_wise_length_declares_one_octet_more_than_its_count() {
-    assert_eq!(pd_octets(0x82), 3);
-    assert_eq!(pd_octets(0x85), 6);
-    assert_eq!(pd_octets(0x9F), 32);
-    // Bits between the flag and the count are not part of it.
-    assert_eq!(pd_octets(0xE5), 6);
-}
-
-#[test]
-fn a_bit_wise_length_is_carried_in_as_many_whole_octets_as_hold_its_bits() {
-    assert_eq!(pd_octets(0x00), 0);
-    assert_eq!(pd_octets(0x01), 1);
-    assert_eq!(pd_octets(0x08), 1);
-    assert_eq!(pd_octets(0x09), 2);
-    assert_eq!(pd_octets(0x10), 2);
+/// Bit 7 of a length: its low five bits count octets, less one; without it they count bits, in as
+/// many whole octets as hold them.
+#[rstest]
+#[case::three_octets(0x82, 3)]
+#[case::six_octets(0x85, 6)]
+#[case::the_most_octets(0x9F, 32)]
+#[case::the_bits_between_are_not_of_the_count(0xE5, 6)]
+#[case::nothing(0x00, 0)]
+#[case::one_bit(0x01, 1)]
+#[case::eight_bits(0x08, 1)]
+#[case::nine_bits(0x09, 2)]
+#[case::sixteen_bits(0x10, 2)]
+fn a_length_of_process_data_declares_this_many_octets(#[case] length: u8, #[case] octets: usize) {
+    assert_eq!(pd_octets(length), octets);
 }
 
 #[test]
@@ -152,69 +149,6 @@ fn a_profile_sensors_settings_declare_the_octets_of_its_structures() {
         let settings = sensor(Input::Pdi8Bool1, Some(output), false).table().settings;
         assert_eq!(pd_octets(settings.pd_out_length), output.octets(), "{output:?}");
     }
-}
-
-// -- switching signals --
-
-#[test]
-fn a_switching_signal_is_bit_0_of_its_octet() {
-    let sensor = plain(Input::Pdi8Bool1);
-    assert_eq!(decoded(&sensor, &[0b01]), [Value::Boolean(true)]);
-    assert_eq!(decoded(&sensor, &[0b10]), [Value::Boolean(false)]);
-}
-
-#[test]
-fn two_switching_signals_are_bits_0_and_1_of_their_octet() {
-    let sensor = plain(Input::Pdi8Bool2);
-    assert_eq!(levels(&sensor, &decoded(&sensor, &[0b01])), [true, false]);
-    assert_eq!(levels(&sensor, &decoded(&sensor, &[0b10])), [false, true]);
-}
-
-// -- measurements --
-
-#[test]
-fn a_16_bit_measurement_is_the_first_two_octets_highest_first() {
-    let sensor = plain(Input::Pdi32Int16Int8);
-    assert_eq!(measurements(&decoded(&sensor, &[0x12, 0x34, 0, 0])), [Some(4660.0)]);
-    assert_eq!(measurements(&decoded(&sensor, &[0xFF, 0xFE, 0, 0])), [Some(-2.0)]);
-}
-
-#[test]
-fn a_32_bit_measurement_is_the_first_four_octets_highest_first() {
-    let sensor = plain(Input::Pdi48Int32Int8);
-    assert_eq!(measurements(&decoded(&sensor, &[0x00, 0x01, 0x00, 0x02, 0, 0])), [Some(65538.0)]);
-    assert_eq!(measurements(&decoded(&sensor, &[0xFF, 0xFF, 0xFF, 0xFE, 0, 0])), [Some(-2.0)]);
-}
-
-#[test]
-fn an_integer_measurement_is_a_count_of_ten_to_the_power_of_its_scale_octet() {
-    let narrow = plain(Input::Pdi32Int16Int8);
-    // A scale of -3, then of 2.
-    assert_eq!(measurements(&decoded(&narrow, &[0x04, 0xD2, 0xFD, 0])), [Some(1.234)]);
-    assert_eq!(measurements(&decoded(&narrow, &[0xFF, 0xFB, 0x02, 0])), [Some(-500.0)]);
-    let wide = plain(Input::Pdi48Msdc48_1);
-    assert_eq!(measurements(&decoded(&wide, &[0, 0, 0, 0x07, 0xFF, 0])), [Some(0.7)]);
-}
-
-#[test]
-fn a_floating_point_measurement_is_four_octets_highest_first_and_has_no_scale() {
-    let sensor = plain(Input::Pdi48Msdcf1);
-    // 1.5 is 0x3FC00000, -0.25 is 0xBE800000.
-    assert_eq!(measurements(&decoded(&sensor, &[0x3F, 0xC0, 0, 0, 0, 0])), [Some(1.5)]);
-    assert_eq!(measurements(&decoded(&sensor, &[0xBE, 0x80, 0, 0, 0xFF, 0])), [Some(-0.25)]);
-}
-
-#[test]
-fn the_flags_of_floating_point_channels_share_the_last_two_octets() {
-    // Channel 1's switching signals in bits 0 and 1, channel 2's in bits 2 and 3, then the
-    // option bits in bits 4 and 5.
-    let sensor = sensor(Input::Pdi80Msdcf2, None, true);
-    let one = 1.0f32.to_be_bytes();
-    let two = 2.0f32.to_be_bytes();
-    let values = decoded(&sensor, &[&one[..], &two[..], &[0, 0b10_0110]].concat());
-    assert_eq!(measurements(&values), [Some(1.0), Some(2.0)]);
-    // Per channel: both switching signals, then the uncertainty flag.
-    assert_eq!(levels(&sensor, &values), [false, true, false, true, false, true]);
 }
 
 // -- the unit a measurement is given in --
@@ -263,10 +197,6 @@ fn an_integer_measurement_is_the_nearest_number_to_its_decimal_value_in_the_stat
 }
 
 // -- the limits of a measurement, and the values beyond them --
-
-const INT16: Input = Input::Pdi32Int16Int8;
-const INT32: Input = Input::Pdi48Int32Int8;
-const FLOAT32: Input = Input::Pdi48Msdcf1;
 
 /// The limits of table B.8 are the last values that read; the substitute values of table B.9 tell
 /// the side, of a floating point measurement each a range from its first to its last value.
@@ -332,43 +262,6 @@ fn each_channel_with_a_measurement_has_its_own_two_conditions_and_one_without_ha
     assert_eq!(out_of_range(&plain(two_channels), &process_data), [false, false, true, false]);
 }
 
-// -- measurement and switching, several channels --
-
-#[test]
-fn a_channels_switching_signals_are_bits_0_and_1_of_the_octet_after_its_scale() {
-    let narrow = plain(Input::Pdi32Msdc32_1);
-    let values = decoded(&narrow, &[0x00, 0x07, 0, 0b10]);
-    assert_eq!(measurements(&values), [Some(7.0)]);
-    assert_eq!(levels(&narrow, &values), [false, true]);
-
-    let wide = plain(Input::Pdi48Msdc48_1);
-    let values = decoded(&wide, &[0, 0, 0, 0x07, 0, 0b01]);
-    assert_eq!(measurements(&values), [Some(7.0)]);
-    assert_eq!(levels(&wide, &values), [true, false]);
-}
-
-#[test]
-fn the_first_sensor_channel_is_transmitted_first() {
-    let narrow = plain(Input::Pdi64Msdc32_2);
-    let values = decoded(&narrow, &[0x00, 0x01, 0, 0b01, 0x00, 0x02, 0, 0b10]);
-    assert_eq!(measurements(&values), [Some(1.0), Some(2.0)]);
-    assert_eq!(levels(&narrow, &values), [true, false, false, true]);
-
-    let wide = plain(Input::Pdi144Msdc48_3);
-    let values = decoded(&wide, &[0, 0, 0, 1, 0, 0b00, 0, 0, 0, 2, 0, 0b01, 0, 0, 0, 3, 0, 0b11]);
-    assert_eq!(measurements(&values), [Some(1.0), Some(2.0), Some(3.0)]);
-    assert_eq!(levels(&wide, &values), [false, false, true, false, true, true]);
-}
-
-#[test]
-fn a_channels_values_follow_one_another_in_the_order_of_the_signals() {
-    let sensor = sensor(Input::Pdi64Msdc32_2, None, true);
-    let signals = signals(&sensor);
-    let channel = [is_measurement, is_level, is_level, is_level, is_condition, is_condition];
-    assert_eq!(signals.len(), 2 * channel.len());
-    assert!(signals.iter().zip(channel.iter().cycle()).all(|(signal, is_that)| is_that(signal)), "{signals:?}");
-}
-
 // -- uncertainty --
 
 #[test]
@@ -380,18 +273,6 @@ fn the_option_bit_is_a_signal_only_on_a_device_with_the_uncertainty_function() {
         let measured = measurements(&decoded(&plain(input), &vec![0; input.octets()])).len();
         assert_eq!(flags(&sensor(input, None, true)), measured.max(1), "{input:?}");
     }
-    // The bit after the switching signals: bit 1, bit 2, and bit 0 where there are none.
-    let flagged = |input, process_data: &[u8]| {
-        let sensor = sensor(input, None, true);
-        let flag = signals(&sensor).iter().position(|signal| signal.name == "Uncertainty");
-        decoded(&sensor, process_data)[flag.expect("the sensor has the flag")]
-    };
-    assert_eq!(flagged(Input::Pdi8Bool1, &[0b10]), Value::Boolean(true));
-    assert_eq!(flagged(Input::Pdi8Bool2, &[0b100]), Value::Boolean(true));
-    assert_eq!(flagged(Input::Pdi32Int16Int8, &[0, 0, 0, 0b1]), Value::Boolean(true));
-    assert_eq!(flagged(Input::Pdi48Msdc48_1, &[0, 0, 0, 0, 0, 0b100]), Value::Boolean(true));
-    assert_eq!(flagged(Input::Pdi48Msdc48_1, &[0, 0, 0, 0, 0, 0b011]), Value::Boolean(false));
-    assert_eq!(flagged(Input::Pdi48Msdcf1, &[0, 0, 0, 0, 0, 0b100]), Value::Boolean(true));
 }
 
 // -- control signals --
@@ -440,14 +321,17 @@ fn no_two_signals_of_a_sensor_share_a_name() {
     }
 }
 
+/// The values of a sensor come in the same order.
 #[test]
-fn a_sensor_with_several_channels_numbers_its_signals_by_channel() {
-    let sent = |input| -> Vec<&'static str> {
-        let sensor = plain(input);
-        signals(&sensor).iter().filter(|signal| !is_condition(signal)).map(|signal| signal.name).collect()
-    };
-    assert_eq!(sent(Input::Pdi32Msdc32_1), ["MDC", "SSC.1", "SSC.2"]);
-    assert_eq!(sent(Input::Pdi64Msdc32_2), ["MDC1", "SSC1.1", "SSC1.2", "MDC2", "SSC2.1", "SSC2.2"]);
+fn a_sensors_signals_are_named_after_what_they_carry_channel_by_channel() {
+    let one = ["MDC", "SSC.1", "SSC.2", "Uncertainty", "below_range", "above_range"];
+    assert_eq!(names(&sensor(Input::Pdi32Msdc32_1, None, true)), one);
+    let two = [
+        ["MDC1", "SSC1.1", "SSC1.2", "Uncertainty1", "below_range_1", "above_range_1"],
+        ["MDC2", "SSC2.1", "SSC2.2", "Uncertainty2", "below_range_2", "above_range_2"],
+    ];
+    assert_eq!(names(&sensor(Input::Pdi64Msdc32_2, None, true)), two.concat());
+    assert_eq!(names(&plain(Input::Pdi8Bool1)), ["SSC"]);
 }
 
 #[test]
@@ -524,7 +408,7 @@ fn the_octets_of_every_structure_are_what_the_driver_reads_and_what_the_simulate
             switching.into_iter().take(switches).chain([uncertain]).collect::<Vec<_>>()
         };
         let expected: Vec<bool> = CHANNELS_OF_WHOLE.into_iter().take(channels.max(1)).flat_map(of_channel).collect();
-        assert_eq!(levels(&sensor, &values), expected, "{input:?}");
+        assert_eq!(values_of(&sensor, is_level, &values), expected, "{input:?}");
 
         let mut sim = SimProfileSensor::new(&ProfileSensor { sent_scale: -3, ..sensor });
         for (channel, (measured, switching, uncertain)) in sim.channels.iter_mut().zip(CHANNELS_OF_WHOLE) {

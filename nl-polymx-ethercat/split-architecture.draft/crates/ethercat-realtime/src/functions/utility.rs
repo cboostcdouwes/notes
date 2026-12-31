@@ -316,10 +316,10 @@ impl MoveProfileSignals {
         if armed == 0 || !a_move {
             return Ok(());
         }
-        let end = io.move_end(self.moved, command);
         let Some(axis) = reading.filter(|_| !moving) else {
             return Err(under_way);
         };
+        let end = axis.move_end(command);
         // A change a client wrote and the cycle rejected still holds its old value.
         let changes = self.at.iter().zip(&self.speed).zip(written.iter()).take(armed);
         let changes = changes.flat_map(|((at, speed), written)| [at, speed].into_iter().zip(written));

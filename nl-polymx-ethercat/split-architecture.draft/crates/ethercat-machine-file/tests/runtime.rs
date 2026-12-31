@@ -1,10 +1,12 @@
 mod common;
 
 use common::{EL2008, clamp, clamp_ring};
+use ethercat_devices_beckhoff::SimTerminal;
 use ethercat_port::bus_target::CONTROL_LOSS;
 use ethercat_port::{Command, EEPROM_INTERFACE_REGISTERS, MailboxError, SdoReply, Transfer, Value};
 use ethercat_realtime::*;
 use ethercat_testkit::wait_until_in_control;
+use rstest::rstest;
 use std::time::{Duration, Instant};
 
 fn started() -> (ethercat_port::Port, CycleThread, SimHandle) {
@@ -81,20 +83,6 @@ fn a_stalled_reader_doesnt_stall_the_cycle() {
     cycle.join();
 }
 
-#[test]
-fn the_mailbox_reads_sdos_outside_the_cycle() {
-    let (port, cycle, _sim) = started();
-    let product = port.mailbox.sdo_read(2, 0x1018, 2).unwrap().recv().unwrap().unwrap();
-    let model = ethercat_devices_beckhoff::SimTerminal::new("EL2008").identity().product;
-    assert_eq!(product, model.to_le_bytes());
-    let missing = port.mailbox.sdo_read(2, 0x6000, 1).unwrap().recv().unwrap();
-    assert_eq!(missing, Err(MailboxError::Abort(ABORT_NO_OBJECT)));
-    let nowhere = port.mailbox.sdo_read(42, 0x1018, 2).unwrap().recv().unwrap();
-    assert_eq!(nowhere, Err(MailboxError::NoSuchDevice));
-    cycle.stop();
-    cycle.join();
-}
-
 /// An object the device under [`KeepsAnObject`] does not have.
 const KEPT: (u16, u8) = (0x2000, 1);
 
@@ -132,6 +120,9 @@ impl SimDevice for KeepsAnObject {
     }
 }
 
+/// A register beside the EEPROM interface.
+const WRITTEN: u16 = *EEPROM_INTERFACE_REGISTERS.end() + 1;
+
 /// The clamp running, with a device at [`EL2008`] that keeps an object.
 fn started_with_a_kept_object() -> (ethercat_port::Port, CycleThread) {
     let config = clamp();
@@ -142,30 +133,65 @@ fn started_with_a_kept_object() -> (ethercat_port::Port, CycleThread) {
     start(config, bus, RealtimeConfig::default()).unwrap()
 }
 
-#[test]
-fn the_mailbox_writes_an_object_outside_the_cycle_and_answers_with_no_bytes() {
+fn read(index: u16, sub: u8) -> Transfer {
+    Transfer::ReadObject { index, sub }
+}
+
+fn write(index: u16, sub: u8, data: &[u8]) -> Transfer {
+    Transfer::WriteObject { index, sub, data: data.to_vec() }
+}
+
+fn read_registers(address: u16) -> Transfer {
+    Transfer::ReadRegisters { address, bytes: 2 }
+}
+
+fn write_registers(address: u16, data: &[u8]) -> Transfer {
+    Transfer::WriteRegisters { address, data: data.to_vec() }
+}
+
+const EEPROM: u16 = *EEPROM_INTERFACE_REGISTERS.start();
+/// A position behind the ring's last device.
+const NOWHERE: u16 = 42;
+
+/// Transfers one after the other, each with its device and what it is answered with.
+#[rstest]
+#[case::object_read(&[(EL2008, read(0x1018, 2), Ok(product_of_the_el2008()))])]
+#[case::object_written_and_read(&[
+    (EL2008, write(KEPT.0, KEPT.1, &[7, 9]), Ok(vec![])),
+    (EL2008, read(KEPT.0, KEPT.1), Ok(vec![7, 9])),
+])]
+#[case::object_the_device_lacks(&[(EL2008, read(0x6000, 1), Err(MailboxError::Abort(ABORT_NO_OBJECT)))])]
+#[case::object_that_is_not_written(&[(EL2008, write(0x1018, 2, &[0]), Err(MailboxError::Abort(ABORT_READ_ONLY)))])]
+#[case::registers_written_and_read_from_the_second_on(&[
+    (EL2008, write_registers(WRITTEN, &[0x34, 0x12]), Ok(vec![])),
+    (EL2008, read_registers(WRITTEN), Ok(vec![0x34, 0x12])),
+    (EL2008, read_registers(WRITTEN + 1), Ok(vec![0x12, 0])),
+])]
+#[case::eeprom_interface_read_and_not_written(&[
+    (EL2008, write_registers(EEPROM, &[0xff, 0xff]), Err(MailboxError::EepromInterface)),
+    (EL2008, read_registers(EEPROM), Ok(vec![0, 0])),
+])]
+#[case::device_the_ring_lacks(&[
+    (NOWHERE, read(0x1018, 2), Err(MailboxError::NoSuchDevice)),
+    (NOWHERE, write(KEPT.0, KEPT.1, &[0]), Err(MailboxError::NoSuchDevice)),
+    (NOWHERE, read_registers(WRITTEN), Err(MailboxError::NoSuchDevice)),
+    (NOWHERE, write_registers(WRITTEN, &[1]), Err(MailboxError::NoSuchDevice)),
+])]
+fn the_mailbox_answers_each_transfer_outside_the_cycle(#[case] transfers: &[(u16, Transfer, SdoReply)]) {
     let (port, cycle) = started_with_a_kept_object();
-    let data = vec![7, 9];
-    let written = port.mailbox.sdo_write(EL2008, KEPT.0, KEPT.1, data.clone()).unwrap().recv().unwrap();
-    assert_eq!(written, Ok(Vec::new()));
-    let read_back = port.mailbox.sdo_read(EL2008, KEPT.0, KEPT.1).unwrap().recv().unwrap();
-    assert_eq!(read_back, Ok(data));
+    for (device, transfer, expected) in transfers {
+        let (answered, answer) = std::sync::mpsc::sync_channel(1);
+        let queued =
+            port.mailbox.transfer(*device, transfer.clone(), Box::new(move |reply| drop(answered.send(reply))));
+        let reply = queued.and_then(|()| answer.recv().expect("the mailbox thread answers"));
+        assert_eq!(reply, *expected, "{transfer:?}");
+    }
     cycle.stop();
     cycle.join();
 }
 
-#[test]
-fn a_write_the_device_refuses_or_that_has_no_device_is_answered_with_why() {
-    let (port, cycle) = started_with_a_kept_object();
-    // The device's identity is not written.
-    let refused = port.mailbox.sdo_write(EL2008, 0x1018, 2, vec![0]).unwrap().recv().unwrap();
-    assert_eq!(refused, Err(MailboxError::Abort(ABORT_READ_ONLY)));
-    let nowhere = port.mailbox.sdo_write(42, KEPT.0, KEPT.1, vec![0]).unwrap().recv().unwrap();
-    assert_eq!(nowhere, Err(MailboxError::NoSuchDevice));
-    let kept = port.mailbox.sdo_read(EL2008, KEPT.0, KEPT.1).unwrap().recv().unwrap();
-    assert_eq!(kept, Ok(Vec::new()));
-    cycle.stop();
-    cycle.join();
+fn product_of_the_el2008() -> Vec<u8> {
+    SimTerminal::new("EL2008").identity().product.to_le_bytes().to_vec()
 }
 
 #[test]
@@ -241,74 +267,4 @@ fn a_realtime_setup_the_os_refuses_fails_the_start() {
     if cfg!(target_os = "linux") {
         assert!(matches!(result, Err(StartError::Realtime(_))), "priority 1000 is outside SCHED_FIFO's range");
     }
-}
-
-#[test]
-fn a_sequence_whose_future_is_not_send_runs_on_the_cycle_thread() {
-    let mut config = clamp();
-    let lamp = config.output("Lamp");
-    config.sequence("Blink", async move |io| {
-        let level = std::rc::Rc::new(std::cell::Cell::new(false));
-        loop {
-            level.set(!level.get());
-            io.set(lamp, level.get());
-            io.next_cycle().await;
-        }
-    });
-    let (bus, sim) = SimBus::with_ring(clamp_ring(), config.period());
-    sim.record();
-    let (mut port, cycle) = start(config, bus, RealtimeConfig::default()).unwrap();
-    while port.updates.wait().unwrap().state.period < 20 {}
-    cycle.stop();
-    cycle.join();
-    let lamp_levels: Vec<u8> = sim.recorded().iter().map(|image| image[2][0]).collect();
-    let toggles = lamp_levels.windows(2).filter(|pair| pair[0] != pair[1]).count();
-    assert!(toggles >= 15, "{lamp_levels:?}");
-}
-
-/// A transfer through the mailbox, waited for.
-fn transferred(port: &ethercat_port::Port, device: u16, transfer: Transfer) -> SdoReply {
-    let (answered, answer) = std::sync::mpsc::sync_channel(1);
-    port.mailbox.transfer(device, transfer, Box::new(move |reply| drop(answered.send(reply))))?;
-    answer.recv().expect("the mailbox thread answers")
-}
-
-/// A register beside the EEPROM interface.
-const WRITTEN: u16 = *EEPROM_INTERFACE_REGISTERS.end() + 1;
-
-#[test]
-fn the_mailbox_writes_registers_of_a_device_outside_the_cycle_and_reads_them_back() {
-    let (port, cycle, _sim) = started();
-    let data = vec![0x34, 0x12];
-    let write = Transfer::WriteRegisters { address: WRITTEN, data: data.clone() };
-    assert_eq!(transferred(&port, EL2008, write), Ok(Vec::new()));
-    let read = |address, bytes| transferred(&port, EL2008, Transfer::ReadRegisters { address, bytes });
-    assert_eq!(read(WRITTEN, 2), Ok(data.clone()));
-    // From the register after it on: the second byte, then what nothing wrote.
-    assert_eq!(read(WRITTEN + 1, 2), Ok(vec![data[1], 0]));
-    cycle.stop();
-    cycle.join();
-}
-
-#[test]
-fn a_register_of_a_device_the_ring_lacks_is_answered_with_why() {
-    let (port, cycle, _sim) = started();
-    let read = Transfer::ReadRegisters { address: WRITTEN, bytes: 2 };
-    assert_eq!(transferred(&port, 42, read), Err(MailboxError::NoSuchDevice));
-    let write = Transfer::WriteRegisters { address: WRITTEN, data: vec![1] };
-    assert_eq!(transferred(&port, 42, write), Err(MailboxError::NoSuchDevice));
-    cycle.stop();
-    cycle.join();
-}
-
-#[test]
-fn a_write_to_the_eeprom_interface_does_not_reach_the_device() {
-    let (port, cycle, _sim) = started();
-    let eeprom = *EEPROM_INTERFACE_REGISTERS.start();
-    let write = Transfer::WriteRegisters { address: eeprom, data: vec![0xFF; 2] };
-    assert_eq!(transferred(&port, EL2008, write), Err(MailboxError::EepromInterface));
-    let read = Transfer::ReadRegisters { address: eeprom, bytes: 2 };
-    assert_eq!(transferred(&port, EL2008, read), Ok(vec![0; 2]));
-    cycle.stop();
-    cycle.join();
 }

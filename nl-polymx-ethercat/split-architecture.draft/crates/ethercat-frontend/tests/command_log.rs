@@ -172,22 +172,18 @@ async fn a_command_to_a_device_or_an_axis_is_information_and_one_of_a_steady_str
 }
 
 #[tokio::test]
-async fn a_rejected_command_is_a_warning_with_its_reason_whatever_its_target() {
-    let busy = Reason::Axis(AxisRefusal::Busy);
-    let outcomes = [Outcome::Applied, Outcome::Rejected(busy)];
-    let line = line_of(&[(HEARTBEAT, ON), (AXIS, speed(1.0))], &outcomes).await;
-    assert_eq!(line.level, Level::WARN);
-    assert_eq!(line.field("rejected_target"), Some(name(AXIS)));
-    assert_eq!(line.field("reason"), Some(format!("{busy:?}").as_str()));
-}
-
-#[tokio::test]
-async fn a_rejection_by_a_function_block_names_the_block() {
-    for (function, block) in (0..).zip(BLOCKS) {
-        let refused = Outcome::Rejected(Reason::Refused { function, why: "not now" });
-        let line = line_of(&[(VALVE, ON)], &[refused]).await;
-        assert_eq!(line.field("function_block"), Some(block));
-        assert!(line.field("reason").expect("a reason").contains("not now"));
+async fn a_rejected_command_is_a_warning_with_its_reason_and_the_function_block_that_rejected_it() {
+    let by_block = |function| Reason::Refused { function, why: "not now" };
+    for (reason, block) in
+        [(Reason::Axis(AxisRefusal::Busy), None), (by_block(0), Some(BLOCKS[0])), (by_block(1), Some(BLOCKS[1]))]
+    {
+        // Commands of a steady stream, which are for debugging when they are applied.
+        let outcomes = [Outcome::Applied, Outcome::Rejected(reason)];
+        let line = line_of(&[(HEARTBEAT, ON), (AXIS, speed(1.0))], &outcomes).await;
+        assert_eq!(line.level, Level::WARN);
+        assert_eq!(line.field("rejected_target"), Some(name(AXIS)));
+        assert_eq!(line.field("reason"), Some(format!("{reason:?}").as_str()));
+        assert_eq!(line.field("function_block"), block);
     }
 }
 
@@ -232,10 +228,11 @@ async fn a_call_whose_outcome_is_not_known_when_the_realtime_part_ends_is_a_warn
 }
 
 #[tokio::test]
-async fn a_call_whose_caller_left_before_the_answer_is_logged() {
+async fn a_call_whose_caller_left_before_the_answer_is_logged_and_stays_queued() {
     let log = ReadLog::start();
-    let machine = Played::new();
+    let mut machine = Played::new();
     drop(in_time(machine.clients.send(&[(VALVE, ON)])).await.unwrap());
+    assert_eq!(machine.cycle.read_commands(), 1);
     let line = only(log.lines());
     assert_eq!(line.field("target"), Some(name(VALVE)));
     assert_eq!((line.level, line.field("period")), (Level::INFO, None));

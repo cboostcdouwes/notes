@@ -74,12 +74,14 @@ struct Port {
     sensor: Option<Box<dyn SimIoLinkSensor>>,
     plugged: bool,
     status: u8,
+    /// Bits the port's status byte in the input image has besides `status`.
+    diagnostics: u8,
     process_data: [u8; MAX_PROCESS_DATA],
 }
 
 impl Port {
     fn powered_on(sensor: Option<Box<dyn SimIoLinkSensor>>, plugged: bool) -> Port {
-        Port { sensor, plugged, status: DISABLED, process_data: [0; MAX_PROCESS_DATA] }
+        Port { sensor, plugged, status: DISABLED, diagnostics: 0, process_data: [0; MAX_PROCESS_DATA] }
     }
 }
 
@@ -170,6 +172,12 @@ impl SimEl6224 {
     pub fn plug(&mut self, port: usize) {
         self.ports[port].plugged = true;
         self.evaluate(port);
+    }
+
+    /// The port reports these bits besides its mode: bit 3 for invalid process data, the high nibble
+    /// for an error. Its process data goes on.
+    pub fn report(&mut self, port: usize, diagnostics: u8) {
+        self.ports[port].diagnostics = diagnostics;
     }
 
     pub fn port_status(&self, port: usize) -> u8 {
@@ -263,7 +271,7 @@ impl SimDevice for SimEl6224 {
         for pdo in self.objects.inputs() {
             let image = &mut inputs[pdo.bytes()];
             if pdo.index == STATUS_PDO {
-                image.iter_mut().zip(&self.ports).for_each(|(byte, port)| *byte = port.status);
+                image.iter_mut().zip(&self.ports).for_each(|(byte, port)| *byte = port.status | port.diagnostics);
             } else {
                 let sent = &self.ports[usize::from(pdo.index - PORT_PDO)].process_data;
                 image.copy_from_slice(&sent[..image.len()]);

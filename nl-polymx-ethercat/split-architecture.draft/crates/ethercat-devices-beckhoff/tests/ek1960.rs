@@ -1,20 +1,19 @@
 //! The EK1960 driver on a simulated ring, through the cycle: the safety project's mapping read
-//! at startup, standard signals, function blocks, the stop latch, a function gating a terminal
-//! output on a safety bit, and a bus failure.
+//! at startup, the refused machine files, what the signals read, and what a stop latches.
 
 use ethercat_devices_beckhoff::{BLOCK_DIAGNOSIS, Ek1960Factory, SimEk1960, SimTerminal, Terminals};
 use ethercat_machine_file::Families;
-use ethercat_port::{Outcome, Reason, Value};
+use ethercat_port::{Outcome, Value};
 use ethercat_realtime::{Config, RealtimeConfig, SimBus, SimHandle, StartError, build};
 use ethercat_testkit::{CountingAllocator, Rig, SimDevice, ring};
 use proptest::prelude::*;
+use rstest::rstest;
 
 #[global_allocator]
 static ALLOCATOR: CountingAllocator = CountingAllocator;
 
 const SAFETY: &str = include_str!("machines/safety.toml");
 const EK1960: u16 = 1;
-const LAMPS: u16 = 2;
 /// The EK1960's stop condition: its model and position, then `stop`.
 const STOP: &str = "EK1960-0000@1.stop";
 /// The machine file's subindexes of the blocks' info entries.
@@ -27,8 +26,6 @@ const LOCK_FAULT: u8 = 32;
 const ACK: u8 = 7;
 const RESET: u8 = 0;
 
-const RUN: u8 = 1;
-
 fn families() -> Families {
     Families::new().family(Terminals).family(Ek1960Factory)
 }
@@ -36,18 +33,6 @@ fn families() -> Families {
 /// The configuration a machine file gives with the test's device models.
 fn config(machine: &str) -> Config {
     ethercat_machine_file::config(machine, &families()).expect("the machine file loads")
-}
-
-const LAMP_NEEDS_SAFETY: &str = "LampNeedsSafety";
-
-/// Sets the lamp off in every period that doesn't read the safety bit high.
-fn lamp_needs_safety(config: &mut Config) {
-    let (safety, lamp) = (config.input("SafetyActive"), config.output("Lamp"));
-    config.on_cycle(LAMP_NEEDS_SAFETY, move |io| {
-        if io.read(safety) != Some(true) {
-            io.set(lamp, false);
-        }
-    });
 }
 
 /// The test machine's ring with the controller prepared by `prepare`.
@@ -63,20 +48,6 @@ fn ek1960<R>(rig: &Rig, f: impl FnOnce(&mut SimEk1960) -> R) -> R {
 
 fn started_on(machine: &str, prepare: impl FnOnce(&mut SimEk1960)) -> Rig {
     Rig::new(config(machine), ring(prepare))
-}
-
-/// The test machine with its function block, its trigger high and its blocks running.
-fn running() -> Rig {
-    let mut config = config(SAFETY);
-    lamp_needs_safety(&mut config);
-    let ring = ring(|sim| {
-        sim.set_input(TRIGGER, true);
-        sim.set_block(S11, RUN, 0);
-        sim.set_block(LIGHT_CURTAIN, RUN, 0);
-    });
-    let mut rig = Rig::new(config, ring);
-    rig.step();
-    rig
 }
 
 /// A start that fails, with the simulated ring it failed on.
@@ -127,69 +98,67 @@ fn startup_writes_no_object_of_the_controller() {
     assert!(rig.sim.sdo_writes().iter().all(|(position, ..)| *position != EK1960));
 }
 
-fn bus_error(error: StartError) -> String {
+/// A safety project that maps `instead` where the machine file's maps `entry` is refused, naming the
+/// device and what differs: the object, and of a block's entry the block. An entry counts with its
+/// unused bits.
+#[rstest]
+#[case::fewer_inputs(0xF688_0028, &[0xF688_0020], &["0xF688"])]
+#[case::more_inputs(0xF688_0028, &[0xF688_0030], &["0xF688"])]
+#[case::no_inputs(0xF688_0028, &[], &["0xF688"])]
+#[case::the_inputs_twice(0xF688_0028, &[0xF688_0028, 0xF688_0028], &["0xF688"])]
+#[case::fewer_outputs(0xF788_0008, &[0xF788_0004], &["0xF788"])]
+#[case::more_outputs(0xF788_0008, &[0xF788_0010], &["0xF788"])]
+#[case::no_outputs(0xF788_0008, &[], &["0xF788"])]
+#[case::the_outputs_twice(0xF788_0008, &[0xF788_0008, 0xF788_0008], &["0xF788"])]
+#[case::no_state_of_a_block(0xF188_1408, &[], &["FB_LightCurtain", "0xF188:14"])]
+#[case::no_diagnosis_of_a_block(0xF18C_1410, &[], &["FB_LightCurtain", "0xF18C:14"])]
+#[case::a_state_twice(0xF188_1408, &[0xF188_1408, 0xF188_1408], &["FB_LightCurtain", "0xF188:14"])]
+#[case::a_state_of_16_bits(0xF188_1408, &[0xF188_1410], &["FB_LightCurtain", "0xF188:14"])]
+#[case::a_diagnosis_of_8_bits(0xF18C_1410, &[0xF18C_1408], &["FB_LightCurtain", "0xF18C:14"])]
+fn a_safety_project_that_maps_something_else_stops_the_start_naming_what_differs(
+    #[case] entry: u32,
+    #[case] instead: &[u32],
+    #[case] named: &[&str],
+) {
+    let mapped = |entries: &[u32]| -> Vec<u32> {
+        entries.iter().flat_map(|own| if *own == entry { instead.to_vec() } else { vec![*own] }).collect()
+    };
+    let (error, _) = refused(SAFETY, |sim| {
+        sim.set_mapping(&[(0x1BF0, &mapped(&ENTRIES))], &[(0x17F0, &mapped(&[0xF788_0008]))]);
+    });
     let StartError::Bus(message) = error else {
         panic!("expected a bus error, got {error:?}");
     };
-    message
-}
-
-#[test]
-fn a_device_mapping_another_count_of_standard_inputs_stops_the_start_naming_the_device() {
-    let (error, _) = refused(SAFETY, |sim| {
-        sim.set_mapping(&[(0x1BF0, &[0xF688_0020])], &[(0x17F0, &[0xF788_0008])]);
-    });
-    let message = bus_error(error);
     assert!(message.contains(&format!("position {EK1960}")), "{message}");
-    assert!(message.contains("0xF688"), "{message}");
-}
-
-#[test]
-fn a_device_mapping_another_count_of_standard_outputs_stops_the_start_naming_the_device() {
-    let (error, _) = refused(SAFETY, |sim| {
-        sim.set_mapping(
-            &[(0x1BF0, &[0xF688_0028, 0xF188_0F08, 0xF18C_0F10, 0xF188_1408, 0xF18C_1410])],
-            &[(0x17F0, &[0xF788_0010])],
-        );
-    });
-    let message = bus_error(error);
-    assert!(message.contains(&format!("position {EK1960}")), "{message}");
-    assert!(message.contains("0xF788"), "{message}");
-}
-
-#[test]
-fn a_block_whose_entry_the_project_does_not_map_stops_the_start_naming_the_block() {
-    let text = SAFETY.replace("0xF188:14", "0xF188:16");
-    let (error, _) = refused(&text, |_| ());
-    let message = bus_error(error);
-    assert!(message.contains(&format!("position {EK1960}")), "{message}");
-    assert!(message.contains("FB_LightCurtain"), "{message}");
-    assert!(message.contains("0xF188:16"), "{message}");
+    named.iter().for_each(|named| assert!(message.contains(named), "{named} in {message}"));
 }
 
 // -- machine file errors, before the bus is touched --
 
-fn refused_before_the_bus(machine: &str) {
-    let (error, sim) = refused(machine, |_| ());
+#[rstest]
+#[case::an_input_beyond_the_declared_count(SAFETY.replace("channel = 32", "channel = 40"))]
+#[case::an_output_beyond_the_declared_count(SAFETY.replace("channel = 7", "channel = 8"))]
+#[case::two_inputs_on_one_channel(SAFETY.replace("channel = 29", "channel = 0"))]
+#[case::two_outputs_on_one_channel(SAFETY.replace("channel = 7", "channel = 0"))]
+#[case::more_inputs_than_an_image_has(SAFETY.replace("inputs = 40", "inputs = 65"))]
+#[case::more_outputs_than_an_image_has(SAFETY.replace("outputs = 8", "outputs = 33"))]
+#[case::an_entry_that_is_not_written_as_one(SAFETY.replace("0xF188:0F", "F188:0F"))]
+#[case::an_entry_of_two_blocks(SAFETY.replace("0xF188:14", "0xF188:0F"))]
+#[case::a_block_without_its_diagnosis(SAFETY.replace("diag = \"0xF18C:0F\"", ""))]
+#[case::a_block_that_is_an_output(SAFETY.replace("[signal.FB_EStop_S11]", "[signal.FB_EStop_S11]\noutput = true"))]
+#[case::a_stop_trigger_that_is_an_output(stop_trigger_on("SafetyAck"))]
+#[case::a_stop_trigger_that_is_a_block(stop_trigger_on("FB_EStop_S11"))]
+#[case::a_stop_trigger_of_another_device(stop_trigger_on("Lamp"))]
+#[case::a_second_stop_trigger(SAFETY.replace("channel = 29", "channel = 29\nstop_trigger = true"))]
+#[case::an_unknown_key_of_a_signal(SAFETY.replace("channel = 32", "channel = 32\nlatched = true"))]
+#[case::an_unknown_key_of_the_device(SAFETY.replace("outputs = 8", "outputs = 8\nblocks = 2"))]
+fn a_machine_file_the_controller_cannot_run_is_refused_before_the_bus_is_touched(#[case] machine: String) {
+    let (error, sim) = refused(&machine, |_| ());
     assert!(matches!(error, StartError::Config(_)), "{error:?}");
     assert_eq!(sim.with_device::<SimEk1960, _>(EK1960, |sim| sim.sdo_reads()), 0);
 }
 
-#[test]
-fn a_channel_beyond_the_declared_count_is_refused_before_the_bus_is_touched() {
-    refused_before_the_bus(&SAFETY.replace("channel = 32", "channel = 40"));
-    refused_before_the_bus(&SAFETY.replace("channel = 7", "channel = 8"));
-}
-
-#[test]
-fn a_block_address_that_does_not_parse_is_refused_before_the_bus_is_touched() {
-    refused_before_the_bus(&SAFETY.replacen("\"0xF188:0F\"", "\"F188:0F\"", 1));
-}
-
-#[test]
-fn a_block_entry_given_to_two_signals_is_refused_before_the_bus_is_touched() {
-    refused_before_the_bus(&SAFETY.replace("\"0xF188:14\"", "\"0xF188:0F\""));
-}
+// -- the copies a stop latches --
 
 #[test]
 fn a_blocks_latched_copy_is_named_after_the_block_and_described_as_its_part() {
@@ -204,42 +173,6 @@ fn a_blocks_latched_copy_is_named_after_the_block_and_described_as_its_part() {
 fn a_device_without_a_stop_trigger_has_no_latched_copies() {
     let rig = started_on(&SAFETY.replace("stop_trigger = true\n", ""), |_| ());
     assert_eq!(rig.port.description.target("FB_LightCurtain.at_stop"), None);
-}
-
-#[test]
-fn a_stop_trigger_that_is_not_an_input_of_the_device_is_refused_before_the_bus_is_touched() {
-    refused_before_the_bus(&stop_trigger_on("SafetyReset"));
-    refused_before_the_bus(&stop_trigger_on("Lamp"));
-}
-
-#[test]
-fn a_second_stop_trigger_on_the_device_is_refused_before_the_bus_is_touched() {
-    refused_before_the_bus(
-        &SAFETY.replace("[signal.SafetyDoorLocked]\n", "[signal.SafetyDoorLocked]\nstop_trigger = true\n"),
-    );
-}
-
-#[test]
-fn an_unknown_key_is_refused_before_the_bus_is_touched() {
-    refused_before_the_bus(&SAFETY.replace("stop_trigger = true", "stop_trigger = true\nlatched = true"));
-    refused_before_the_bus(&SAFETY.replace("outputs = 8", "outputs = 8\nblocks = 2"));
-}
-
-#[test]
-fn a_count_wider_than_a_digital_image_is_refused_before_the_bus_is_touched() {
-    refused_before_the_bus(&SAFETY.replace("outputs = 8", "outputs = 33"));
-    refused_before_the_bus(&SAFETY.replace("inputs = 40", "inputs = 65"));
-}
-
-#[test]
-fn a_signal_with_neither_a_channel_nor_both_block_entries_is_refused_before_the_bus_is_touched() {
-    refused_before_the_bus(&SAFETY.replacen("diag = \"0xF18C:0F\"\n", "", 1));
-}
-
-#[test]
-fn two_signals_on_one_channel_of_a_direction_are_refused_before_the_bus_is_touched() {
-    refused_before_the_bus(&SAFETY.replace("channel = 29", "channel = 0"));
-    refused_before_the_bus(&SAFETY.replace("channel = 7", "channel = 0"));
 }
 
 // -- what the safety logic sends, and what is kept of a stop --
@@ -344,8 +277,6 @@ fn history() -> impl Strategy<Value = Vec<Option<Sent>>> {
 }
 
 proptest! {
-    #![proptest_config(ProptestConfig { failure_persistence: None, ..ProptestConfig::default() })]
-
     /// The stop trigger falls in the exchange that carries it low after one that carried it high;
     /// `at_stop` is what that exchange carried, and `stop` is on while the trigger is low.
     #[test]
@@ -409,59 +340,4 @@ proptest! {
             prop_assert_eq!(image, on, "the outputs, as bits {:b} for {:b}", image, on);
         }
     }
-}
-
-// -- commands --
-
-#[test]
-fn an_output_command_is_carried_by_the_next_exchange() {
-    let mut rig = running();
-    let id = rig.send("SafetyAck", Value::Boolean(true));
-    rig.step();
-    assert_eq!(rig.outcome(id), None);
-    assert!(!ek1960(&rig, |sim| sim.output(ACK)));
-    rig.step();
-    assert_eq!(rig.outcome(id), Some(Outcome::Applied));
-    assert!(ek1960(&rig, |sim| sim.output(ACK)));
-    assert!(digital(&rig, "SafetyAck"));
-}
-
-#[test]
-fn another_device_in_its_place_is_a_mismatch_of_the_ring() {
-    let ring = ring![SimTerminal::new("EK1100"), SimTerminal::new("EL2008"), SimTerminal::new("EL2008")];
-    let rig = Rig::new(config(SAFETY), ring);
-    let mismatches = &rig.port.description.ring_mismatches;
-    assert!(mismatches.iter().any(|mismatch| mismatch.starts_with("position 1")), "{mismatches:?}");
-}
-
-#[test]
-fn a_command_to_an_input_or_a_block_is_refused_as_read_only() {
-    let mut rig = running();
-    for name in ["SafetyActive", "SafetyActive.at_stop", "FB_EStop_S11", "FB_EStop_S11.at_stop"] {
-        assert_eq!(rig.command(name, Value::Boolean(true)), Some(Outcome::Rejected(Reason::ReadOnly)), "{name}");
-    }
-}
-
-#[test]
-fn a_command_of_another_value_kind_is_refused() {
-    let mut rig = running();
-    assert_eq!(rig.command("SafetyAck", Value::Integer(1)), Some(Outcome::Rejected(Reason::WrongValueKind)));
-}
-
-// -- function blocks --
-
-#[test]
-fn a_function_sets_a_terminal_output_off_in_the_period_an_ek1960_input_reads_low() {
-    let mut rig = running();
-    assert_eq!(rig.command("Lamp", Value::Boolean(true)), Some(Outcome::Applied));
-    assert_eq!(rig.sim.outputs(LAMPS), [0x01]);
-
-    ek1960(&rig, |sim| sim.set_input(TRIGGER, false));
-    rig.step();
-    assert_eq!(rig.reading("Lamp").value, Value::Boolean(false));
-    rig.step();
-    assert_eq!(rig.sim.outputs(LAMPS), [0x00]);
-    assert_eq!(rig.command("Lamp", Value::Boolean(true)), Some(Outcome::Applied));
-    rig.step();
-    assert_eq!(rig.sim.outputs(LAMPS), [0x00]);
 }

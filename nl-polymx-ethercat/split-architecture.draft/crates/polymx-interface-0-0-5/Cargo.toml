@@ -23,6 +23,7 @@ tracing.workspace = true
 tonic-build = "0.12"
 
 [dev-dependencies]
+rstest = { version = "0.29.1", default-features = false }
 # The machine the interface is served on, on its simulated ring.
 polymx-machine = { path = "../polymx-machine", default-features = false, features = ["simulated-ring"] }
 ethercat-server = { path = "../ethercat-server", default-features = false }

@@ -179,8 +179,6 @@ impl Queues {
 }
 
 proptest! {
-    #![proptest_config(ProptestConfig { failure_persistence: None, ..ProptestConfig::default() })]
-
     #[test]
     fn no_accepted_command_no_outcome_and_no_change_is_lost_unnoticed_between_a_front_end_and_a_cycle(
         steps in prop::collection::vec(

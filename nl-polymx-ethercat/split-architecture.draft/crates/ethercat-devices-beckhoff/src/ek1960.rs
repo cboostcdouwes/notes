@@ -692,91 +692,9 @@ mod tests {
         assert_eq!(image_bytes(&[]), 0);
     }
 
-    #[test]
-    fn an_entry_the_project_does_not_map_is_refused_by_name() {
-        let problem = entry_of(&entries(&example_tx()), at(0xF100, 3)).unwrap_err();
-        assert!(problem.contains("0xF100:03"), "{problem}");
-    }
-
-    #[test]
-    fn an_entry_mapped_twice_is_refused() {
-        let tx = vec![pdo(0x1BFF, vec![0xF100_0108]), pdo(0x1BFE, vec![0xF100_0108])];
-        let problem = entry_of(&entries(&tx), at(0xF100, 1)).unwrap_err();
-        assert!(problem.contains("mapped twice"), "{problem}");
-    }
-
-    /// The rig's mapping, as its start-up log listed it on 2026-12-03 with the rebuilt safety
-    /// project: the logic's standard outputs as one 32-bit entry, seven function blocks' state
-    /// and diagnosis as separate entries (subindexes 0E-14), and the device status.
-    fn rig_tx() -> Pdos {
-        vec![
-            pdo(0x1BF0, vec![0xF688_0020]),
-            pdo(0x1BF1, (0x0E..=0x14).flat_map(|fb: u32| [0xF188_0008 | fb << 8, 0xF18C_0010 | fb << 8]).collect()),
-            pdo(0x1BFF, vec![0xF100_0108, 0xF100_0208]),
-        ]
-    }
-
     /// The rig's output mapping: the logic's standard inputs as one 8-bit entry, then padding.
     fn rig_rx() -> Pdos {
         vec![pdo(0x17F0, vec![0xF788_0008]), pdo(0x17FF, vec![0x0000_0010])]
-    }
-
-    #[test]
-    fn the_rigs_standard_signals_are_its_two_packed_entries() {
-        let layout = layout(&rig_rx(), &rig_tx(), 32, 8).unwrap();
-        assert_eq!(layout.inputs, Place { bit_offset: 0, bits: 32 });
-        assert_eq!(layout.outputs, Place { bit_offset: 0, bits: 8 });
-    }
-
-    /// The rig's input mapping with safety program v5, as its start-up log listed it on
-    /// 2026-12-09: the standard outputs widened to 40 bits (33 signals, 7 padding), and the
-    /// seven blocks' info data moved to subindexes 0F-15.
-    fn rig_tx_v5() -> Pdos {
-        vec![
-            pdo(0x1BF0, vec![0xF688_0028]),
-            pdo(0x1BF1, (0x0F..=0x15).flat_map(|fb: u32| [0xF188_0008 | fb << 8, 0xF18C_0010 | fb << 8]).collect()),
-            pdo(0x1BFF, vec![0xF100_0108, 0xF100_0208]),
-        ]
-    }
-
-    #[test]
-    fn the_v5_mapping_is_refused_against_the_v3_count() {
-        let problem = layout(&rig_rx(), &rig_tx_v5(), 32, 8).unwrap_err();
-        assert!(problem.contains("maps 40 bits of 0xF688"), "{problem}");
-    }
-
-    /// A block whose state is 0xF188:`fb` and diagnosis 0xF18C:`fb`, as the rig maps them.
-    fn block(name: &str, fb: u8) -> BlockSpec {
-        BlockSpec { context: name.to_owned(), state: at(0xF188, fb), diag: at(0xF18C, fb) }
-    }
-
-    #[test]
-    fn the_rigs_seven_blocks_are_taken() {
-        let blocks: Vec<_> = (0x0E..=0x14).map(|fb| block(&format!("FB{fb}"), fb)).collect();
-        assert!(resolve_blocks(&entries(&rig_tx()), &blocks).is_ok());
-    }
-
-    #[test]
-    fn a_block_entry_the_project_does_not_map_is_refused_by_the_blocks_name() {
-        let problem = resolve_blocks(&entries(&example_tx()), &[block("FB2", 0x0F)]).unwrap_err();
-        assert!(problem.contains("FB2"), "{problem}");
-        assert!(problem.contains("0xF188:0F"), "{problem}");
-    }
-
-    #[test]
-    fn a_block_entry_of_the_wrong_width_is_refused() {
-        // State and diagnosis swapped: both entries are mapped, neither at its width.
-        let swapped = BlockSpec { context: "FB1".to_owned(), state: at(0xF18C, 0x0E), diag: at(0xF188, 0x0E) };
-        let problem = resolve_blocks(&entries(&example_tx()), &[swapped]).unwrap_err();
-        assert!(problem.contains("16 bits, where a state is 8"), "{problem}");
-    }
-
-    #[test]
-    fn a_count_the_safety_project_does_not_map_is_refused() {
-        // The count is the entry's width, unused bits included: 29 against 32 mapped.
-        assert!(layout(&rig_rx(), &rig_tx(), 29, 8).is_err());
-        // Declared inputs, but this project sends no standard signals back.
-        assert!(layout(&rig_rx(), &example_tx(), 2, 8).is_err());
     }
 
     #[test]
@@ -785,29 +703,9 @@ mod tests {
     }
 
     #[test]
-    fn the_refusal_names_the_object_whose_width_disagrees() {
-        let problem = layout(&rig_rx(), &rig_tx(), 32, 3).unwrap_err();
-        assert!(problem.contains("0xF788"), "{problem}");
-    }
-
-    #[test]
-    fn the_refusal_names_an_object_the_project_does_not_map() {
-        let problem = layout(&rig_rx(), &example_tx(), 2, 8).unwrap_err();
-        assert!(problem.contains("0xF688"), "{problem}");
-    }
-
-    #[test]
     fn the_log_shows_padding_as_padding() {
         let lines = mapping_lines("output", &rig_rx());
         assert!(lines[3].ends_with("output PDO 0x17FF:01 = 0x00000010 (padding, 16 bits)"), "{}", lines[3]);
-    }
-
-    #[test]
-    fn standard_signals_mapped_twice_are_refused() {
-        let mut tx = rig_tx();
-        tx.push(pdo(0x1BFE, vec![0xF688_0020]));
-        let problem = layout(&rig_rx(), &tx, 32, 8).unwrap_err();
-        assert!(problem.contains("0xF688 is mapped twice"), "{problem}");
     }
 
     #[test]

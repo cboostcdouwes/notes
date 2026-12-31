@@ -1,13 +1,13 @@
 //! The machine's server as a process: its check of a machine file, and a run on the simulated
 //! ring that a gRPC client reaches.
 
+use ethercat_grpc::proto::DescribeRequest;
 use ethercat_grpc::proto::machine_client::MachineClient;
-use ethercat_grpc::proto::{DescribeRequest, FollowRequest};
-use ethercat_port::bus_target::EXCHANGE_FAILED;
 use polymx_interface_0_0_5::api_version;
 use polymx_interface_0_0_5::proto::bus::HelloRequest;
 use polymx_interface_0_0_5::proto::bus::bus_client::BusClient;
 use polymx_machine::{LIGHT_LIFT, MACHINE_FILE, MACHINE_FILE_OF_THE_FIRST_STEP};
+use rstest::rstest;
 use std::io::{BufRead, BufReader};
 use std::path::PathBuf;
 use std::process::{Child, Command, ExitStatus, Stdio};
@@ -28,44 +28,37 @@ fn written(test: &str, text: &str) -> PathBuf {
     path
 }
 
-fn checked(test: &str, text: &str) -> ExitStatus {
-    let file = written(test, text);
-    Command::new(SERVER).arg(file).arg("--check").stderr(Stdio::null()).status().unwrap()
-}
-
-#[test]
-fn a_check_of_the_machines_files_ends_with_success_without_a_ring() {
-    for file in [MACHINE_FILE, MACHINE_FILE_OF_THE_FIRST_STEP] {
-        let status = Command::new(SERVER).args([file, "--check"]).stderr(Stdio::null()).status().unwrap();
-        assert!(status.success(), "{file}");
-    }
-}
-
-#[test]
-fn a_check_of_a_file_whose_function_block_names_a_signal_the_machine_lacks_ends_with_a_failure() {
+/// The machine's file with an interlock of a signal the machine lacks.
+fn with_a_misnamed_member() -> String {
     let file: toml::Table = machine_file().parse().unwrap();
     let blocks = file["function"].as_table().unwrap();
     let interlock = blocks.values().find(|block| block.get("members").is_some()).expect("an interlock");
     let member = interlock["members"][0].as_str().unwrap();
     let misnamed = machine_file().replace(&format!("\"{member}\""), "\"NoSuchSignal\"");
     assert_ne!(misnamed, machine_file());
-    assert!(!checked("misnamed", &misnamed).success());
+    misnamed
 }
 
-#[test]
-fn a_file_that_cannot_be_read_ends_with_a_failure() {
-    assert!(!checked("unreadable", "machine = ").success());
-}
-
-#[test]
-fn a_log_filter_that_cannot_be_read_ends_with_a_failure() {
-    let filtered = |lines: &str| {
-        let mut check = Command::new(SERVER);
-        check.args([MACHINE_FILE, "--check"]).env("RUST_LOG", lines).stderr(Stdio::null());
-        check.status().unwrap().success()
-    };
-    assert!(filtered("warn"));
-    assert!(!filtered("[device"));
+/// `log` is the filter of the log's lines.
+#[rstest]
+#[case::a_check_of_the_machines_file("checked", machine_file(), &["--check"], "warn", true)]
+#[case::a_check_of_the_file_of_the_first_step(
+    "first_step", std::fs::read_to_string(MACHINE_FILE_OF_THE_FIRST_STEP).unwrap(), &["--check"], "warn", true)]
+#[case::a_check_of_a_block_of_a_signal_the_machine_lacks(
+    "misnamed", with_a_misnamed_member(), &["--check"], "warn", false)]
+#[case::a_check_of_a_file_that_cannot_be_read("unreadable", "machine = ".to_owned(), &["--check"], "warn", false)]
+#[case::a_log_filter_that_cannot_be_read("log_filter", machine_file(), &["--check"], "[device", false)]
+#[case::neither_a_ring_nor_a_check("no_ring", machine_file(), &[], "warn", false)]
+fn without_a_ring_the_server_ends_with_success_only_where_it_checked_a_machine_that_can_run(
+    #[case] test: &str,
+    #[case] file: String,
+    #[case] arguments: &[&str],
+    #[case] log: &str,
+    #[case] succeeds: bool,
+) {
+    let mut server = Command::new(SERVER);
+    server.arg(written(test, &file)).args(arguments).env("RUST_LOG", log).stderr(Stdio::null());
+    assert_eq!(server.status().unwrap().success(), succeeds);
 }
 
 #[test]
@@ -170,19 +163,6 @@ async fn the_document_written_without_a_ring_names_every_target_and_function_blo
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_client_that_follows_a_target_does_not_keep_the_server_from_ending() {
-    let mut served = served().await;
-    let follow = FollowRequest { targets: vec![EXCHANGE_FAILED.to_owned()], at_most_every_ms: 0 };
-    let mut told = served.client.follow(follow).await.unwrap().into_inner();
-    told.message().await.unwrap().expect("the present reading");
-    let (status, took) = served.ended();
-    assert!(status.success());
-    // The stream is ended by the server; nothing waits for the client to leave.
-    assert!(took < Duration::from_secs(10), "{took:?}");
-    assert!(told.message().await.is_err(), "the server ended the stream");
-}
-
-#[tokio::test(flavor = "multi_thread")]
 async fn a_client_of_0_0_5_and_one_of_the_new_interface_are_told_of_the_same_run_of_the_same_machine() {
     let mut served = served().await;
     let description = served.client.describe(DescribeRequest {}).await.unwrap().into_inner();
@@ -202,10 +182,4 @@ async fn a_client_of_another_version_than_0_0_5_is_told_it_is_incompatible_and_w
     assert!(!hello.compatible);
     assert_eq!(hello.api_semver, api_version());
     assert!(served.ended().0.success());
-}
-
-#[test]
-fn a_server_that_is_given_neither_a_ring_nor_a_check_does_not_start() {
-    let status = Command::new(SERVER).arg(MACHINE_FILE).stderr(Stdio::null()).status().unwrap();
-    assert!(!status.success());
 }

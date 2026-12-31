@@ -189,6 +189,7 @@ mod tests {
     use ethercat_frontend::ClientLimits;
     use ethercat_port::{AxisState, Capacities, CycleEnd, Description, State};
     use ethercat_testkit::log_lines::{LogLine, ReadLog};
+    use rstest::rstest;
     use std::sync::Arc;
     use tracing::Level;
 
@@ -332,26 +333,21 @@ mod tests {
         assert_eq!(lines[0].field("position"), Some(AXIS_AT.to_string().as_str()));
     }
 
+    #[rstest]
+    #[case::a_code_with_a_meaning(FAULT.0, "0x2310", Some(FAULT.1))]
+    #[case::the_largest(u32::MAX, "0xFFFFFFFF", None)]
     #[tokio::test]
-    async fn a_raised_drive_fault_tells_the_code_the_drive_reports_and_what_it_means() {
+    async fn a_raised_drive_fault_tells_the_code_the_drive_reports_and_what_it_means(
+        #[case] code: u32,
+        #[case] told: &str,
+        #[case] meaning: Option<&str>,
+    ) {
         let log = ReadLog::start();
         let (clients, mut cycle) = machine(ClientLimits::default());
         logged(&clients, &mut cycle).await;
-        let (code, meaning) = FAULT;
         cycle.step(&[(DRIVE_FAULT, ON), (FAULT_CODE, Value::Integer(code.into()))]);
         let lines = lines_with(&log, &mut cycle, DRIVE_FAULT, 1).await;
-        assert_eq!(lines[0].field("fault_code"), Some("0x2310"));
-        assert_eq!(lines[0].field("fault"), Some(meaning));
-    }
-
-    #[tokio::test]
-    async fn the_largest_fault_code_is_logged_as_the_drive_reports_it() {
-        let log = ReadLog::start();
-        let (clients, mut cycle) = machine(ClientLimits::default());
-        logged(&clients, &mut cycle).await;
-        cycle.step(&[(DRIVE_FAULT, ON), (FAULT_CODE, Value::Integer(u32::MAX.into()))]);
-        let lines = lines_with(&log, &mut cycle, DRIVE_FAULT, 1).await;
-        assert_eq!(lines[0].field("fault_code"), Some("0xFFFFFFFF"));
+        assert_eq!((lines[0].field("fault_code"), lines[0].field("fault")), (Some(told), meaning));
     }
 
     #[tokio::test]

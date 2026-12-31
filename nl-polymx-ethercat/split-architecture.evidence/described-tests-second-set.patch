@@ -1,87 +1,4 @@
-diff -ruN -x target -x .git more7-draft/Cargo.lock more7-combined/Cargo.lock
---- more7-draft/Cargo.lock	2026-12-31 19:30:29.384704783 +0100
-+++ more7-combined/Cargo.lock	2026-12-31 19:47:30.537550339 +0100
-@@ -624,11 +624,9 @@
- dependencies = [
-  "axum",
-  "clap",
-- "ethercat-devices-axis",
-  "ethercat-devices-beckhoff",
-  "ethercat-frontend",
-  "ethercat-grpc",
-- "ethercat-machine-file",
-  "ethercat-port",
-  "ethercat-realtime",
-  "ethercat-testkit",
-@@ -636,6 +634,7 @@
-  "http-body-util",
-  "prost-reflect",
-  "roxmltree",
-+ "rstest",
-  "serde",
-  "serde_json",
-  "tokio",
-@@ -674,6 +673,7 @@
-  "ethercat-realtime",
-  "ethercat-testkit",
-  "proptest",
-+ "rstest",
-  "schemars",
-  "serde",
-  "tracing",
-@@ -714,11 +714,7 @@
- version = "0.1.0"
- dependencies = [
-  "derive_setters",
-- "ethercat-devices-axis",
-- "ethercat-devices-beckhoff",
-- "ethercat-machine-file",
-  "ethercat-port",
-- "ethercat-realtime",
-  "ethercat-testkit",
-  "proptest",
-  "rstest",
-@@ -779,6 +775,7 @@
- version = "0.1.0"
- dependencies = [
-  "proptest",
-+ "rstest",
-  "rtrb",
-  "schemars",
-  "serde",
-@@ -798,6 +795,7 @@
-  "heapless",
-  "nix",
-  "proptest",
-+ "rstest",
-  "rtrb",
-  "schemars",
-  "serde",
-@@ -844,6 +842,7 @@
-  "ethercat-recorder",
-  "ethercat-testkit",
-  "flate2",
-+ "rstest",
-  "thiserror",
-  "tokio",
-  "toml",
-@@ -875,6 +874,7 @@
-  "ethercat-port",
-  "ethercat-realtime",
-  "proptest",
-+ "rstest",
-  "tracing",
-  "tracing-subscriber",
- ]
-@@ -1648,6 +1648,7 @@
-  "futures-util",
-  "polymx-machine",
-  "prost 0.13.5",
-+ "rstest",
-  "tokio",
-  "tokio-stream",
-  "tonic",
-diff -ruN -x target -x .git more7-draft/crates/ethercat-debug-panel/Cargo.toml more7-combined/crates/ethercat-debug-panel/Cargo.toml
+diff -ruN -x target -x .git -x Cargo.lock more7-draft/crates/ethercat-debug-panel/Cargo.toml more7-combined/crates/ethercat-debug-panel/Cargo.toml
 --- more7-draft/crates/ethercat-debug-panel/Cargo.toml	2026-12-31 16:58:53.308483743 +0100
 +++ more7-combined/crates/ethercat-debug-panel/Cargo.toml	2026-12-31 19:46:01.758430759 +0100
 @@ -29,10 +29,9 @@
@@ -96,8 +13,8 @@ diff -ruN -x target -x .git more7-draft/crates/ethercat-debug-panel/Cargo.toml m
  tower = { version = "0.5", features = ["util"] }
  http-body-util = "0.1"
 +rstest = { version = "0.29.1", default-features = false }
-diff -ruN -x target -x .git more7-draft/crates/ethercat-debug-panel/src/machine.rs more7-combined/crates/ethercat-debug-panel/src/machine.rs
---- more7-draft/crates/ethercat-debug-panel/src/machine.rs	2026-12-31 16:58:53.318055555 +0100
+diff -ruN -x target -x .git -x Cargo.lock more7-draft/crates/ethercat-debug-panel/src/machine.rs more7-combined/crates/ethercat-debug-panel/src/machine.rs
+--- more7-draft/crates/ethercat-debug-panel/src/machine.rs	2026-12-31 21:47:36.951690587 +0100
 +++ more7-combined/crates/ethercat-debug-panel/src/machine.rs	2026-12-31 19:47:20.865062516 +0100
 @@ -145,3 +145,20 @@
          reply.map(Some).map_err(|error| Status::internal(error.to_string()))
@@ -120,8 +37,8 @@ diff -ruN -x target -x .git more7-draft/crates/ethercat-debug-panel/src/machine.
 +        assert_eq!(as_json(&message)["data"], "QOL7/w==");
 +    }
 +}
-diff -ruN -x target -x .git more7-draft/crates/ethercat-debug-panel/src/schematic.rs more7-combined/crates/ethercat-debug-panel/src/schematic.rs
---- more7-draft/crates/ethercat-debug-panel/src/schematic.rs	2026-12-31 11:26:44.818311164 +0100
+diff -ruN -x target -x .git -x Cargo.lock more7-draft/crates/ethercat-debug-panel/src/schematic.rs more7-combined/crates/ethercat-debug-panel/src/schematic.rs
+--- more7-draft/crates/ethercat-debug-panel/src/schematic.rs	2026-12-31 21:47:36.951690587 +0100
 +++ more7-combined/crates/ethercat-debug-panel/src/schematic.rs	2026-12-31 19:47:20.865062516 +0100
 @@ -125,17 +125,17 @@
  #[cfg(test)]
@@ -245,8 +162,8 @@ diff -ruN -x target -x .git more7-draft/crates/ethercat-debug-panel/src/schemati
 -        assert!(matches!(refused("<svg><rect width='1"), Refused::NotXml(_)));
      }
  }
-diff -ruN -x target -x .git more7-draft/crates/ethercat-debug-panel/tests/bridge.rs more7-combined/crates/ethercat-debug-panel/tests/bridge.rs
---- more7-draft/crates/ethercat-debug-panel/tests/bridge.rs	2026-12-31 18:00:17.186007934 +0100
+diff -ruN -x target -x .git -x Cargo.lock more7-draft/crates/ethercat-debug-panel/tests/bridge.rs more7-combined/crates/ethercat-debug-panel/tests/bridge.rs
+--- more7-draft/crates/ethercat-debug-panel/tests/bridge.rs	2026-12-31 21:47:36.951690587 +0100
 +++ more7-combined/crates/ethercat-debug-panel/tests/bridge.rs	2026-12-31 19:47:20.865062516 +0100
 @@ -5,17 +5,13 @@
  use axum::body::Body;
@@ -881,7 +798,7 @@ diff -ruN -x target -x .git more7-draft/crates/ethercat-debug-panel/tests/bridge
      let (status, _) = without.asked(Request::get("/schematic.svg").body(Body::empty()).unwrap()).await;
      assert_eq!(status, StatusCode::NOT_FOUND);
      without.end().await;
-diff -ruN -x target -x .git more7-draft/crates/ethercat-devices-axis/Cargo.toml more7-combined/crates/ethercat-devices-axis/Cargo.toml
+diff -ruN -x target -x .git -x Cargo.lock more7-draft/crates/ethercat-devices-axis/Cargo.toml more7-combined/crates/ethercat-devices-axis/Cargo.toml
 --- more7-draft/crates/ethercat-devices-axis/Cargo.toml	2026-12-31 18:30:57.571238408 +0100
 +++ more7-combined/crates/ethercat-devices-axis/Cargo.toml	2026-12-31 19:53:18.769421543 +0100
 @@ -30,13 +30,5 @@
@@ -898,8 +815,8 @@ diff -ruN -x target -x .git more7-draft/crates/ethercat-devices-axis/Cargo.toml 
 -[[test]]
  name = "every_drive"
  required-features = ["machine-file"]
-diff -ruN -x target -x .git more7-draft/crates/ethercat-devices-axis/tests/ecomodul.rs more7-combined/crates/ethercat-devices-axis/tests/ecomodul.rs
---- more7-draft/crates/ethercat-devices-axis/tests/ecomodul.rs	2026-12-31 19:32:26.649748058 +0100
+diff -ruN -x target -x .git -x Cargo.lock more7-draft/crates/ethercat-devices-axis/tests/ecomodul.rs more7-combined/crates/ethercat-devices-axis/tests/ecomodul.rs
+--- more7-draft/crates/ethercat-devices-axis/tests/ecomodul.rs	2026-12-31 21:47:36.951690587 +0100
 +++ more7-combined/crates/ethercat-devices-axis/tests/ecomodul.rs	1970-01-01 01:00:00.000000000 +0100
 @@ -1,1025 +0,0 @@
 -//! The ECOMODUL driver on a simulated ring, through the cycle: startup, both axes homing and
@@ -1927,7 +1844,7 @@ diff -ruN -x target -x .git more7-draft/crates/ethercat-devices-axis/tests/ecomo
 -        assert!(explained.is_some_and(|text| !text.is_empty()), "axis {number}");
 -    }
 -}
-diff -ruN -x target -x .git more7-draft/crates/ethercat-devices-axis/tests/every_drive/accepted_amounts.rs more7-combined/crates/ethercat-devices-axis/tests/every_drive/accepted_amounts.rs
+diff -ruN -x target -x .git -x Cargo.lock more7-draft/crates/ethercat-devices-axis/tests/every_drive/accepted_amounts.rs more7-combined/crates/ethercat-devices-axis/tests/every_drive/accepted_amounts.rs
 --- more7-draft/crates/ethercat-devices-axis/tests/every_drive/accepted_amounts.rs	1970-01-01 01:00:00.000000000 +0100
 +++ more7-combined/crates/ethercat-devices-axis/tests/every_drive/accepted_amounts.rs	2026-12-31 21:12:13.453019144 +0100
 @@ -0,0 +1,59 @@
@@ -1990,8 +1907,8 @@ diff -ruN -x target -x .git more7-draft/crates/ethercat-devices-axis/tests/every
 +    comes_to_rest(&mut rig);
 +    assert_eq!(rig.axis(AXIS).position, 5000);
 +}
-diff -ruN -x target -x .git more7-draft/crates/ethercat-devices-axis/tests/every_drive/drives/ecomodul.rs more7-combined/crates/ethercat-devices-axis/tests/every_drive/drives/ecomodul.rs
---- more7-draft/crates/ethercat-devices-axis/tests/every_drive/drives/ecomodul.rs	2026-12-31 18:28:37.610462823 +0100
+diff -ruN -x target -x .git -x Cargo.lock more7-draft/crates/ethercat-devices-axis/tests/every_drive/drives/ecomodul.rs more7-combined/crates/ethercat-devices-axis/tests/every_drive/drives/ecomodul.rs
+--- more7-draft/crates/ethercat-devices-axis/tests/every_drive/drives/ecomodul.rs	2026-12-31 21:47:36.951690587 +0100
 +++ more7-combined/crates/ethercat-devices-axis/tests/every_drive/drives/ecomodul.rs	2026-12-31 21:12:13.453019144 +0100
 @@ -1,9 +1,16 @@
  use super::DriveUnderTest;
@@ -2196,8 +2113,8 @@ diff -ruN -x target -x .git more7-draft/crates/ethercat-devices-axis/tests/every
 +    rig.steps(2);
 +    assert_eq!(rig.edges(&format!("ECOMODUL@{AT}.axis_{SECOND_AXIS}.drive_fault")), (1, 0));
 +}
-diff -ruN -x target -x .git more7-draft/crates/ethercat-devices-axis/tests/every_drive/drives/ix7nh.rs more7-combined/crates/ethercat-devices-axis/tests/every_drive/drives/ix7nh.rs
---- more7-draft/crates/ethercat-devices-axis/tests/every_drive/drives/ix7nh.rs	2026-12-31 18:28:37.610972738 +0100
+diff -ruN -x target -x .git -x Cargo.lock more7-draft/crates/ethercat-devices-axis/tests/every_drive/drives/ix7nh.rs more7-combined/crates/ethercat-devices-axis/tests/every_drive/drives/ix7nh.rs
+--- more7-draft/crates/ethercat-devices-axis/tests/every_drive/drives/ix7nh.rs	2026-12-31 21:47:36.951690587 +0100
 +++ more7-combined/crates/ethercat-devices-axis/tests/every_drive/drives/ix7nh.rs	2026-12-31 21:12:13.453019144 +0100
 @@ -1,9 +1,17 @@
  use super::DriveUnderTest;
@@ -2480,8 +2397,8 @@ diff -ruN -x target -x .git more7-draft/crates/ethercat-devices-axis/tests/every
 +    assert_eq!((rig.axis(AXIS).state, rig.axis(AXIS).referenced), (AxisState::Error, false));
 +    assert_eq!(rig.edges(&format!("{AXIS}.{}", axis_condition::DRIVE_IGNORED_COMMAND)), (1, 0));
 +}
-diff -ruN -x target -x .git more7-draft/crates/ethercat-devices-axis/tests/every_drive/drives/mod.rs more7-combined/crates/ethercat-devices-axis/tests/every_drive/drives/mod.rs
---- more7-draft/crates/ethercat-devices-axis/tests/every_drive/drives/mod.rs	2026-12-31 17:22:44.860032198 +0100
+diff -ruN -x target -x .git -x Cargo.lock more7-draft/crates/ethercat-devices-axis/tests/every_drive/drives/mod.rs more7-combined/crates/ethercat-devices-axis/tests/every_drive/drives/mod.rs
+--- more7-draft/crates/ethercat-devices-axis/tests/every_drive/drives/mod.rs	2026-12-31 21:47:36.951690587 +0100
 +++ more7-combined/crates/ethercat-devices-axis/tests/every_drive/drives/mod.rs	2026-12-31 21:12:13.453019144 +0100
 @@ -37,6 +37,11 @@
      fn act(simulated: &mut Self::Simulated, acts: bool);
@@ -2495,7 +2412,7 @@ diff -ruN -x target -x .git more7-draft/crates/ethercat-devices-axis/tests/every
      // What only some simulated drives do.
  
      /// It brakes the axis by itself, as at a limit switch.
-diff -ruN -x target -x .git more7-draft/crates/ethercat-devices-axis/tests/every_drive/lost_exchanges.rs more7-combined/crates/ethercat-devices-axis/tests/every_drive/lost_exchanges.rs
+diff -ruN -x target -x .git -x Cargo.lock more7-draft/crates/ethercat-devices-axis/tests/every_drive/lost_exchanges.rs more7-combined/crates/ethercat-devices-axis/tests/every_drive/lost_exchanges.rs
 --- more7-draft/crates/ethercat-devices-axis/tests/every_drive/lost_exchanges.rs	1970-01-01 01:00:00.000000000 +0100
 +++ more7-combined/crates/ethercat-devices-axis/tests/every_drive/lost_exchanges.rs	2026-12-31 21:12:13.453019144 +0100
 @@ -0,0 +1,103 @@
@@ -2602,8 +2519,8 @@ diff -ruN -x target -x .git more7-draft/crates/ethercat-devices-axis/tests/every
 +    rig.step();
 +    assert_eq!(rig.sim.outputs(AT), sent);
 +}
-diff -ruN -x target -x .git more7-draft/crates/ethercat-devices-axis/tests/every_drive/machine.rs more7-combined/crates/ethercat-devices-axis/tests/every_drive/machine.rs
---- more7-draft/crates/ethercat-devices-axis/tests/every_drive/machine.rs	2026-12-31 17:22:44.860212417 +0100
+diff -ruN -x target -x .git -x Cargo.lock more7-draft/crates/ethercat-devices-axis/tests/every_drive/machine.rs more7-combined/crates/ethercat-devices-axis/tests/every_drive/machine.rs
+--- more7-draft/crates/ethercat-devices-axis/tests/every_drive/machine.rs	2026-12-31 21:47:36.951690587 +0100
 +++ more7-combined/crates/ethercat-devices-axis/tests/every_drive/machine.rs	2026-12-31 21:12:13.453019144 +0100
 @@ -1,16 +1,25 @@
 -//! The machine of these tests: one axis behind the drive under test, stated in a machine file whole.
@@ -2778,9 +2695,9 @@ diff -ruN -x target -x .git more7-draft/crates/ethercat-devices-axis/tests/every
 +pub fn goes(rig: &mut Rig, speed: i32) {
 +    rig.step_until("the axis picks up speed", 500, |rig| rig.axis(AXIS).speed.abs() >= speed);
  }
-diff -ruN -x target -x .git more7-draft/crates/ethercat-devices-axis/tests/every_drive/main.rs more7-combined/crates/ethercat-devices-axis/tests/every_drive/main.rs
---- more7-draft/crates/ethercat-devices-axis/tests/every_drive/main.rs	2026-12-31 18:21:14.386195498 +0100
-+++ more7-combined/crates/ethercat-devices-axis/tests/every_drive/main.rs	2026-12-31 21:12:13.453019144 +0100
+diff -ruN -x target -x .git -x Cargo.lock more7-draft/crates/ethercat-devices-axis/tests/every_drive/main.rs more7-combined/crates/ethercat-devices-axis/tests/every_drive/main.rs
+--- more7-draft/crates/ethercat-devices-axis/tests/every_drive/main.rs	2026-12-31 21:47:36.951690587 +0100
++++ more7-combined/crates/ethercat-devices-axis/tests/every_drive/main.rs	2026-12-31 21:42:12.644147650 +0100
 @@ -6,10 +6,17 @@
  //!   the axis;
  //! - [`whatever_happens_the_axis_is_as_expected`] tries sequences nobody thought of.
@@ -2900,7 +2817,7 @@ diff -ruN -x target -x .git more7-draft/crates/ethercat-devices-axis/tests/every
          2 => prop::sample::select(vec![HomingFails, DriveBrakes, Fault, PowerLost, ControlLost]),
          2 => prop::sample::select(vec![CircuitOpens, CircuitCloses, CircuitCloses]),
          1 => prop_oneof![(1usize..4).prop_map(ExchangesFail), Just(StatusBitsMissing)],
-@@ -301,8 +323,11 @@
+@@ -301,24 +323,97 @@
      }
  }
  
@@ -2913,8 +2830,9 @@ diff -ruN -x target -x .git more7-draft/crates/ethercat-devices-axis/tests/every
 +/// On an axis that is off, homed or moving at first. A step that cannot happen is left out.
  #[rstest]
  fn whatever_happens_the_axis_is_as_expected<D: DriveUnderTest>(#[values(Ix7nh, Ecomodul)] _drive: D) {
-     let config = ProptestConfig { cases: 200, failure_persistence: None, ..ProptestConfig::default() };
-@@ -310,15 +335,85 @@
+-    let config = ProptestConfig { cases: 200, failure_persistence: None, ..ProptestConfig::default() };
++    let config = ProptestConfig { cases: 200, ..ProptestConfig::default() };
+     proptest!(config, |(
          stated in any_statement(),
          behaviour in any_behaviour(),
          first in prop::sample::select(vec![&[], HOMED, MOVING]),
@@ -3208,7 +3126,7 @@ diff -ruN -x target -x .git more7-draft/crates/ethercat-devices-axis/tests/every
              if !self.as_expected() || self.expected.stands() && self.position() != position {
                  return Err(self.broken("does not stay so"));
              }
-diff -ruN -x target -x .git more7-draft/crates/ethercat-devices-axis/tests/every_drive/moves_and_stops.rs more7-combined/crates/ethercat-devices-axis/tests/every_drive/moves_and_stops.rs
+diff -ruN -x target -x .git -x Cargo.lock more7-draft/crates/ethercat-devices-axis/tests/every_drive/moves_and_stops.rs more7-combined/crates/ethercat-devices-axis/tests/every_drive/moves_and_stops.rs
 --- more7-draft/crates/ethercat-devices-axis/tests/every_drive/moves_and_stops.rs	1970-01-01 01:00:00.000000000 +0100
 +++ more7-combined/crates/ethercat-devices-axis/tests/every_drive/moves_and_stops.rs	2026-12-31 21:12:13.453019144 +0100
 @@ -0,0 +1,166 @@
@@ -3378,7 +3296,7 @@ diff -ruN -x target -x .git more7-draft/crates/ethercat-devices-axis/tests/every
 +    let busy = Outcome::Rejected(Reason::Axis(AxisRefusal::Busy));
 +    assert_eq!(command(&mut rig, AxisCommand::ResetFault), Some(busy));
 +}
-diff -ruN -x target -x .git more7-draft/crates/ethercat-devices-axis/tests/every_drive/quiet_clients.rs more7-combined/crates/ethercat-devices-axis/tests/every_drive/quiet_clients.rs
+diff -ruN -x target -x .git -x Cargo.lock more7-draft/crates/ethercat-devices-axis/tests/every_drive/quiet_clients.rs more7-combined/crates/ethercat-devices-axis/tests/every_drive/quiet_clients.rs
 --- more7-draft/crates/ethercat-devices-axis/tests/every_drive/quiet_clients.rs	1970-01-01 01:00:00.000000000 +0100
 +++ more7-combined/crates/ethercat-devices-axis/tests/every_drive/quiet_clients.rs	2026-12-31 21:12:13.453019144 +0100
 @@ -0,0 +1,56 @@
@@ -3438,9 +3356,9 @@ diff -ruN -x target -x .git more7-draft/crates/ethercat-devices-axis/tests/every
 +        assert_eq!(rig.outcome(back), Some(Outcome::Applied));
 +    }
 +}
-diff -ruN -x target -x .git more7-draft/crates/ethercat-devices-axis/tests/every_drive/rates_and_homing.rs more7-combined/crates/ethercat-devices-axis/tests/every_drive/rates_and_homing.rs
---- more7-draft/crates/ethercat-devices-axis/tests/every_drive/rates_and_homing.rs	2026-12-31 17:22:44.860931417 +0100
-+++ more7-combined/crates/ethercat-devices-axis/tests/every_drive/rates_and_homing.rs	2026-12-31 21:12:13.453019144 +0100
+diff -ruN -x target -x .git -x Cargo.lock more7-draft/crates/ethercat-devices-axis/tests/every_drive/rates_and_homing.rs more7-combined/crates/ethercat-devices-axis/tests/every_drive/rates_and_homing.rs
+--- more7-draft/crates/ethercat-devices-axis/tests/every_drive/rates_and_homing.rs	2026-12-31 21:47:36.951690587 +0100
++++ more7-combined/crates/ethercat-devices-axis/tests/every_drive/rates_and_homing.rs	2026-12-31 21:42:12.644421325 +0100
 @@ -2,10 +2,10 @@
  //! the axis moves by it in the machine's units, or the machine does not start.
  
@@ -3474,6 +3392,15 @@ diff -ruN -x target -x .git more7-draft/crates/ethercat-devices-axis/tests/every
  /// The speed in each period until the axis stands, from the last before it moves.
  fn speeds_until_it_stands(rig: &mut Rig) -> Vec<f64> {
      let speed = |rig: &Rig| f64::from(rig.axis(AXIS).speed).abs();
+@@ -127,7 +123,7 @@
+ /// axis homes at the stated speeds and acceleration and has its reference. The drive makes every kind it has.
+ #[rstest]
+ fn a_homing_is_made_as_stated_or_refused_before_the_start<D: DriveUnderTest>(#[values(Ix7nh, Ecomodul)] _drive: D) {
+-    let config = ProptestConfig { cases: 3000, failure_persistence: None, ..ProptestConfig::default() };
++    let config = ProptestConfig { cases: 3000, ..ProptestConfig::default() };
+     let made = RefCell::new(HashSet::new());
+     let used = D::USED_BY_HOMINGS;
+     let machine = Machine::of::<D>().with("signal.Axis.limits.acceleration.max = 1_000_000");
 @@ -160,43 +156,135 @@
      assert_eq!(made.borrow().len(), D::KINDS_OF_HOMING, "a kind of method the drive has is always refused");
  }
@@ -3492,11 +3419,12 @@ diff -ruN -x target -x .git more7-draft/crates/ethercat-devices-axis/tests/every
 +/// and any other motion at the highest.
  #[rstest]
  fn an_axis_moves_and_brakes_at_the_stated_rates<D: DriveUnderTest>(#[values(Ix7nh, Ecomodul)] _drive: D) {
+-    let config = ProptestConfig { cases: 100, failure_persistence: None, ..ProptestConfig::default() };
 +    const FOLLOWED: f64 = 60_000.0;
 +    let to_the_end = AxisCommand::MoveTo { position: TRAVEL, direction: None };
 +    let motions =
 +        prop::sample::select(vec![to_the_end, to_the_end, AxisCommand::Home, AxisCommand::Speed { speed: FOLLOWED }]);
-     let config = ProptestConfig { cases: 100, failure_persistence: None, ..ProptestConfig::default() };
++    let config = ProptestConfig { cases: 100, ..ProptestConfig::default() };
      proptest!(config, |(
 -        speed in 20_000u32..=100_000,
          highest_acceleration in 400_000u32..=900_000,
@@ -3574,7 +3502,7 @@ diff -ruN -x target -x .git more7-draft/crates/ethercat-devices-axis/tests/every
 +/// another comes, also a speed of zero, and also where one comes in every period.
 +#[rstest]
 +fn an_axis_follows_the_last_speed_or_torque<D: DriveUnderTest>(#[values(Ix7nh, Ecomodul)] _drive: D) {
-+    let config = ProptestConfig { cases: 100, failure_persistence: None, ..ProptestConfig::default() };
++    let config = ProptestConfig { cases: 100, ..ProptestConfig::default() };
 +    let machine = Machine::of::<D>().without("signal.Axis.limits.position");
 +    proptest!(config, |(followed in prop::collection::vec((any_followed(), any::<bool>()), 1..=6))| {
 +        let mut rig = machine.homed::<D>();
@@ -3627,9 +3555,9 @@ diff -ruN -x target -x .git more7-draft/crates/ethercat-devices-axis/tests/every
 +        prop_assert_eq!(rig.axis(AXIS).state, AxisState::Idle);
      });
  }
-diff -ruN -x target -x .git more7-draft/crates/ethercat-devices-axis/tests/every_drive/readings.rs more7-combined/crates/ethercat-devices-axis/tests/every_drive/readings.rs
+diff -ruN -x target -x .git -x Cargo.lock more7-draft/crates/ethercat-devices-axis/tests/every_drive/readings.rs more7-combined/crates/ethercat-devices-axis/tests/every_drive/readings.rs
 --- more7-draft/crates/ethercat-devices-axis/tests/every_drive/readings.rs	1970-01-01 01:00:00.000000000 +0100
-+++ more7-combined/crates/ethercat-devices-axis/tests/every_drive/readings.rs	2026-12-31 21:12:13.453019144 +0100
++++ more7-combined/crates/ethercat-devices-axis/tests/every_drive/readings.rs	2026-12-31 21:42:12.644608744 +0100
 @@ -0,0 +1,214 @@
 +//! What an axis reports and how it is described.
 +
@@ -3687,7 +3615,7 @@ diff -ruN -x target -x .git more7-draft/crates/ethercat-devices-axis/tests/every
 +/// read the same with their decimals; the axis itself reads whole numbers.
 +#[test]
 +fn a_scale_changes_the_numbers_of_an_axis_and_nothing_else() {
-+    let config = ProptestConfig { cases: 60, failure_persistence: None, ..ProptestConfig::default() };
++    let config = ProptestConfig { cases: 60, ..ProptestConfig::default() };
 +    proptest!(config, |(
 +        lowest in -9_999i32..=0,
 +        homing_speed in 10_001i32..=49_999,
@@ -3845,8 +3773,8 @@ diff -ruN -x target -x .git more7-draft/crates/ethercat-devices-axis/tests/every
 +    let read = rig.reading(&part(SAFE_TORQUE_OFF)).fresh_at;
 +    assert_eq!(read.is_some(), D::OPEN_CIRCUIT.is_some());
 +}
-diff -ruN -x target -x .git more7-draft/crates/ethercat-devices-axis/tests/every_drive/refused_at_the_start.rs more7-combined/crates/ethercat-devices-axis/tests/every_drive/refused_at_the_start.rs
---- more7-draft/crates/ethercat-devices-axis/tests/every_drive/refused_at_the_start.rs	2026-12-31 19:23:25.757320632 +0100
+diff -ruN -x target -x .git -x Cargo.lock more7-draft/crates/ethercat-devices-axis/tests/every_drive/refused_at_the_start.rs more7-combined/crates/ethercat-devices-axis/tests/every_drive/refused_at_the_start.rs
+--- more7-draft/crates/ethercat-devices-axis/tests/every_drive/refused_at_the_start.rs	2026-12-31 21:47:36.951690587 +0100
 +++ more7-combined/crates/ethercat-devices-axis/tests/every_drive/refused_at_the_start.rs	2026-12-31 21:12:13.453019144 +0100
 @@ -7,10 +7,15 @@
  use ethercat_realtime::StartError;
@@ -3888,7 +3816,7 @@ diff -ruN -x target -x .git more7-draft/crates/ethercat-devices-axis/tests/every
  fn no_axis_starts_with<D: DriveUnderTest>(
      #[values(Ix7nh, Ecomodul)] _drive: D,
      #[case] change: Change,
-diff -ruN -x target -x .git more7-draft/crates/ethercat-devices-axis/tests/every_drive/set_up_at_the_start.rs more7-combined/crates/ethercat-devices-axis/tests/every_drive/set_up_at_the_start.rs
+diff -ruN -x target -x .git -x Cargo.lock more7-draft/crates/ethercat-devices-axis/tests/every_drive/set_up_at_the_start.rs more7-combined/crates/ethercat-devices-axis/tests/every_drive/set_up_at_the_start.rs
 --- more7-draft/crates/ethercat-devices-axis/tests/every_drive/set_up_at_the_start.rs	1970-01-01 01:00:00.000000000 +0100
 +++ more7-combined/crates/ethercat-devices-axis/tests/every_drive/set_up_at_the_start.rs	2026-12-31 21:12:13.453019144 +0100
 @@ -0,0 +1,55 @@
@@ -3947,9 +3875,9 @@ diff -ruN -x target -x .git more7-draft/crates/ethercat-devices-axis/tests/every
 +        (_, Err(error)) => panic!("{error}"),
 +    }
 +}
-diff -ruN -x target -x .git more7-draft/crates/ethercat-devices-axis/tests/every_drive/speed_changes.rs more7-combined/crates/ethercat-devices-axis/tests/every_drive/speed_changes.rs
+diff -ruN -x target -x .git -x Cargo.lock more7-draft/crates/ethercat-devices-axis/tests/every_drive/speed_changes.rs more7-combined/crates/ethercat-devices-axis/tests/every_drive/speed_changes.rs
 --- more7-draft/crates/ethercat-devices-axis/tests/every_drive/speed_changes.rs	1970-01-01 01:00:00.000000000 +0100
-+++ more7-combined/crates/ethercat-devices-axis/tests/every_drive/speed_changes.rs	2026-12-31 21:12:13.453019144 +0100
++++ more7-combined/crates/ethercat-devices-axis/tests/every_drive/speed_changes.rs	2026-12-31 21:42:12.644771266 +0100
 @@ -0,0 +1,386 @@
 +//! The function block by which a move changes its speed on its way: it sends the drive the same move again.
 +
@@ -4085,7 +4013,7 @@ diff -ruN -x target -x .git more7-draft/crates/ethercat-devices-axis/tests/every
 +/// are gone then, and the speed setting holds what it held before.
 +#[rstest]
 +fn a_move_goes_at_the_speed_of_the_last_change_it_passed<D: DriveUnderTest>(#[values(Ix7nh, Ecomodul)] _drive: D) {
-+    let config = ProptestConfig { cases: 200, failure_persistence: None, ..ProptestConfig::default() };
++    let config = ProptestConfig { cases: 200, ..ProptestConfig::default() };
 +    proptest!(config, |(changing in any_changing_move(), meanwhile in any_meanwhile(), later in 1usize..=250)| {
 +        let ChangingMove { from, end, speed, acceleration, ref changes, mut crowded } = changing;
 +        let mut rig = with_speed_changes::<D>();
@@ -4337,8 +4265,8 @@ diff -ruN -x target -x .git more7-draft/crates/ethercat-devices-axis/tests/every
 +    assert!(!failed(&rig));
 +    commanded(&mut rig, move_to(300_000));
 +}
-diff -ruN -x target -x .git more7-draft/crates/ethercat-devices-axis/tests/ix7nh.rs more7-combined/crates/ethercat-devices-axis/tests/ix7nh.rs
---- more7-draft/crates/ethercat-devices-axis/tests/ix7nh.rs	2026-12-31 19:25:14.815101151 +0100
+diff -ruN -x target -x .git -x Cargo.lock more7-draft/crates/ethercat-devices-axis/tests/ix7nh.rs more7-combined/crates/ethercat-devices-axis/tests/ix7nh.rs
+--- more7-draft/crates/ethercat-devices-axis/tests/ix7nh.rs	2026-12-31 21:47:36.951690587 +0100
 +++ more7-combined/crates/ethercat-devices-axis/tests/ix7nh.rs	1970-01-01 01:00:00.000000000 +0100
 @@ -1,2527 +0,0 @@
 -//! The iX7NH driver on a simulated ring, through the cycle: startup, homing, moves, stops,
@@ -6868,7 +6796,7 @@ diff -ruN -x target -x .git more7-draft/crates/ethercat-devices-axis/tests/ix7nh
 -        axis.state == AxisState::Idle && axis.position == 300
 -    });
 -}
-diff -ruN -x target -x .git more7-draft/crates/ethercat-devices-axis/tests/machines/slide.toml more7-combined/crates/ethercat-devices-axis/tests/machines/slide.toml
+diff -ruN -x target -x .git -x Cargo.lock more7-draft/crates/ethercat-devices-axis/tests/machines/slide.toml more7-combined/crates/ethercat-devices-axis/tests/machines/slide.toml
 --- more7-draft/crates/ethercat-devices-axis/tests/machines/slide.toml	2026-12-29 14:49:50.766140706 +0100
 +++ more7-combined/crates/ethercat-devices-axis/tests/machines/slide.toml	1970-01-01 01:00:00.000000000 +0100
 @@ -1,25 +0,0 @@
@@ -6897,7 +6825,7 @@ diff -ruN -x target -x .git more7-draft/crates/ethercat-devices-axis/tests/machi
 -device = 2
 -kind = "axis"
 -stopper = { torque_percent = 30, hold_ms = 100 }
-diff -ruN -x target -x .git more7-draft/crates/ethercat-devices-beckhoff/Cargo.toml more7-combined/crates/ethercat-devices-beckhoff/Cargo.toml
+diff -ruN -x target -x .git -x Cargo.lock more7-draft/crates/ethercat-devices-beckhoff/Cargo.toml more7-combined/crates/ethercat-devices-beckhoff/Cargo.toml
 --- more7-draft/crates/ethercat-devices-beckhoff/Cargo.toml	2026-12-31 18:30:57.576915147 +0100
 +++ more7-combined/crates/ethercat-devices-beckhoff/Cargo.toml	2026-12-31 19:46:01.783604278 +0100
 @@ -27,6 +27,7 @@
@@ -6908,8 +6836,8 @@ diff -ruN -x target -x .git more7-draft/crates/ethercat-devices-beckhoff/Cargo.t
  
  [[test]]
  name = "ek1960"
-diff -ruN -x target -x .git more7-draft/crates/ethercat-devices-beckhoff/src/ek1960.rs more7-combined/crates/ethercat-devices-beckhoff/src/ek1960.rs
---- more7-draft/crates/ethercat-devices-beckhoff/src/ek1960.rs	2026-12-31 18:34:54.824272771 +0100
+diff -ruN -x target -x .git -x Cargo.lock more7-draft/crates/ethercat-devices-beckhoff/src/ek1960.rs more7-combined/crates/ethercat-devices-beckhoff/src/ek1960.rs
+--- more7-draft/crates/ethercat-devices-beckhoff/src/ek1960.rs	2026-12-31 21:47:36.951690587 +0100
 +++ more7-combined/crates/ethercat-devices-beckhoff/src/ek1960.rs	2026-12-31 19:47:20.865062516 +0100
 @@ -692,125 +692,23 @@
          assert_eq!(image_bytes(&[]), 0);
@@ -7037,8 +6965,8 @@ diff -ruN -x target -x .git more7-draft/crates/ethercat-devices-beckhoff/src/ek1
      fn an_entry_address_is_read_as_the_log_writes_it() {
          assert_eq!(EntryAddress::try_from("0xF188:0F".to_owned()), Ok(at(0xF188, 0x0F)));
          assert!(EntryAddress::try_from("F188:0F".to_owned()).is_err());
-diff -ruN -x target -x .git more7-draft/crates/ethercat-devices-beckhoff/src/el6224_sim.rs more7-combined/crates/ethercat-devices-beckhoff/src/el6224_sim.rs
---- more7-draft/crates/ethercat-devices-beckhoff/src/el6224_sim.rs	2026-12-31 18:36:58.776610323 +0100
+diff -ruN -x target -x .git -x Cargo.lock more7-draft/crates/ethercat-devices-beckhoff/src/el6224_sim.rs more7-combined/crates/ethercat-devices-beckhoff/src/el6224_sim.rs
+--- more7-draft/crates/ethercat-devices-beckhoff/src/el6224_sim.rs	2026-12-31 21:47:36.951690587 +0100
 +++ more7-combined/crates/ethercat-devices-beckhoff/src/el6224_sim.rs	2026-12-31 19:47:20.865062516 +0100
 @@ -74,12 +74,14 @@
      sensor: Option<Box<dyn SimIoLinkSensor>>,
@@ -7078,9 +7006,9 @@ diff -ruN -x target -x .git more7-draft/crates/ethercat-devices-beckhoff/src/el6
              } else {
                  let sent = &self.ports[usize::from(pdo.index - PORT_PDO)].process_data;
                  image.copy_from_slice(&sent[..image.len()]);
-diff -ruN -x target -x .git more7-draft/crates/ethercat-devices-beckhoff/tests/ek1960.rs more7-combined/crates/ethercat-devices-beckhoff/tests/ek1960.rs
---- more7-draft/crates/ethercat-devices-beckhoff/tests/ek1960.rs	2026-12-31 19:32:33.062198627 +0100
-+++ more7-combined/crates/ethercat-devices-beckhoff/tests/ek1960.rs	2026-12-31 19:47:20.865062516 +0100
+diff -ruN -x target -x .git -x Cargo.lock more7-draft/crates/ethercat-devices-beckhoff/tests/ek1960.rs more7-combined/crates/ethercat-devices-beckhoff/tests/ek1960.rs
+--- more7-draft/crates/ethercat-devices-beckhoff/tests/ek1960.rs	2026-12-31 21:47:36.951690587 +0100
++++ more7-combined/crates/ethercat-devices-beckhoff/tests/ek1960.rs	2026-12-31 21:42:12.641485709 +0100
 @@ -1,20 +1,19 @@
  //! The EK1960 driver on a simulated ring, through the cycle: the safety project's mapping read
 -//! at startup, standard signals, function blocks, the stop latch, a function gating a terminal
@@ -7316,7 +7244,16 @@ diff -ruN -x target -x .git more7-draft/crates/ethercat-devices-beckhoff/tests/e
  // -- what the safety logic sends, and what is kept of a stop --
  
  /// The machine file's standard inputs with their channels, and its blocks with the subindex of
-@@ -410,58 +343,3 @@
+@@ -344,8 +277,6 @@
+ }
+ 
+ proptest! {
+-    #![proptest_config(ProptestConfig { failure_persistence: None, ..ProptestConfig::default() })]
+-
+     /// The stop trigger falls in the exchange that carries it low after one that carried it high;
+     /// `at_stop` is what that exchange carried, and `stop` is on while the trigger is low.
+     #[test]
+@@ -410,58 +341,3 @@
          }
      }
  }
@@ -7375,8 +7312,8 @@ diff -ruN -x target -x .git more7-draft/crates/ethercat-devices-beckhoff/tests/e
 -    rig.step();
 -    assert_eq!(rig.sim.outputs(LAMPS), [0x00]);
 -}
-diff -ruN -x target -x .git more7-draft/crates/ethercat-devices-beckhoff/tests/el6224_ilr1040.rs more7-combined/crates/ethercat-devices-beckhoff/tests/el6224_ilr1040.rs
---- more7-draft/crates/ethercat-devices-beckhoff/tests/el6224_ilr1040.rs	2026-12-31 17:52:56.946433199 +0100
+diff -ruN -x target -x .git -x Cargo.lock more7-draft/crates/ethercat-devices-beckhoff/tests/el6224_ilr1040.rs more7-combined/crates/ethercat-devices-beckhoff/tests/el6224_ilr1040.rs
+--- more7-draft/crates/ethercat-devices-beckhoff/tests/el6224_ilr1040.rs	2026-12-31 21:47:36.951690587 +0100
 +++ more7-combined/crates/ethercat-devices-beckhoff/tests/el6224_ilr1040.rs	2026-12-31 19:47:20.865062516 +0100
 @@ -3,7 +3,7 @@
  //! rather than in any crate. What the ports read is in `el6224_ports.rs`.
@@ -7631,9 +7568,9 @@ diff -ruN -x target -x .git more7-draft/crates/ethercat-devices-beckhoff/tests/e
  fn a_sensor_with_process_data_of_another_length_reads_on_every_port() {
      // Nine octets: more than one 32-bit entry and a remainder.
      let probe = probe(0x88);
-diff -ruN -x target -x .git more7-draft/crates/ethercat-devices-beckhoff/tests/el6224_ports.rs more7-combined/crates/ethercat-devices-beckhoff/tests/el6224_ports.rs
---- more7-draft/crates/ethercat-devices-beckhoff/tests/el6224_ports.rs	2026-12-31 17:55:02.783877664 +0100
-+++ more7-combined/crates/ethercat-devices-beckhoff/tests/el6224_ports.rs	2026-12-31 19:47:20.865062516 +0100
+diff -ruN -x target -x .git -x Cargo.lock more7-draft/crates/ethercat-devices-beckhoff/tests/el6224_ports.rs more7-combined/crates/ethercat-devices-beckhoff/tests/el6224_ports.rs
+--- more7-draft/crates/ethercat-devices-beckhoff/tests/el6224_ports.rs	2026-12-31 21:47:36.951690587 +0100
++++ more7-combined/crates/ethercat-devices-beckhoff/tests/el6224_ports.rs	2026-12-31 21:42:12.641910950 +0100
 @@ -1,5 +1,6 @@
  //! The ports of an EL6224 as one system: whatever its sensors measure, whichever of them drop out
 -//! or were never the expected ones, and whichever exchanges fail, every signal of a port reads as
@@ -7703,8 +7640,17 @@ diff -ruN -x target -x .git more7-draft/crates/ethercat-devices-beckhoff/tests/e
              Happens::Control(..) => {}
          });
      }
-diff -ruN -x target -x .git more7-draft/crates/ethercat-devices-beckhoff/tests/el6224_profile.rs more7-combined/crates/ethercat-devices-beckhoff/tests/el6224_profile.rs
---- more7-draft/crates/ethercat-devices-beckhoff/tests/el6224_profile.rs	2026-12-31 17:52:56.948195478 +0100
+@@ -300,8 +313,6 @@
+ }
+ 
+ proptest! {
+-    #![proptest_config(ProptestConfig { failure_persistence: None, ..ProptestConfig::default() })]
+-
+     #[test]
+     fn every_signal_of_a_port_reads_what_its_sensor_sent_last_and_no_measurement_out_of_operation(
+         plugged in plugged(),
+diff -ruN -x target -x .git -x Cargo.lock more7-draft/crates/ethercat-devices-beckhoff/tests/el6224_profile.rs more7-combined/crates/ethercat-devices-beckhoff/tests/el6224_profile.rs
+--- more7-draft/crates/ethercat-devices-beckhoff/tests/el6224_profile.rs	2026-12-31 21:47:36.951690587 +0100
 +++ more7-combined/crates/ethercat-devices-beckhoff/tests/el6224_profile.rs	2026-12-31 19:47:20.865062516 +0100
 @@ -1,14 +1,10 @@
  //! Sensors that follow the IO-Link Smart Sensor Profile on an EL6224 on a simulated ring,
@@ -7789,8 +7735,8 @@ diff -ruN -x target -x .git more7-draft/crates/ethercat-devices-beckhoff/tests/e
 -    let mismatches = &rig.port.description.ring_mismatches;
 -    assert!(mismatches.iter().any(|mismatch| mismatch.starts_with("position 1")), "{mismatches:?}");
 -}
-diff -ruN -x target -x .git more7-draft/crates/ethercat-devices-beckhoff/tests/in_code.rs more7-combined/crates/ethercat-devices-beckhoff/tests/in_code.rs
---- more7-draft/crates/ethercat-devices-beckhoff/tests/in_code.rs	2026-12-31 12:43:21.899407807 +0100
+diff -ruN -x target -x .git -x Cargo.lock more7-draft/crates/ethercat-devices-beckhoff/tests/in_code.rs more7-combined/crates/ethercat-devices-beckhoff/tests/in_code.rs
+--- more7-draft/crates/ethercat-devices-beckhoff/tests/in_code.rs	2026-12-31 21:47:36.951690587 +0100
 +++ more7-combined/crates/ethercat-devices-beckhoff/tests/in_code.rs	2026-12-31 19:47:20.865062516 +0100
 @@ -2,9 +2,9 @@
  //! feature.
@@ -7908,8 +7854,8 @@ diff -ruN -x target -x .git more7-draft/crates/ethercat-devices-beckhoff/tests/i
 -    assert!(matches!(start(on_the_ring - 1), Err(StartError::Bus(_))));
 -    assert!(start(on_the_ring).is_ok());
 -}
-diff -ruN -x target -x .git more7-draft/crates/ethercat-devices-iolink/tests/ilr1040.rs more7-combined/crates/ethercat-devices-iolink/tests/ilr1040.rs
---- more7-draft/crates/ethercat-devices-iolink/tests/ilr1040.rs	2026-12-31 17:52:56.958253560 +0100
+diff -ruN -x target -x .git -x Cargo.lock more7-draft/crates/ethercat-devices-iolink/tests/ilr1040.rs more7-combined/crates/ethercat-devices-iolink/tests/ilr1040.rs
+--- more7-draft/crates/ethercat-devices-iolink/tests/ilr1040.rs	2026-12-31 21:47:36.951690587 +0100
 +++ more7-combined/crates/ethercat-devices-iolink/tests/ilr1040.rs	2026-12-31 19:47:20.865062516 +0100
 @@ -3,19 +3,11 @@
  //! of flags with the two switching signals in bits 0 and 1 and the quality in bits 2 and 3.
@@ -8024,8 +7970,8 @@ diff -ruN -x target -x .git more7-draft/crates/ethercat-devices-iolink/tests/ilr
      }
  }
  
-diff -ruN -x target -x .git more7-draft/crates/ethercat-devices-iolink/tests/smart_sensor.rs more7-combined/crates/ethercat-devices-iolink/tests/smart_sensor.rs
---- more7-draft/crates/ethercat-devices-iolink/tests/smart_sensor.rs	2026-12-31 17:52:56.958751457 +0100
+diff -ruN -x target -x .git -x Cargo.lock more7-draft/crates/ethercat-devices-iolink/tests/smart_sensor.rs more7-combined/crates/ethercat-devices-iolink/tests/smart_sensor.rs
+--- more7-draft/crates/ethercat-devices-iolink/tests/smart_sensor.rs	2026-12-31 21:47:36.951690587 +0100
 +++ more7-combined/crates/ethercat-devices-iolink/tests/smart_sensor.rs	2026-12-31 19:47:20.865062516 +0100
 @@ -39,6 +39,10 @@
      Output::Pdo16Bool4,
@@ -8265,7 +8211,7 @@ diff -ruN -x target -x .git more7-draft/crates/ethercat-devices-iolink/tests/sma
  
          let mut sim = SimProfileSensor::new(&ProfileSensor { sent_scale: -3, ..sensor });
          for (channel, (measured, switching, uncertain)) in sim.channels.iter_mut().zip(CHANNELS_OF_WHOLE) {
-diff -ruN -x target -x .git more7-draft/crates/ethercat-frontend/Cargo.toml more7-combined/crates/ethercat-frontend/Cargo.toml
+diff -ruN -x target -x .git -x Cargo.lock more7-draft/crates/ethercat-frontend/Cargo.toml more7-combined/crates/ethercat-frontend/Cargo.toml
 --- more7-draft/crates/ethercat-frontend/Cargo.toml	2026-12-31 17:22:44.863667833 +0100
 +++ more7-combined/crates/ethercat-frontend/Cargo.toml	2026-12-31 19:46:01.764849702 +0100
 @@ -15,11 +15,7 @@
@@ -8280,8 +8226,8 @@ diff -ruN -x target -x .git more7-draft/crates/ethercat-frontend/Cargo.toml more
  tokio = { version = "1", features = ["rt", "macros"] }
  proptest.workspace = true
  rstest = { version = "0.29.1", default-features = false }
-diff -ruN -x target -x .git more7-draft/crates/ethercat-frontend/src/fault_code.rs more7-combined/crates/ethercat-frontend/src/fault_code.rs
---- more7-draft/crates/ethercat-frontend/src/fault_code.rs	2026-12-31 12:43:21.908030417 +0100
+diff -ruN -x target -x .git -x Cargo.lock more7-draft/crates/ethercat-frontend/src/fault_code.rs more7-combined/crates/ethercat-frontend/src/fault_code.rs
+--- more7-draft/crates/ethercat-frontend/src/fault_code.rs	2026-12-31 21:47:36.951690587 +0100
 +++ more7-combined/crates/ethercat-frontend/src/fault_code.rs	2026-12-31 19:47:20.865062516 +0100
 @@ -12,22 +12,18 @@
      use super::*;
@@ -8318,8 +8264,8 @@ diff -ruN -x target -x .git more7-draft/crates/ethercat-frontend/src/fault_code.
          }
      }
  }
-diff -ruN -x target -x .git more7-draft/crates/ethercat-frontend/src/log_allowance.rs more7-combined/crates/ethercat-frontend/src/log_allowance.rs
---- more7-draft/crates/ethercat-frontend/src/log_allowance.rs	2026-12-30 22:27:14.143323654 +0100
+diff -ruN -x target -x .git -x Cargo.lock more7-draft/crates/ethercat-frontend/src/log_allowance.rs more7-combined/crates/ethercat-frontend/src/log_allowance.rs
+--- more7-draft/crates/ethercat-frontend/src/log_allowance.rs	2026-12-31 21:47:36.951690587 +0100
 +++ more7-combined/crates/ethercat-frontend/src/log_allowance.rs	2026-12-31 19:47:20.865062516 +0100
 @@ -82,43 +82,27 @@
  mod tests {
@@ -8379,8 +8325,20 @@ diff -ruN -x target -x .git more7-draft/crates/ethercat-frontend/src/log_allowan
      fn lines_that_are_alike_share_one_allowance_whose_last_line_says_that_the_next_is_held_back() {
          let allowances = LogAllowances::default();
          let mut written: Vec<HeldBack> = (0..=LINES).filter_map(|_| allowances.may_write("one")).collect();
-diff -ruN -x target -x .git more7-draft/crates/ethercat-frontend/tests/abstraction.rs more7-combined/crates/ethercat-frontend/tests/abstraction.rs
---- more7-draft/crates/ethercat-frontend/tests/abstraction.rs	2026-12-31 19:37:20.674475319 +0100
+diff -ruN -x target -x .git -x Cargo.lock more7-draft/crates/ethercat-frontend/src/pump/histories.rs more7-combined/crates/ethercat-frontend/src/pump/histories.rs
+--- more7-draft/crates/ethercat-frontend/src/pump/histories.rs	2026-12-31 21:47:36.951690587 +0100
++++ more7-combined/crates/ethercat-frontend/src/pump/histories.rs	2026-12-31 21:42:12.642158545 +0100
+@@ -204,7 +204,7 @@
+ }
+ 
+ proptest! {
+-    #![proptest_config(ProptestConfig { failure_persistence: None, cases: 1000, ..ProptestConfig::default() })]
++    #![proptest_config(ProptestConfig { cases: 1000, ..ProptestConfig::default() })]
+ 
+     /// Every client is told the present reading of each target it asked for, and from then on:
+     /// - of every change where it asked for no time between readings, each reported change, one
+diff -ruN -x target -x .git -x Cargo.lock more7-draft/crates/ethercat-frontend/tests/abstraction.rs more7-combined/crates/ethercat-frontend/tests/abstraction.rs
+--- more7-draft/crates/ethercat-frontend/tests/abstraction.rs	2026-12-31 21:47:36.951690587 +0100
 +++ more7-combined/crates/ethercat-frontend/tests/abstraction.rs	1970-01-01 01:00:00.000000000 +0100
 @@ -1,376 +0,0 @@
 -//! An abstraction above the port, as a machine's crate writes one: here a lift of two axes of a
@@ -8759,8 +8717,8 @@ diff -ruN -x target -x .git more7-draft/crates/ethercat-frontend/tests/abstracti
 -    assert!(matches!(queued, Err(NotQueued::Ended)), "{queued:?}");
 -    stop(cycle);
 -}
-diff -ruN -x target -x .git more7-draft/crates/ethercat-frontend/tests/command_log.rs more7-combined/crates/ethercat-frontend/tests/command_log.rs
---- more7-draft/crates/ethercat-frontend/tests/command_log.rs	2026-12-31 15:45:30.916984891 +0100
+diff -ruN -x target -x .git -x Cargo.lock more7-draft/crates/ethercat-frontend/tests/command_log.rs more7-combined/crates/ethercat-frontend/tests/command_log.rs
+--- more7-draft/crates/ethercat-frontend/tests/command_log.rs	2026-12-31 21:47:36.951690587 +0100
 +++ more7-combined/crates/ethercat-frontend/tests/command_log.rs	2026-12-31 19:47:20.865062516 +0100
 @@ -172,22 +172,18 @@
  }
@@ -8811,8 +8769,8 @@ diff -ruN -x target -x .git more7-draft/crates/ethercat-frontend/tests/command_l
      let line = only(log.lines());
      assert_eq!(line.field("target"), Some(name(VALVE)));
      assert_eq!((line.level, line.field("period")), (Level::INFO, None));
-diff -ruN -x target -x .git more7-draft/crates/ethercat-frontend/tests/common/mod.rs more7-combined/crates/ethercat-frontend/tests/common/mod.rs
---- more7-draft/crates/ethercat-frontend/tests/common/mod.rs	2026-12-31 16:08:29.300135654 +0100
+diff -ruN -x target -x .git -x Cargo.lock more7-draft/crates/ethercat-frontend/tests/common/mod.rs more7-combined/crates/ethercat-frontend/tests/common/mod.rs
+--- more7-draft/crates/ethercat-frontend/tests/common/mod.rs	2026-12-31 21:47:36.951690587 +0100
 +++ more7-combined/crates/ethercat-frontend/tests/common/mod.rs	2026-12-31 19:47:20.865062516 +0100
 @@ -1,8 +1,5 @@
  //! What the tests of the front end share.
@@ -8837,8 +8795,8 @@ diff -ruN -x target -x .git more7-draft/crates/ethercat-frontend/tests/common/mo
 -pub async fn next(followed: &mut FollowedReadings) -> Told {
 -    in_time(followed.next()).await.expect("the follow goes on")
 -}
-diff -ruN -x target -x .git more7-draft/crates/ethercat-frontend/tests/delivery.rs more7-combined/crates/ethercat-frontend/tests/delivery.rs
---- more7-draft/crates/ethercat-frontend/tests/delivery.rs	2026-12-31 16:08:29.300192548 +0100
+diff -ruN -x target -x .git -x Cargo.lock more7-draft/crates/ethercat-frontend/tests/delivery.rs more7-combined/crates/ethercat-frontend/tests/delivery.rs
+--- more7-draft/crates/ethercat-frontend/tests/delivery.rs	2026-12-31 21:47:36.951690587 +0100
 +++ more7-combined/crates/ethercat-frontend/tests/delivery.rs	1970-01-01 01:00:00.000000000 +0100
 @@ -1,173 +0,0 @@
 -//! What the front end gives a client, on the real cycle thread with a simulated ring.
@@ -9014,9 +8972,9 @@ diff -ruN -x target -x .git more7-draft/crates/ethercat-frontend/tests/delivery.
 -    assert_eq!(queued.map(drop), Err(refused));
 -    stop(cycle);
 -}
-diff -ruN -x target -x .git more7-draft/crates/ethercat-frontend/tests/described.rs more7-combined/crates/ethercat-frontend/tests/described.rs
+diff -ruN -x target -x .git -x Cargo.lock more7-draft/crates/ethercat-frontend/tests/described.rs more7-combined/crates/ethercat-frontend/tests/described.rs
 --- more7-draft/crates/ethercat-frontend/tests/described.rs	1970-01-01 01:00:00.000000000 +0100
-+++ more7-combined/crates/ethercat-frontend/tests/described.rs	2026-12-31 19:47:20.865062516 +0100
++++ more7-combined/crates/ethercat-frontend/tests/described.rs	2026-12-31 21:42:12.636562774 +0100
 @@ -0,0 +1,207 @@
 +//! The machine as clients are told of it, made of a description alone: the abstractions among the
 +//! machine's targets, and the group each target is shown in.
@@ -9120,21 +9078,21 @@ diff -ruN -x target -x .git more7-draft/crates/ethercat-frontend/tests/described
 +
 +// -- the groups --
 +
-+/// The nearest group wins: the one given for the target itself, which replaces the one it states,
-+/// else that of the nearest target above it that has one, else the one given for its device.
++/// The nearest group wins: the one configured for the target itself, which replaces the one it states,
++/// else that of the nearest target above it that has one, else the one configured for its device.
 +/// The station is on no device and made of the valve; "-" is no group.
 +#[rstest]
 +#[rustfmt::skip]
-+//                         the station states, given for targets,                              for devices,            Valve,    its fault, the fault's code, Lamp, Station
-+#[case::nothing(           None,               &[],                                            &[],                   ["-",      "-",       "-",              "-",  "-"])]
-+#[case::a_target(          None,               &[("Valve", "Given")],                          &[],                   ["Given",  "Given",   "Given",          "-",  "-"])]
-+#[case::a_part(            None,               &[("Valve", "Given"), ("Valve.fault", "Part")], &[],                   ["Given",  "Part",    "Part",           "-",  "-"])]
-+#[case::an_abstraction(    Some("Stated"),     &[],                                            &[],                   ["Stated", "Stated",  "Stated",         "-",  "Stated"])]
-+#[case::stated_and_given(  Some("Stated"),     &[("Station", "Given")],                        &[],                   ["Given",  "Given",   "Given",          "-",  "Given"])]
-+#[case::a_target_of_it(    Some("Stated"),     &[("Valve", "Given")],                          &[],                   ["Given",  "Given",   "Given",          "-",  "Stated"])]
-+#[case::a_device(          None,               &[],                                            &[(VALVES, "Device")], ["Device", "Device",  "Device",         "-",  "-"])]
-+#[case::a_part_on_a_device(None,               &[("Valve.fault", "Part")],                     &[(VALVES, "Device")], ["Device", "Part",    "Part",           "-",  "-"])]
-+#[case::all_on_a_device(   Some("Stated"),     &[],                                            &[(VALVES, "Device")], ["Stated", "Stated",  "Stated",         "-",  "Stated"])]
++//                             the station's own,   configured for targets,                                    for devices,                Valve,           its fault,      the fault's code, Lamp, Station
++#[case::nothing(               None,                &[],                                                       &[],                        ["-",            "-",            "-",              "-",  "-"])]
++#[case::a_target(              None,                &[("Valve", "ValveGroup")],                                &[],                        ["ValveGroup",   "ValveGroup",   "ValveGroup",     "-",  "-"])]
++#[case::a_part(                None,                &[("Valve", "ValveGroup"), ("Valve.fault", "FaultGroup")], &[],                        ["ValveGroup",   "FaultGroup",   "FaultGroup",     "-",  "-"])]
++#[case::an_abstraction(        Some("StationsOwn"), &[],                                                       &[],                        ["StationsOwn",  "StationsOwn",  "StationsOwn",    "-",  "StationsOwn"])]
++#[case::stated_and_configured( Some("StationsOwn"), &[("Station", "StationGroup")],                            &[],                        ["StationGroup", "StationGroup", "StationGroup",   "-",  "StationGroup"])]
++#[case::a_target_of_it(        Some("StationsOwn"), &[("Valve", "ValveGroup")],                                &[],                        ["ValveGroup",   "ValveGroup",   "ValveGroup",     "-",  "StationsOwn"])]
++#[case::a_device(              None,                &[],                                                       &[(VALVES, "DeviceGroup")], ["DeviceGroup",  "DeviceGroup",  "DeviceGroup",    "-",  "-"])]
++#[case::a_part_on_a_device(    None,                &[("Valve.fault", "FaultGroup")],                          &[(VALVES, "DeviceGroup")], ["DeviceGroup",  "FaultGroup",   "FaultGroup",     "-",  "-"])]
++#[case::all_on_a_device(       Some("StationsOwn"), &[],                                                       &[(VALVES, "DeviceGroup")], ["StationsOwn",  "StationsOwn",  "StationsOwn",    "-",  "StationsOwn"])]
 +fn a_target_is_shown_in_the_nearest_group(
 +    #[case] stated: Option<&'static str>,
 +    #[case] of_targets: &[(&str, &str)],
@@ -9225,8 +9183,8 @@ diff -ruN -x target -x .git more7-draft/crates/ethercat-frontend/tests/described
 +    let error = machine(valve_and_lamp(), &[], stations).err().expect("an error");
 +    assert_eq!(discriminant(&error), discriminant(&expected), "{error}");
 +}
-diff -ruN -x target -x .git more7-draft/crates/ethercat-frontend/tests/display_groups.rs more7-combined/crates/ethercat-frontend/tests/display_groups.rs
---- more7-draft/crates/ethercat-frontend/tests/display_groups.rs	2026-12-31 12:43:21.911817946 +0100
+diff -ruN -x target -x .git -x Cargo.lock more7-draft/crates/ethercat-frontend/tests/display_groups.rs more7-combined/crates/ethercat-frontend/tests/display_groups.rs
+--- more7-draft/crates/ethercat-frontend/tests/display_groups.rs	2026-12-31 21:47:36.951690587 +0100
 +++ more7-combined/crates/ethercat-frontend/tests/display_groups.rs	1970-01-01 01:00:00.000000000 +0100
 @@ -1,254 +0,0 @@
 -//! The groups targets are shown in, which the front end keeps for its transports.
@@ -9483,8 +9441,8 @@ diff -ruN -x target -x .git more7-draft/crates/ethercat-frontend/tests/display_g
 -    assert_eq!(whole.display_group(VALVE), Some("Stations"));
 -    assert_eq!(whole.display_group(VALVE_FAULT_CODE), Some("Stations"));
 -}
-diff -ruN -x target -x .git more7-draft/crates/ethercat-frontend/tests/port_events.rs more7-combined/crates/ethercat-frontend/tests/port_events.rs
---- more7-draft/crates/ethercat-frontend/tests/port_events.rs	2026-12-31 16:08:29.300254392 +0100
+diff -ruN -x target -x .git -x Cargo.lock more7-draft/crates/ethercat-frontend/tests/port_events.rs more7-combined/crates/ethercat-frontend/tests/port_events.rs
+--- more7-draft/crates/ethercat-frontend/tests/port_events.rs	2026-12-31 21:47:36.951690587 +0100
 +++ more7-combined/crates/ethercat-frontend/tests/port_events.rs	2026-12-31 19:47:20.865062516 +0100
 @@ -3,16 +3,18 @@
  
@@ -9886,8 +9844,8 @@ diff -ruN -x target -x .git more7-draft/crates/ethercat-frontend/tests/port_even
 +    let queued = in_time(clients.send(&[(OUTPUTS[0], ON)])).await;
 +    assert!(matches!(queued, Err(NotQueued::Ended)), "{queued:?}");
  }
-diff -ruN -x target -x .git more7-draft/crates/ethercat-grpc/src/convert.rs more7-combined/crates/ethercat-grpc/src/convert.rs
---- more7-draft/crates/ethercat-grpc/src/convert.rs	2026-12-31 16:08:29.300323886 +0100
+diff -ruN -x target -x .git -x Cargo.lock more7-draft/crates/ethercat-grpc/src/convert.rs more7-combined/crates/ethercat-grpc/src/convert.rs
+--- more7-draft/crates/ethercat-grpc/src/convert.rs	2026-12-31 21:47:36.951690587 +0100
 +++ more7-combined/crates/ethercat-grpc/src/convert.rs	2026-12-31 19:47:20.865062516 +0100
 @@ -368,45 +368,29 @@
  
@@ -9980,8 +9938,8 @@ diff -ruN -x target -x .git more7-draft/crates/ethercat-grpc/src/convert.rs more
 +        }
      }
  }
-diff -ruN -x target -x .git more7-draft/crates/ethercat-grpc/src/version.rs more7-combined/crates/ethercat-grpc/src/version.rs
---- more7-draft/crates/ethercat-grpc/src/version.rs	2026-12-31 11:26:45.071311320 +0100
+diff -ruN -x target -x .git -x Cargo.lock more7-draft/crates/ethercat-grpc/src/version.rs more7-combined/crates/ethercat-grpc/src/version.rs
+--- more7-draft/crates/ethercat-grpc/src/version.rs	2026-12-31 21:47:36.951690587 +0100
 +++ more7-combined/crates/ethercat-grpc/src/version.rs	2026-12-31 19:47:20.865062516 +0100
 @@ -91,9 +91,4 @@
              assert!(!compatible(&version, &version), "{version}");
@@ -9993,8 +9951,8 @@ diff -ruN -x target -x .git more7-draft/crates/ethercat-grpc/src/version.rs more
 -        assert!(parse(current()).is_some());
 -    }
  }
-diff -ruN -x target -x .git more7-draft/crates/ethercat-grpc/tests/calls.rs more7-combined/crates/ethercat-grpc/tests/calls.rs
---- more7-draft/crates/ethercat-grpc/tests/calls.rs	2026-12-31 18:00:17.187361794 +0100
+diff -ruN -x target -x .git -x Cargo.lock more7-draft/crates/ethercat-grpc/tests/calls.rs more7-combined/crates/ethercat-grpc/tests/calls.rs
+--- more7-draft/crates/ethercat-grpc/tests/calls.rs	2026-12-31 21:47:36.951690587 +0100
 +++ more7-combined/crates/ethercat-grpc/tests/calls.rs	2026-12-31 19:47:30.219567020 +0100
 @@ -3,7 +3,9 @@
  
@@ -10794,8 +10752,8 @@ diff -ruN -x target -x .git more7-draft/crates/ethercat-grpc/tests/calls.rs more
      assert_eq!(came_to(client.read_object(stating(version, object)).await), read, "an object");
      assert_eq!(came_to(client.read_register(stating(version, register)).await), read, "a register");
      let object = write(&object, vec![1; 4]);
-diff -ruN -x target -x .git more7-draft/crates/ethercat-grpc/tests/serve.rs more7-combined/crates/ethercat-grpc/tests/serve.rs
---- more7-draft/crates/ethercat-grpc/tests/serve.rs	2026-12-31 17:29:54.872322612 +0100
+diff -ruN -x target -x .git -x Cargo.lock more7-draft/crates/ethercat-grpc/tests/serve.rs more7-combined/crates/ethercat-grpc/tests/serve.rs
+--- more7-draft/crates/ethercat-grpc/tests/serve.rs	2026-12-31 21:47:36.951690587 +0100
 +++ more7-combined/crates/ethercat-grpc/tests/serve.rs	2026-12-31 19:47:20.865062516 +0100
 @@ -78,15 +78,6 @@
  }
@@ -10884,8 +10842,8 @@ diff -ruN -x target -x .git more7-draft/crates/ethercat-grpc/tests/serve.rs more
 -    assert!(served.serving.await.unwrap().is_ok());
 -    end(served.cycle);
 -}
-diff -ruN -x target -x .git more7-draft/crates/ethercat-machine-file/tests/common/mod.rs more7-combined/crates/ethercat-machine-file/tests/common/mod.rs
---- more7-draft/crates/ethercat-machine-file/tests/common/mod.rs	2026-12-31 15:45:30.921363658 +0100
+diff -ruN -x target -x .git -x Cargo.lock more7-draft/crates/ethercat-machine-file/tests/common/mod.rs more7-combined/crates/ethercat-machine-file/tests/common/mod.rs
+--- more7-draft/crates/ethercat-machine-file/tests/common/mod.rs	2026-12-31 21:47:36.951690587 +0100
 +++ more7-combined/crates/ethercat-machine-file/tests/common/mod.rs	2026-12-31 19:47:20.865062516 +0100
 @@ -2,7 +2,9 @@
  
@@ -10948,9 +10906,9 @@ diff -ruN -x target -x .git more7-draft/crates/ethercat-machine-file/tests/commo
      /// Whether the server controlled the machine in the last period.
      pub fn in_control(&self) -> bool {
          self.reading(bus_target::CONTROL_LOSS).value == Value::Integer(0)
-diff -ruN -x target -x .git more7-draft/crates/ethercat-machine-file/tests/control_lost.rs more7-combined/crates/ethercat-machine-file/tests/control_lost.rs
---- more7-draft/crates/ethercat-machine-file/tests/control_lost.rs	2026-12-31 16:08:29.307109967 +0100
-+++ more7-combined/crates/ethercat-machine-file/tests/control_lost.rs	2026-12-31 19:47:20.865062516 +0100
+diff -ruN -x target -x .git -x Cargo.lock more7-draft/crates/ethercat-machine-file/tests/control_lost.rs more7-combined/crates/ethercat-machine-file/tests/control_lost.rs
+--- more7-draft/crates/ethercat-machine-file/tests/control_lost.rs	2026-12-31 21:47:36.951690587 +0100
++++ more7-combined/crates/ethercat-machine-file/tests/control_lost.rs	2026-12-31 21:42:12.642386124 +0100
 @@ -4,12 +4,13 @@
  
  mod common;
@@ -10967,7 +10925,16 @@ diff -ruN -x target -x .git more7-draft/crates/ethercat-machine-file/tests/contr
  use std::collections::HashMap;
  use std::time::Duration;
  
-@@ -417,56 +418,33 @@
+@@ -354,8 +355,6 @@
+ }
+ 
+ proptest! {
+-    #![proptest_config(ProptestConfig { failure_persistence: None, ..ProptestConfig::default() })]
+-
+     /// Each time the commands sent before the next period, and what happens then.
+     #[test]
+     fn whatever_happens_the_machine_is_controlled_as_its_rules_say(
+@@ -417,56 +416,33 @@
      }
  }
  
@@ -11047,9 +11014,9 @@ diff -ruN -x target -x .git more7-draft/crates/ethercat-machine-file/tests/contr
 -    let long = OUTPUTS_LET_GO_AFTER / 2;
 -    assert!(!accepted(long, None) && !accepted(long, Some(OUTPUTS_LET_GO_AFTER - MS)));
 -}
-diff -ruN -x target -x .git more7-draft/crates/ethercat-machine-file/tests/cycle.rs more7-combined/crates/ethercat-machine-file/tests/cycle.rs
---- more7-draft/crates/ethercat-machine-file/tests/cycle.rs	2026-12-31 17:22:44.867130312 +0100
-+++ more7-combined/crates/ethercat-machine-file/tests/cycle.rs	2026-12-31 19:47:20.865062516 +0100
+diff -ruN -x target -x .git -x Cargo.lock more7-draft/crates/ethercat-machine-file/tests/cycle.rs more7-combined/crates/ethercat-machine-file/tests/cycle.rs
+--- more7-draft/crates/ethercat-machine-file/tests/cycle.rs	2026-12-31 21:47:36.951690587 +0100
++++ more7-combined/crates/ethercat-machine-file/tests/cycle.rs	2026-12-31 21:42:12.642639229 +0100
 @@ -1,22 +1,16 @@
  mod common;
  
@@ -12043,7 +12010,16 @@ diff -ruN -x target -x .git more7-draft/crates/ethercat-machine-file/tests/cycle
  
  /// An EL1008 by its identity whose process image has another size.
  struct Oversized(SimTerminal);
-@@ -1145,26 +346,3 @@
+@@ -1107,8 +308,6 @@
+ }
+ 
+ proptest! {
+-    #![proptest_config(ProptestConfig { failure_persistence: None, ..ProptestConfig::default() })]
+-
+     /// Per period the level of the end switch and the commands sent.
+     #[test]
+     fn the_valves_are_never_both_on_and_a_client_holds_the_clamp_closed_until_it_releases_it(
+@@ -1145,26 +344,3 @@
          }
      }
  }
@@ -12070,9 +12046,9 @@ diff -ruN -x target -x .git more7-draft/crates/ethercat-machine-file/tests/cycle
 -    assert!(!first.is_empty());
 -    assert_eq!(first, scenario());
 -}
-diff -ruN -x target -x .git more7-draft/crates/ethercat-machine-file/tests/function_blocks.rs more7-combined/crates/ethercat-machine-file/tests/function_blocks.rs
---- more7-draft/crates/ethercat-machine-file/tests/function_blocks.rs	2026-12-31 18:37:24.791520879 +0100
-+++ more7-combined/crates/ethercat-machine-file/tests/function_blocks.rs	2026-12-31 19:47:20.865062516 +0100
+diff -ruN -x target -x .git -x Cargo.lock more7-draft/crates/ethercat-machine-file/tests/function_blocks.rs more7-combined/crates/ethercat-machine-file/tests/function_blocks.rs
+--- more7-draft/crates/ethercat-machine-file/tests/function_blocks.rs	2026-12-31 21:47:36.951690587 +0100
++++ more7-combined/crates/ethercat-machine-file/tests/function_blocks.rs	2026-12-31 21:42:12.642810724 +0100
 @@ -36,16 +36,6 @@
  const VALVES: &str = "[function.Valves]\ntype = \"mutually_exclusive\"\nmembers = [\"Close\", \"Open\"]\n";
  
@@ -12090,8 +12066,17 @@ diff -ruN -x target -x .git more7-draft/crates/ethercat-machine-file/tests/funct
  fn a_guard_the_file_names_makes_its_signal_and_holds_its_targets() {
      let guard = "[function.Keep]\ntype = \"held_guard\"\nrequire = { Close = true }\nrefuse = [\"Close\"]\n";
      let mut rig = started(&clamp_with(guard));
-diff -ruN -x target -x .git more7-draft/crates/ethercat-machine-file/tests/machine_tables.rs more7-combined/crates/ethercat-machine-file/tests/machine_tables.rs
---- more7-draft/crates/ethercat-machine-file/tests/machine_tables.rs	2026-12-31 19:23:25.756987741 +0100
+@@ -247,8 +237,6 @@
+ }
+ 
+ proptest! {
+-    #![proptest_config(ProptestConfig { failure_persistence: None, ..ProptestConfig::default() })]
+-
+     #[test]
+     fn while_the_heartbeat_keeps_one_level_too_long_listed_outputs_fall_back_or_are_held_and_refuse_clients(
+         quiet_ms in 0..7usize,
+diff -ruN -x target -x .git -x Cargo.lock more7-draft/crates/ethercat-machine-file/tests/machine_tables.rs more7-combined/crates/ethercat-machine-file/tests/machine_tables.rs
+--- more7-draft/crates/ethercat-machine-file/tests/machine_tables.rs	2026-12-31 21:47:36.951690587 +0100
 +++ more7-combined/crates/ethercat-machine-file/tests/machine_tables.rs	2026-12-31 19:47:20.865062516 +0100
 @@ -5,32 +5,36 @@
  mod common;
@@ -12161,8 +12146,8 @@ diff -ruN -x target -x .git more7-draft/crates/ethercat-machine-file/tests/machi
  fn the_display_groups_are_those_of_the_signals_the_file_gives_one() {
      // What the file's text says, read without the loader.
      let text: toml::Table = CLAMP.parse().unwrap();
-diff -ruN -x target -x .git more7-draft/crates/ethercat-machine-file/tests/mechanics.rs more7-combined/crates/ethercat-machine-file/tests/mechanics.rs
---- more7-draft/crates/ethercat-machine-file/tests/mechanics.rs	2026-12-31 17:22:44.868633753 +0100
+diff -ruN -x target -x .git -x Cargo.lock more7-draft/crates/ethercat-machine-file/tests/mechanics.rs more7-combined/crates/ethercat-machine-file/tests/mechanics.rs
+--- more7-draft/crates/ethercat-machine-file/tests/mechanics.rs	2026-12-31 21:47:36.951690587 +0100
 +++ more7-combined/crates/ethercat-machine-file/tests/mechanics.rs	1970-01-01 01:00:00.000000000 +0100
 @@ -1,213 +0,0 @@
 -//! What a signal's table states of the machine's mechanics: a unit with its scale, and limits.
@@ -12378,8 +12363,8 @@ diff -ruN -x target -x .git more7-draft/crates/ethercat-machine-file/tests/mecha
 -    let beyond = set(&mut rig, 25.1);
 -    assert_eq!(beyond, Some(Outcome::Rejected(Reason::OutOfRange)));
 -}
-diff -ruN -x target -x .git more7-draft/crates/ethercat-machine-file/tests/ring_set_up_again.rs more7-combined/crates/ethercat-machine-file/tests/ring_set_up_again.rs
---- more7-draft/crates/ethercat-machine-file/tests/ring_set_up_again.rs	2026-12-31 18:38:04.203001349 +0100
+diff -ruN -x target -x .git -x Cargo.lock more7-draft/crates/ethercat-machine-file/tests/ring_set_up_again.rs more7-combined/crates/ethercat-machine-file/tests/ring_set_up_again.rs
+--- more7-draft/crates/ethercat-machine-file/tests/ring_set_up_again.rs	2026-12-31 21:47:36.951690587 +0100
 +++ more7-combined/crates/ethercat-machine-file/tests/ring_set_up_again.rs	2026-12-31 19:47:20.865062516 +0100
 @@ -9,7 +9,8 @@
  use ethercat_port::bus_target::CONTROL_LOSS;
@@ -12558,8 +12543,8 @@ diff -ruN -x target -x .git more7-draft/crates/ethercat-machine-file/tests/ring_
  }
  
  // -- devices nothing declares --
-diff -ruN -x target -x .git more7-draft/crates/ethercat-machine-file/tests/runtime.rs more7-combined/crates/ethercat-machine-file/tests/runtime.rs
---- more7-draft/crates/ethercat-machine-file/tests/runtime.rs	2026-12-31 19:37:20.674075480 +0100
+diff -ruN -x target -x .git -x Cargo.lock more7-draft/crates/ethercat-machine-file/tests/runtime.rs more7-combined/crates/ethercat-machine-file/tests/runtime.rs
+--- more7-draft/crates/ethercat-machine-file/tests/runtime.rs	2026-12-31 21:47:36.951690587 +0100
 +++ more7-combined/crates/ethercat-machine-file/tests/runtime.rs	2026-12-31 19:47:20.865062516 +0100
 @@ -1,10 +1,12 @@
  mod common;
@@ -12766,7 +12751,7 @@ diff -ruN -x target -x .git more7-draft/crates/ethercat-machine-file/tests/runti
 -    cycle.stop();
 -    cycle.join();
 -}
-diff -ruN -x target -x .git more7-draft/crates/ethercat-machine-file/tests/targets.rs more7-combined/crates/ethercat-machine-file/tests/targets.rs
+diff -ruN -x target -x .git -x Cargo.lock more7-draft/crates/ethercat-machine-file/tests/targets.rs more7-combined/crates/ethercat-machine-file/tests/targets.rs
 --- more7-draft/crates/ethercat-machine-file/tests/targets.rs	1970-01-01 01:00:00.000000000 +0100
 +++ more7-combined/crates/ethercat-machine-file/tests/targets.rs	2026-12-31 19:47:20.865062516 +0100
 @@ -0,0 +1,83 @@
@@ -12853,7 +12838,19 @@ diff -ruN -x target -x .git more7-draft/crates/ethercat-machine-file/tests/targe
 +    let target = rig.described(name);
 +    assert_eq!((target.kind, target.origin, target.is_measurement()), (kind, origin, measurement));
 +}
-diff -ruN -x target -x .git more7-draft/crates/ethercat-machine-file/tests/values.rs more7-combined/crates/ethercat-machine-file/tests/values.rs
+diff -ruN -x target -x .git -x Cargo.lock more7-draft/crates/ethercat-machine-file/tests/times_of_the_cycle.rs more7-combined/crates/ethercat-machine-file/tests/times_of_the_cycle.rs
+--- more7-draft/crates/ethercat-machine-file/tests/times_of_the_cycle.rs	2026-12-31 21:47:36.951690587 +0100
++++ more7-combined/crates/ethercat-machine-file/tests/times_of_the_cycle.rs	2026-12-31 21:42:12.642949657 +0100
+@@ -78,8 +78,6 @@
+ }
+ 
+ proptest! {
+-    #![proptest_config(ProptestConfig { failure_persistence: None, ..ProptestConfig::default() })]
+-
+     /// Per period how late it starts, and how long its exchange and its functions take.
+     #[test]
+     fn each_time_is_told_for_its_period_and_the_longest_of_the_last_second_beside_it(
+diff -ruN -x target -x .git -x Cargo.lock more7-draft/crates/ethercat-machine-file/tests/values.rs more7-combined/crates/ethercat-machine-file/tests/values.rs
 --- more7-draft/crates/ethercat-machine-file/tests/values.rs	1970-01-01 01:00:00.000000000 +0100
 +++ more7-combined/crates/ethercat-machine-file/tests/values.rs	2026-12-31 19:47:20.865062516 +0100
 @@ -0,0 +1,167 @@
@@ -13024,8 +13021,8 @@ diff -ruN -x target -x .git more7-draft/crates/ethercat-machine-file/tests/value
 +        assert_eq!(lamp(&rig), (wire, shown(wire)));
 +    }
 +}
-diff -ruN -x target -x .git more7-draft/crates/ethercat-machine-file/tests/what_stops_the_start.rs more7-combined/crates/ethercat-machine-file/tests/what_stops_the_start.rs
---- more7-draft/crates/ethercat-machine-file/tests/what_stops_the_start.rs	2026-12-31 19:32:13.684746919 +0100
+diff -ruN -x target -x .git -x Cargo.lock more7-draft/crates/ethercat-machine-file/tests/what_stops_the_start.rs more7-combined/crates/ethercat-machine-file/tests/what_stops_the_start.rs
+--- more7-draft/crates/ethercat-machine-file/tests/what_stops_the_start.rs	2026-12-31 21:47:36.951690587 +0100
 +++ more7-combined/crates/ethercat-machine-file/tests/what_stops_the_start.rs	2026-12-31 19:48:22.699638121 +0100
 @@ -3,26 +3,86 @@
  
@@ -13280,7 +13277,7 @@ diff -ruN -x target -x .git more7-draft/crates/ethercat-machine-file/tests/what_
  #[case::limit_that_is_no_number(
      "",
      |config: &mut Config| {
-diff -ruN -x target -x .git more7-draft/crates/ethercat-port/Cargo.toml more7-combined/crates/ethercat-port/Cargo.toml
+diff -ruN -x target -x .git -x Cargo.lock more7-draft/crates/ethercat-port/Cargo.toml more7-combined/crates/ethercat-port/Cargo.toml
 --- more7-draft/crates/ethercat-port/Cargo.toml	2026-12-31 18:30:57.559690472 +0100
 +++ more7-combined/crates/ethercat-port/Cargo.toml	2026-12-31 19:46:01.836248036 +0100
 @@ -19,3 +19,4 @@
@@ -13288,8 +13285,8 @@ diff -ruN -x target -x .git more7-draft/crates/ethercat-port/Cargo.toml more7-co
  [dev-dependencies]
  proptest.workspace = true
 +rstest = { version = "0.29.1", default-features = false }
-diff -ruN -x target -x .git more7-draft/crates/ethercat-port/src/mailbox.rs more7-combined/crates/ethercat-port/src/mailbox.rs
---- more7-draft/crates/ethercat-port/src/mailbox.rs	2026-12-31 11:26:45.159311374 +0100
+diff -ruN -x target -x .git -x Cargo.lock more7-draft/crates/ethercat-port/src/mailbox.rs more7-combined/crates/ethercat-port/src/mailbox.rs
+--- more7-draft/crates/ethercat-port/src/mailbox.rs	2026-12-31 21:47:36.951690587 +0100
 +++ more7-combined/crates/ethercat-port/src/mailbox.rs	2026-12-31 19:47:20.865062516 +0100
 @@ -197,21 +197,32 @@
  #[cfg(test)]
@@ -13354,8 +13351,8 @@ diff -ruN -x target -x .git more7-draft/crates/ethercat-port/src/mailbox.rs more
 -        }
 -    }
  }
-diff -ruN -x target -x .git more7-draft/crates/ethercat-port/src/types.rs more7-combined/crates/ethercat-port/src/types.rs
---- more7-draft/crates/ethercat-port/src/types.rs	2026-12-31 18:30:57.548853095 +0100
+diff -ruN -x target -x .git -x Cargo.lock more7-draft/crates/ethercat-port/src/types.rs more7-combined/crates/ethercat-port/src/types.rs
+--- more7-draft/crates/ethercat-port/src/types.rs	2026-12-31 21:47:36.951690587 +0100
 +++ more7-combined/crates/ethercat-port/src/types.rs	2026-12-31 19:47:20.865062516 +0100
 @@ -840,6 +840,7 @@
  #[cfg(test)]
@@ -13410,7 +13407,19 @@ diff -ruN -x target -x .git more7-draft/crates/ethercat-port/src/types.rs more7-
      }
  
      #[test]
-diff -ruN -x target -x .git more7-draft/crates/ethercat-realtime/Cargo.toml more7-combined/crates/ethercat-realtime/Cargo.toml
+diff -ruN -x target -x .git -x Cargo.lock more7-draft/crates/ethercat-port/tests/channels.rs more7-combined/crates/ethercat-port/tests/channels.rs
+--- more7-draft/crates/ethercat-port/tests/channels.rs	2026-12-31 21:47:36.951690587 +0100
++++ more7-combined/crates/ethercat-port/tests/channels.rs	2026-12-31 21:42:12.643069044 +0100
+@@ -179,8 +179,6 @@
+ }
+ 
+ proptest! {
+-    #![proptest_config(ProptestConfig { failure_persistence: None, ..ProptestConfig::default() })]
+-
+     #[test]
+     fn no_accepted_command_no_outcome_and_no_change_is_lost_unnoticed_between_a_front_end_and_a_cycle(
+         steps in prop::collection::vec(
+diff -ruN -x target -x .git -x Cargo.lock more7-draft/crates/ethercat-realtime/Cargo.toml more7-combined/crates/ethercat-realtime/Cargo.toml
 --- more7-draft/crates/ethercat-realtime/Cargo.toml	2026-12-31 18:30:57.565283568 +0100
 +++ more7-combined/crates/ethercat-realtime/Cargo.toml	2026-12-31 19:46:01.841458878 +0100
 @@ -36,3 +36,4 @@
@@ -13418,8 +13427,71 @@ diff -ruN -x target -x .git more7-draft/crates/ethercat-realtime/Cargo.toml more
  [dev-dependencies]
  proptest.workspace = true
 +rstest = { version = "0.29.1", default-features = false }
-diff -ruN -x target -x .git more7-draft/crates/ethercat-realtime/src/bus/ethercrab.rs more7-combined/crates/ethercat-realtime/src/bus/ethercrab.rs
---- more7-draft/crates/ethercat-realtime/src/bus/ethercrab.rs	2026-12-31 19:29:47.973069155 +0100
+diff -ruN -x target -x .git -x Cargo.lock more7-draft/crates/ethercat-realtime/src/axis_driver.rs more7-combined/crates/ethercat-realtime/src/axis_driver.rs
+--- more7-draft/crates/ethercat-realtime/src/axis_driver.rs	2026-12-31 21:47:36.951690587 +0100
++++ more7-combined/crates/ethercat-realtime/src/axis_driver.rs	2026-12-31 21:42:12.617055794 +0100
+@@ -203,6 +203,23 @@
+     }
+ }
+ 
++impl AxisReading<f64> {
++    /// Where `command` would have the axis's move end, in the axis's unit: for an `on_command`
++    /// function that holds an axis to positions, whichever way the move is sent. The position
++    /// of a move to one; for a move by a distance, that far from
++    /// [where it starts](Self::move_by_starts_at). `None` for a command that is no such move, and
++    /// for an end that is no finite number, which the cycle rejects. An `on_command` function is
++    /// asked before the cycle looks whether the axis accepts a move by a distance at all.
++    pub fn move_end(&self, command: AxisCommand) -> Option<f64> {
++        let end = match command {
++            AxisCommand::MoveTo { position, .. } => position,
++            AxisCommand::MoveBy { distance } => self.move_by_starts_at() + distance,
++            _ => return None,
++        };
++        Some(end).filter(|end| end.is_finite())
++    }
++}
++
+ impl AxisReading {
+     pub const INITIAL: AxisReading = AxisReading {
+         state: AxisState::NotHomed,
+@@ -251,3 +268,35 @@
+         self.move_rates
+     }
+ }
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++    use rstest::rstest;
++
++    /// The axis stands at 4, and its last move ends where the row says, if it has an end.
++    #[rstest]
++    #[case::to_a_position(Some(9.0), AxisCommand::MoveTo { position: 2.5, direction: None }, Some(2.5))]
++    #[case::from_where_the_last_move_ends(Some(9.0), AxisCommand::MoveBy { distance: -1.5 }, Some(7.5))]
++    #[case::from_where_the_axis_stands(None, AxisCommand::MoveBy { distance: -1.5 }, Some(2.5))]
++    #[case::at_no_number(None, AxisCommand::MoveBy { distance: f64::INFINITY }, None)]
++    #[case::no_move(Some(9.0), AxisCommand::Stop, None)]
++    fn a_move_ends_at_its_position_or_its_distance_further_on(
++        #[case] target: Option<f64>,
++        #[case] command: AxisCommand,
++        #[case] end: Option<f64>,
++    ) {
++        let axis = AxisReading {
++            state: AxisState::Idle,
++            position: 4.0,
++            speed: 0.0,
++            target,
++            torque: None,
++            held: false,
++            fault_code: None,
++            safe_torque_off: None,
++            referenced: true,
++        };
++        assert_eq!(axis.move_end(command), end);
++    }
++}
+diff -ruN -x target -x .git -x Cargo.lock more7-draft/crates/ethercat-realtime/src/bus/ethercrab.rs more7-combined/crates/ethercat-realtime/src/bus/ethercrab.rs
+--- more7-draft/crates/ethercat-realtime/src/bus/ethercrab.rs	2026-12-31 21:47:36.951690587 +0100
 +++ more7-combined/crates/ethercat-realtime/src/bus/ethercrab.rs	2026-12-31 19:47:20.865062516 +0100
 @@ -470,17 +470,17 @@
      use super::run_at_priority;
@@ -13449,8 +13521,8 @@ diff -ruN -x target -x .git more7-draft/crates/ethercat-realtime/src/bus/ethercr
      }
  
      #[test]
-diff -ruN -x target -x .git more7-draft/crates/ethercat-realtime/src/bus/mod.rs more7-combined/crates/ethercat-realtime/src/bus/mod.rs
---- more7-draft/crates/ethercat-realtime/src/bus/mod.rs	2026-12-31 19:29:47.972021071 +0100
+diff -ruN -x target -x .git -x Cargo.lock more7-draft/crates/ethercat-realtime/src/bus/mod.rs more7-combined/crates/ethercat-realtime/src/bus/mod.rs
+--- more7-draft/crates/ethercat-realtime/src/bus/mod.rs	2026-12-31 21:47:36.951690587 +0100
 +++ more7-combined/crates/ethercat-realtime/src/bus/mod.rs	2026-12-31 19:47:20.865062516 +0100
 @@ -148,43 +148,22 @@
  #[cfg(all(test, any(feature = "ethercrab", feature = "simulated-ring")))]
@@ -13512,8 +13584,8 @@ diff -ruN -x target -x .git more7-draft/crates/ethercat-realtime/src/bus/mod.rs 
 +        assert_eq!(expected_working_counter(ring.iter().copied()), counter);
      }
  }
-diff -ruN -x target -x .git more7-draft/crates/ethercat-realtime/src/conversion/axis.rs more7-combined/crates/ethercat-realtime/src/conversion/axis.rs
---- more7-draft/crates/ethercat-realtime/src/conversion/axis.rs	2026-12-31 18:35:10.042878458 +0100
+diff -ruN -x target -x .git -x Cargo.lock more7-draft/crates/ethercat-realtime/src/conversion/axis.rs more7-combined/crates/ethercat-realtime/src/conversion/axis.rs
+--- more7-draft/crates/ethercat-realtime/src/conversion/axis.rs	2026-12-31 21:47:36.951690587 +0100
 +++ more7-combined/crates/ethercat-realtime/src/conversion/axis.rs	2026-12-31 19:47:20.865062516 +0100
 @@ -127,176 +127,118 @@
  #[cfg(test)]
@@ -13796,9 +13868,9 @@ diff -ruN -x target -x .git more7-draft/crates/ethercat-realtime/src/conversion/
 +        assert_eq!(axis.device_limits(&[(quantity, shown)]), [(quantity, drive)]);
      }
  }
-diff -ruN -x target -x .git more7-draft/crates/ethercat-realtime/src/conversion/mod.rs more7-combined/crates/ethercat-realtime/src/conversion/mod.rs
---- more7-draft/crates/ethercat-realtime/src/conversion/mod.rs	2026-12-31 12:43:21.929398860 +0100
-+++ more7-combined/crates/ethercat-realtime/src/conversion/mod.rs	2026-12-31 19:47:20.865062516 +0100
+diff -ruN -x target -x .git -x Cargo.lock more7-draft/crates/ethercat-realtime/src/conversion/mod.rs more7-combined/crates/ethercat-realtime/src/conversion/mod.rs
+--- more7-draft/crates/ethercat-realtime/src/conversion/mod.rs	2026-12-31 21:47:36.951690587 +0100
++++ more7-combined/crates/ethercat-realtime/src/conversion/mod.rs	2026-12-31 21:42:12.643210108 +0100
 @@ -255,7 +255,9 @@
  #[cfg(test)]
  mod tests {
@@ -13810,7 +13882,7 @@ diff -ruN -x target -x .git more7-draft/crates/ethercat-realtime/src/conversion/
  
      fn per_unit(device: i32) -> Scale {
          Scale::new(NonZeroI32::new(device).unwrap(), "mm")
-@@ -276,11 +278,163 @@
+@@ -276,11 +278,161 @@
          assert_eq!(measured(1000).from_device(Value::Float(None)), Value::Float(None));
      }
  
@@ -13936,8 +14008,6 @@ diff -ruN -x target -x .git more7-draft/crates/ethercat-realtime/src/conversion/
 +    }
 +
 +    proptest! {
-+        #![proptest_config(ProptestConfig { failure_persistence: None, ..ProptestConfig::default() })]
-+
 +        #[test]
 +        fn every_number_of_the_device_reads_as_a_value_that_sets_the_same_number(
 +            of_a_number in conversions(),
@@ -13979,8 +14049,8 @@ diff -ruN -x target -x .git more7-draft/crates/ethercat-realtime/src/conversion/
      }
  
      #[test]
-diff -ruN -x target -x .git more7-draft/crates/ethercat-realtime/src/conversion/points.rs more7-combined/crates/ethercat-realtime/src/conversion/points.rs
---- more7-draft/crates/ethercat-realtime/src/conversion/points.rs	2026-12-30 19:14:38.938620012 +0100
+diff -ruN -x target -x .git -x Cargo.lock more7-draft/crates/ethercat-realtime/src/conversion/points.rs more7-combined/crates/ethercat-realtime/src/conversion/points.rs
+--- more7-draft/crates/ethercat-realtime/src/conversion/points.rs	2026-12-31 21:47:36.951690587 +0100
 +++ more7-combined/crates/ethercat-realtime/src/conversion/points.rs	2026-12-31 19:47:20.865062516 +0100
 @@ -77,88 +77,17 @@
  
@@ -14082,8 +14152,8 @@ diff -ruN -x target -x .git more7-draft/crates/ethercat-realtime/src/conversion/
 +        assert!(Points::new(points, "%").is_err());
      }
  }
-diff -ruN -x target -x .git more7-draft/crates/ethercat-realtime/src/conversion/scale.rs more7-combined/crates/ethercat-realtime/src/conversion/scale.rs
---- more7-draft/crates/ethercat-realtime/src/conversion/scale.rs	2026-12-31 11:26:45.195311396 +0100
+diff -ruN -x target -x .git -x Cargo.lock more7-draft/crates/ethercat-realtime/src/conversion/scale.rs more7-combined/crates/ethercat-realtime/src/conversion/scale.rs
+--- more7-draft/crates/ethercat-realtime/src/conversion/scale.rs	2026-12-31 21:47:36.951690587 +0100
 +++ more7-combined/crates/ethercat-realtime/src/conversion/scale.rs	2026-12-31 19:47:20.865062516 +0100
 @@ -75,107 +75,3 @@
          Some(&self.unit)
@@ -14193,10 +14263,61 @@ diff -ruN -x target -x .git more7-draft/crates/ethercat-realtime/src/conversion/
 -        }
 -    }
 -}
-diff -ruN -x target -x .git more7-draft/crates/ethercat-realtime/src/cycle/target.rs more7-combined/crates/ethercat-realtime/src/cycle/target.rs
---- more7-draft/crates/ethercat-realtime/src/cycle/target.rs	2026-12-31 17:52:56.968890704 +0100
-+++ more7-combined/crates/ethercat-realtime/src/cycle/target.rs	2026-12-31 19:47:20.865062516 +0100
-@@ -489,6 +489,7 @@
+diff -ruN -x target -x .git -x Cargo.lock more7-draft/crates/ethercat-realtime/src/cycle/io.rs more7-combined/crates/ethercat-realtime/src/cycle/io.rs
+--- more7-draft/crates/ethercat-realtime/src/cycle/io.rs	2026-12-31 21:47:36.951690587 +0100
++++ more7-combined/crates/ethercat-realtime/src/cycle/io.rs	2026-12-31 21:42:12.617385869 +0100
+@@ -436,17 +436,6 @@
+         core.control.ask_for_start_state(core.running);
+     }
+ 
+-    /// Where `command` would have the axis's move end, in the axis's unit: for an `on_command`
+-    /// function that holds an axis to positions, whichever way the move is sent. The position
+-    /// of a move to one; for a move by a distance, that far from where the axis's last move
+-    /// ends, or from where the axis stands where it has no such end. `None` for a command that
+-    /// is no such move, and for an end that is no finite number, which the cycle rejects. An
+-    /// `on_command` function is asked before the cycle looks whether the axis accepts a move by a
+-    /// distance at all.
+-    pub fn move_end(&self, axis: Axis, command: AxisCommand) -> Option<f64> {
+-        self.core.borrow().targets[usize::from(axis.0)].axis.as_ref()?.move_end(command)
+-    }
+-
+     /// The target's value, and whether it is known: its own state, or carried by this period's
+     /// exchange.
+     pub(super) fn value(&self, target: TargetId) -> (Value, bool) {
+diff -ruN -x target -x .git -x Cargo.lock more7-draft/crates/ethercat-realtime/src/cycle/target.rs more7-combined/crates/ethercat-realtime/src/cycle/target.rs
+--- more7-draft/crates/ethercat-realtime/src/cycle/target.rs	2026-12-31 21:47:36.951690587 +0100
++++ more7-combined/crates/ethercat-realtime/src/cycle/target.rs	2026-12-31 21:42:12.617731461 +0100
+@@ -179,7 +179,7 @@
+         let value = match (&self.axis, &self.conversion, value) {
+             (Some(axis), _, Value::AxisCommand(command)) => {
+                 if let AxisCommand::MoveBy { .. } = command {
+-                    let position = axis.move_end(command).ok_or(Reason::OutOfRange)?;
++                    let position = axis.shown().move_end(command).ok_or(Reason::OutOfRange)?;
+                     let to_its_end = AxisCommand::MoveTo { position, direction: None };
+                     within(&self.info.limits, &Value::AxisCommand(to_its_end))?;
+                 }
+@@ -281,20 +281,6 @@
+         self.reading.target = None;
+     }
+ 
+-    /// Where a command would have its move end, in the axis's unit: the position of a
+-    /// move to one, and for a move by a distance that far from where the axis's last move
+-    /// ends, or from where the axis stands where it has no such end, which is where the port
+-    /// says such a move starts whichever drive makes it. `None` for a command that is no such
+-    /// move, and for an end that is no finite number.
+-    pub fn move_end(&self, command: AxisCommand) -> Option<f64> {
+-        let end = match command {
+-            AxisCommand::MoveTo { position, .. } => position,
+-            AxisCommand::MoveBy { distance } => self.shown().move_by_starts_at() + distance,
+-            _ => return None,
+-        };
+-        Some(end).filter(|end| end.is_finite())
+-    }
+-
+     /// Where a move by a distance starts now, in the drive's values.
+     pub fn move_by_starts_at(&self) -> i32 {
+         self.reading.move_by_starts_at()
+@@ -489,6 +475,7 @@
  mod tests {
      use super::*;
      use crate::Scale;
@@ -14204,7 +14325,7 @@ diff -ruN -x target -x .git more7-draft/crates/ethercat-realtime/src/cycle/targe
      use std::num::NonZeroI32;
  
      /// A device's count that is written.
-@@ -507,27 +508,28 @@
+@@ -507,27 +494,28 @@
          assert_eq!(valve.to_device(Value::Float(Some(4.06))), Err(Reason::OutOfRange));
      }
  
@@ -14253,30 +14374,23 @@ diff -ruN -x target -x .git more7-draft/crates/ethercat-realtime/src/cycle/targe
          }
      }
  
-@@ -539,4 +541,21 @@
-             assert_eq!(part.reading(&axis, Some(1)).value, Value::Integer(code.into()));
+diff -ruN -x target -x .git -x Cargo.lock more7-draft/crates/ethercat-realtime/src/functions/utility.rs more7-combined/crates/ethercat-realtime/src/functions/utility.rs
+--- more7-draft/crates/ethercat-realtime/src/functions/utility.rs	2026-12-31 21:47:36.951690587 +0100
++++ more7-combined/crates/ethercat-realtime/src/functions/utility.rs	2026-12-31 21:42:12.618026104 +0100
+@@ -316,10 +316,10 @@
+         if armed == 0 || !a_move {
+             return Ok(());
          }
-     }
-+
-+    /// The axis stands at 4, and its last move ends where the row says, if it has an end.
-+    #[rstest]
-+    #[case::to_a_position(Some(9), AxisCommand::MoveTo { position: 2.5, direction: None }, Some(2.5))]
-+    #[case::from_where_the_last_move_ends(Some(9), AxisCommand::MoveBy { distance: -1.5 }, Some(7.5))]
-+    #[case::from_where_the_axis_stands(None, AxisCommand::MoveBy { distance: -1.5 }, Some(2.5))]
-+    #[case::at_no_number(None, AxisCommand::MoveBy { distance: f64::INFINITY }, None)]
-+    #[case::no_move(Some(9), AxisCommand::Stop, None)]
-+    fn a_move_ends_at_its_position_or_its_distance_further_on(
-+        #[case] target: Option<i32>,
-+        #[case] command: AxisCommand,
-+        #[case] end: Option<f64>,
-+    ) {
-+        let reading = AxisReading { position: 4, target, ..AxisReading::INITIAL };
-+        let axis = AxisRecord { reading, ..AxisRecord::new(0) };
-+        assert_eq!(axis.move_end(command), end);
-+    }
- }
-diff -ruN -x target -x .git more7-draft/crates/ethercat-realtime/src/runtime/mod.rs more7-combined/crates/ethercat-realtime/src/runtime/mod.rs
---- more7-draft/crates/ethercat-realtime/src/runtime/mod.rs	2026-12-31 15:45:30.928166043 +0100
+-        let end = io.move_end(self.moved, command);
+         let Some(axis) = reading.filter(|_| !moving) else {
+             return Err(under_way);
+         };
++        let end = axis.move_end(command);
+         // A change a client wrote and the cycle rejected still holds its old value.
+         let changes = self.at.iter().zip(&self.speed).zip(written.iter()).take(armed);
+         let changes = changes.flat_map(|((at, speed), written)| [at, speed].into_iter().zip(written));
+diff -ruN -x target -x .git -x Cargo.lock more7-draft/crates/ethercat-realtime/src/runtime/mod.rs more7-combined/crates/ethercat-realtime/src/runtime/mod.rs
+--- more7-draft/crates/ethercat-realtime/src/runtime/mod.rs	2026-12-31 21:47:36.951690587 +0100
 +++ more7-combined/crates/ethercat-realtime/src/runtime/mod.rs	2026-12-31 19:47:20.865062516 +0100
 @@ -186,46 +186,27 @@
  #[cfg(test)]
@@ -14344,7 +14458,7 @@ diff -ruN -x target -x .git more7-draft/crates/ethercat-realtime/src/runtime/mod
 +        }
      }
  }
-diff -ruN -x target -x .git more7-draft/crates/ethercat-server/Cargo.toml more7-combined/crates/ethercat-server/Cargo.toml
+diff -ruN -x target -x .git -x Cargo.lock more7-draft/crates/ethercat-server/Cargo.toml more7-combined/crates/ethercat-server/Cargo.toml
 --- more7-draft/crates/ethercat-server/Cargo.toml	2026-12-31 19:29:47.976815833 +0100
 +++ more7-combined/crates/ethercat-server/Cargo.toml	2026-12-31 19:46:01.797654423 +0100
 @@ -32,6 +32,7 @@
@@ -14355,8 +14469,8 @@ diff -ruN -x target -x .git more7-draft/crates/ethercat-server/Cargo.toml more7-
  # Reads a recording.
  flate2.workspace = true
  # The log as a test reads it.
-diff -ruN -x target -x .git more7-draft/crates/ethercat-server/src/arguments.rs more7-combined/crates/ethercat-server/src/arguments.rs
---- more7-draft/crates/ethercat-server/src/arguments.rs	2026-12-31 13:22:36.410813154 +0100
+diff -ruN -x target -x .git -x Cargo.lock more7-draft/crates/ethercat-server/src/arguments.rs more7-combined/crates/ethercat-server/src/arguments.rs
+--- more7-draft/crates/ethercat-server/src/arguments.rs	2026-12-31 21:47:36.951690587 +0100
 +++ more7-combined/crates/ethercat-server/src/arguments.rs	2026-12-31 19:47:20.865062516 +0100
 @@ -62,46 +62,35 @@
  #[cfg(test)]
@@ -14429,8 +14543,8 @@ diff -ruN -x target -x .git more7-draft/crates/ethercat-server/src/arguments.rs 
 +        Arguments::try_parse_from(["server"].into_iter().chain(arguments.split(' ')))
      }
  }
-diff -ruN -x target -x .git more7-draft/crates/ethercat-server/src/control_losses.rs more7-combined/crates/ethercat-server/src/control_losses.rs
---- more7-draft/crates/ethercat-server/src/control_losses.rs	2026-12-31 17:28:25.622352223 +0100
+diff -ruN -x target -x .git -x Cargo.lock more7-draft/crates/ethercat-server/src/control_losses.rs more7-combined/crates/ethercat-server/src/control_losses.rs
+--- more7-draft/crates/ethercat-server/src/control_losses.rs	2026-12-31 21:47:36.951690587 +0100
 +++ more7-combined/crates/ethercat-server/src/control_losses.rs	2026-12-31 19:47:20.865062516 +0100
 @@ -124,7 +124,8 @@
      use super::*;
@@ -14510,8 +14624,8 @@ diff -ruN -x target -x .git more7-draft/crates/ethercat-server/src/control_losse
      fn control_that_comes_and_goes_without_end_does_not_fill_the_log_and_the_last_line_tells_how_it_is() {
          const LOSSES: usize = 500;
          let log = ReadLog::start();
-diff -ruN -x target -x .git more7-draft/crates/ethercat-server/src/machine_changes.rs more7-combined/crates/ethercat-server/src/machine_changes.rs
---- more7-draft/crates/ethercat-server/src/machine_changes.rs	2026-12-31 16:53:45.860156215 +0100
+diff -ruN -x target -x .git -x Cargo.lock more7-draft/crates/ethercat-server/src/machine_changes.rs more7-combined/crates/ethercat-server/src/machine_changes.rs
+--- more7-draft/crates/ethercat-server/src/machine_changes.rs	2026-12-31 21:47:36.951690587 +0100
 +++ more7-combined/crates/ethercat-server/src/machine_changes.rs	2026-12-31 19:47:20.865062516 +0100
 @@ -189,6 +189,7 @@
      use ethercat_frontend::ClientLimits;
@@ -14557,8 +14671,8 @@ diff -ruN -x target -x .git more7-draft/crates/ethercat-server/src/machine_chang
      }
  
      #[tokio::test]
-diff -ruN -x target -x .git more7-draft/crates/ethercat-server/tests/ends_in_the_start_state.rs more7-combined/crates/ethercat-server/tests/ends_in_the_start_state.rs
---- more7-draft/crates/ethercat-server/tests/ends_in_the_start_state.rs	2026-12-31 12:43:21.943036626 +0100
+diff -ruN -x target -x .git -x Cargo.lock more7-draft/crates/ethercat-server/tests/ends_in_the_start_state.rs more7-combined/crates/ethercat-server/tests/ends_in_the_start_state.rs
+--- more7-draft/crates/ethercat-server/tests/ends_in_the_start_state.rs	2026-12-31 21:47:36.951690587 +0100
 +++ more7-combined/crates/ethercat-server/tests/ends_in_the_start_state.rs	1970-01-01 01:00:00.000000000 +0100
 @@ -1,90 +0,0 @@
 -//! What a server leaves its devices with when it is asked to end. In a test program of its own:
@@ -14651,7 +14765,7 @@ diff -ruN -x target -x .git more7-draft/crates/ethercat-server/tests/ends_in_the
 -    assert_eq!(end.recv_timeout(Duration::from_secs(20)), Ok(true));
 -    assert_eq!(outputs.load(Ordering::Relaxed), 0);
 -}
-diff -ruN -x target -x .git more7-draft/crates/ethercat-testkit/Cargo.toml more7-combined/crates/ethercat-testkit/Cargo.toml
+diff -ruN -x target -x .git -x Cargo.lock more7-draft/crates/ethercat-testkit/Cargo.toml more7-combined/crates/ethercat-testkit/Cargo.toml
 --- more7-draft/crates/ethercat-testkit/Cargo.toml	2026-12-30 12:26:47.210022807 +0100
 +++ more7-combined/crates/ethercat-testkit/Cargo.toml	2026-12-31 19:46:01.851877392 +0100
 @@ -14,3 +14,4 @@
@@ -14659,8 +14773,20 @@ diff -ruN -x target -x .git more7-draft/crates/ethercat-testkit/Cargo.toml more7
  # The property every axis driver's tests run ([`axis_rules`]).
  proptest.workspace = true
 +rstest = { version = "0.29.1", default-features = false }
-diff -ruN -x target -x .git more7-draft/crates/ethercat-testkit/tests/analog_input.rs more7-combined/crates/ethercat-testkit/tests/analog_input.rs
---- more7-draft/crates/ethercat-testkit/tests/analog_input.rs	2026-12-31 17:52:56.983271387 +0100
+diff -ruN -x target -x .git -x Cargo.lock more7-draft/crates/ethercat-testkit/src/lib.rs more7-combined/crates/ethercat-testkit/src/lib.rs
+--- more7-draft/crates/ethercat-testkit/src/lib.rs	2026-12-31 21:47:36.951690587 +0100
++++ more7-combined/crates/ethercat-testkit/src/lib.rs	2026-12-31 21:42:12.643431787 +0100
+@@ -295,7 +295,7 @@
+     pub fn moves_sent_at_any_time_during_a_move(homed: &dyn Fn() -> Rig, axis: &MovedAxis) {
+         let a_move = (0usize..80, axis.positions.clone(), axis.speeds.clone());
+         let moves = prop::collection::vec(a_move, 1..=4);
+-        let config = Config { cases: SEQUENCES, failure_persistence: None, ..Config::default() };
++        let config = Config { cases: SEQUENCES, ..Config::default() };
+         let held = TestRunner::new(config).run(&moves, |moves| {
+             let mut rig = homed();
+             sequence_holds(&mut rig, axis, &moves)
+diff -ruN -x target -x .git -x Cargo.lock more7-draft/crates/ethercat-testkit/tests/analog_input.rs more7-combined/crates/ethercat-testkit/tests/analog_input.rs
+--- more7-draft/crates/ethercat-testkit/tests/analog_input.rs	2026-12-31 21:47:36.951690587 +0100
 +++ more7-combined/crates/ethercat-testkit/tests/analog_input.rs	1970-01-01 01:00:00.000000000 +0100
 @@ -1,150 +0,0 @@
 -//! An analog input through the cycle: its counts are an integer, and a float with a conversion.
@@ -14813,7 +14939,7 @@ diff -ruN -x target -x .git more7-draft/crates/ethercat-testkit/tests/analog_inp
 -    assert_eq!(rig.reading(LEVEL).value, Value::Float(Some(1.234)));
 -    assert_eq!(rig.reading(SEEN).value, Value::Boolean(true));
 -}
-diff -ruN -x target -x .git more7-draft/crates/ethercat-testkit/tests/axis_at_rest_first.rs more7-combined/crates/ethercat-testkit/tests/axis_at_rest_first.rs
+diff -ruN -x target -x .git -x Cargo.lock more7-draft/crates/ethercat-testkit/tests/axis_at_rest_first.rs more7-combined/crates/ethercat-testkit/tests/axis_at_rest_first.rs
 --- more7-draft/crates/ethercat-testkit/tests/axis_at_rest_first.rs	1970-01-01 01:00:00.000000000 +0100
 +++ more7-combined/crates/ethercat-testkit/tests/axis_at_rest_first.rs	2026-12-31 19:47:20.865062516 +0100
 @@ -0,0 +1,173 @@
@@ -14990,8 +15116,8 @@ diff -ruN -x target -x .git more7-draft/crates/ethercat-testkit/tests/axis_at_re
 +    cycle.join();
 +    assert_eq!(sim.with_device::<Drive, _>(DRIVE, |drive| drive.switched_off_at), Some(0));
 +}
-diff -ruN -x target -x .git more7-draft/crates/ethercat-testkit/tests/axis_setup.rs more7-combined/crates/ethercat-testkit/tests/axis_setup.rs
---- more7-draft/crates/ethercat-testkit/tests/axis_setup.rs	2026-12-31 17:52:56.985337717 +0100
+diff -ruN -x target -x .git -x Cargo.lock more7-draft/crates/ethercat-testkit/tests/axis_setup.rs more7-combined/crates/ethercat-testkit/tests/axis_setup.rs
+--- more7-draft/crates/ethercat-testkit/tests/axis_setup.rs	2026-12-31 21:47:36.951690587 +0100
 +++ more7-combined/crates/ethercat-testkit/tests/axis_setup.rs	2026-12-31 19:47:20.865062516 +0100
 @@ -7,11 +7,11 @@
  };
@@ -15298,14 +15424,14 @@ diff -ruN -x target -x .git more7-draft/crates/ethercat-testkit/tests/axis_setup
 -    rig.step();
 -    assert_eq!(rig.reading("SpeedSeen").value, Value::Float(Some(0.0)));
 -}
-diff -ruN -x target -x .git more7-draft/crates/ethercat-testkit/tests/common/mod.rs more7-combined/crates/ethercat-testkit/tests/common/mod.rs
+diff -ruN -x target -x .git -x Cargo.lock more7-draft/crates/ethercat-testkit/tests/common/mod.rs more7-combined/crates/ethercat-testkit/tests/common/mod.rs
 --- more7-draft/crates/ethercat-testkit/tests/common/mod.rs	1970-01-01 01:00:00.000000000 +0100
 +++ more7-combined/crates/ethercat-testkit/tests/common/mod.rs	2026-12-31 19:47:20.865062516 +0100
 @@ -0,0 +1,3 @@
 +#![allow(dead_code)]
 +
 +pub mod simplest_drive;
-diff -ruN -x target -x .git more7-draft/crates/ethercat-testkit/tests/common/simplest_drive.rs more7-combined/crates/ethercat-testkit/tests/common/simplest_drive.rs
+diff -ruN -x target -x .git -x Cargo.lock more7-draft/crates/ethercat-testkit/tests/common/simplest_drive.rs more7-combined/crates/ethercat-testkit/tests/common/simplest_drive.rs
 --- more7-draft/crates/ethercat-testkit/tests/common/simplest_drive.rs	1970-01-01 01:00:00.000000000 +0100
 +++ more7-combined/crates/ethercat-testkit/tests/common/simplest_drive.rs	2026-12-31 19:47:20.865062516 +0100
 @@ -0,0 +1,179 @@
@@ -15488,9 +15614,9 @@ diff -ruN -x target -x .git more7-draft/crates/ethercat-testkit/tests/common/sim
 +        self.advance(passed);
 +    }
 +}
-diff -ruN -x target -x .git more7-draft/crates/ethercat-testkit/tests/device_sdo.rs more7-combined/crates/ethercat-testkit/tests/device_sdo.rs
---- more7-draft/crates/ethercat-testkit/tests/device_sdo.rs	2026-12-31 17:52:56.986534168 +0100
-+++ more7-combined/crates/ethercat-testkit/tests/device_sdo.rs	2026-12-31 19:47:20.865062516 +0100
+diff -ruN -x target -x .git -x Cargo.lock more7-draft/crates/ethercat-testkit/tests/device_sdo.rs more7-combined/crates/ethercat-testkit/tests/device_sdo.rs
+--- more7-draft/crates/ethercat-testkit/tests/device_sdo.rs	2026-12-31 21:47:36.951690587 +0100
++++ more7-combined/crates/ethercat-testkit/tests/device_sdo.rs	2026-12-31 21:42:12.643675877 +0100
 @@ -9,6 +9,7 @@
      SdoRefused, SetUpStep, Signal, SimBus, SimDevice, start,
  };
@@ -15499,7 +15625,7 @@ diff -ruN -x target -x .git more7-draft/crates/ethercat-testkit/tests/device_sdo
  use std::time::{Duration, Instant};
  
  #[global_allocator]
-@@ -158,68 +159,80 @@
+@@ -158,68 +159,78 @@
      rig.sim.with_device::<SimAsker, _>(0, |device| device.stored)
  }
  
@@ -15583,8 +15709,6 @@ diff -ruN -x target -x .git more7-draft/crates/ethercat-testkit/tests/device_sdo
 +}
 +
 +proptest! {
-+    #![proptest_config(ProptestConfig { failure_persistence: None, ..ProptestConfig::default() })]
-+
 +    /// Per period what the device asks for.
 +    #[test]
 +    fn a_device_has_one_transfer_at_a_time_and_gets_its_answer_in_the_next_period(
@@ -15642,8 +15766,8 @@ diff -ruN -x target -x .git more7-draft/crates/ethercat-testkit/tests/device_sdo
  }
  
  #[test]
-diff -ruN -x target -x .git more7-draft/crates/ethercat-testkit/tests/move_by_a_distance.rs more7-combined/crates/ethercat-testkit/tests/move_by_a_distance.rs
---- more7-draft/crates/ethercat-testkit/tests/move_by_a_distance.rs	2026-12-31 17:52:56.987505081 +0100
+diff -ruN -x target -x .git -x Cargo.lock more7-draft/crates/ethercat-testkit/tests/move_by_a_distance.rs more7-combined/crates/ethercat-testkit/tests/move_by_a_distance.rs
+--- more7-draft/crates/ethercat-testkit/tests/move_by_a_distance.rs	2026-12-31 21:47:36.951690587 +0100
 +++ more7-combined/crates/ethercat-testkit/tests/move_by_a_distance.rs	2026-12-31 19:47:20.865062516 +0100
 @@ -7,7 +7,7 @@
  use ethercat_port::{AxisCommand, AxisFeature, AxisRefusal, AxisState, Limits, Outcome, Quantity, Reason, Value};
@@ -15748,7 +15872,7 @@ diff -ruN -x target -x .git more7-draft/crates/ethercat-testkit/tests/move_by_a_
 -    assert_eq!(outcome(&mut rig, to), Some(Outcome::Rejected(Reason::NoSuchCommand)));
 -    assert_eq!(outcome(&mut rig, by(1)), Some(Outcome::Applied));
 -}
-diff -ruN -x target -x .git more7-draft/crates/ethercat-testkit/tests/moving_axis_without_control.rs more7-combined/crates/ethercat-testkit/tests/moving_axis_without_control.rs
+diff -ruN -x target -x .git -x Cargo.lock more7-draft/crates/ethercat-testkit/tests/moving_axis_without_control.rs more7-combined/crates/ethercat-testkit/tests/moving_axis_without_control.rs
 --- more7-draft/crates/ethercat-testkit/tests/moving_axis_without_control.rs	1970-01-01 01:00:00.000000000 +0100
 +++ more7-combined/crates/ethercat-testkit/tests/moving_axis_without_control.rs	2026-12-31 19:47:20.865062516 +0100
 @@ -0,0 +1,90 @@
@@ -15842,10 +15966,10 @@ diff -ruN -x target -x .git more7-draft/crates/ethercat-testkit/tests/moving_axi
 +    let ended = sim.with_device(0, |drive: &mut Drive| (drive.powered, drive.was_cut_off, drive.position < END));
 +    assert_eq!(ended, (false, false, true));
 +}
-diff -ruN -x target -x .git more7-draft/crates/ethercat-testkit/tests/what_a_function_block_can_do.rs more7-combined/crates/ethercat-testkit/tests/what_a_function_block_can_do.rs
+diff -ruN -x target -x .git -x Cargo.lock more7-draft/crates/ethercat-testkit/tests/what_a_function_block_can_do.rs more7-combined/crates/ethercat-testkit/tests/what_a_function_block_can_do.rs
 --- more7-draft/crates/ethercat-testkit/tests/what_a_function_block_can_do.rs	1970-01-01 01:00:00.000000000 +0100
-+++ more7-combined/crates/ethercat-testkit/tests/what_a_function_block_can_do.rs	2026-12-31 19:47:20.865062516 +0100
-@@ -0,0 +1,675 @@
++++ more7-combined/crates/ethercat-testkit/tests/what_a_function_block_can_do.rs	2026-12-31 21:42:12.643860107 +0100
+@@ -0,0 +1,669 @@
 +//! What a function block can do in a machine, on one device with inputs and outputs, a few virtual
 +//! signals and the simplest axis. Each other test of a function block is about that block's own
 +//! logic. What a block does with [`Io::ask_for_start_state`] is with the loss of control, in the
@@ -16174,8 +16298,6 @@ diff -ruN -x target -x .git more7-draft/crates/ethercat-testkit/tests/what_a_fun
 +}
 +
 +proptest! {
-+    #![proptest_config(ProptestConfig { failure_persistence: None, ..ProptestConfig::default() })]
-+
 +    /// Two machines go through the same: in one a client asks, in the other the block sets.
 +    #[test]
 +    fn a_block_gets_the_answer_a_client_gets_with_the_same_effect_and_no_block_looks_at_what_it_sets(
@@ -16215,8 +16337,6 @@ diff -ruN -x target -x .git more7-draft/crates/ethercat-testkit/tests/what_a_fun
 +}
 +
 +proptest! {
-+    #![proptest_config(ProptestConfig { failure_persistence: None, ..ProptestConfig::default() })]
-+
 +    /// Per period the inputs, whether its exchange fails, and what a client asks.
 +    #[test]
 +    fn a_block_reads_what_the_periods_exchange_carried_or_nothing_and_what_was_set_last_in_every_period(
@@ -16467,8 +16587,6 @@ diff -ruN -x target -x .git more7-draft/crates/ethercat-testkit/tests/what_a_fun
 +}
 +
 +proptest! {
-+    #![proptest_config(ProptestConfig { failure_persistence: None, ..ProptestConfig::default() })]
-+
 +    /// The number is a device's or a virtual one. Per period the commands sent to it.
 +    #[test]
 +    fn a_command_passes_every_block_before_it_is_applied_and_the_blocks_of_the_period_have_the_last_word(
@@ -16521,8 +16639,8 @@ diff -ruN -x target -x .git more7-draft/crates/ethercat-testkit/tests/what_a_fun
 +        prop_assert_eq!(&rig.outcomes, &outcomes, "the outcome of each command, with its period");
 +    }
 +}
-diff -ruN -x target -x .git more7-draft/crates/ethercat-testkit/tests/whole_numbers.rs more7-combined/crates/ethercat-testkit/tests/whole_numbers.rs
---- more7-draft/crates/ethercat-testkit/tests/whole_numbers.rs	2026-12-31 17:52:56.988435429 +0100
+diff -ruN -x target -x .git -x Cargo.lock more7-draft/crates/ethercat-testkit/tests/whole_numbers.rs more7-combined/crates/ethercat-testkit/tests/whole_numbers.rs
+--- more7-draft/crates/ethercat-testkit/tests/whole_numbers.rs	2026-12-31 21:47:36.951690587 +0100
 +++ more7-combined/crates/ethercat-testkit/tests/whole_numbers.rs	1970-01-01 01:00:00.000000000 +0100
 @@ -1,310 +0,0 @@
 -//! Integers from a client to a device and back: of 32 bits, with a sign and without one, and of
@@ -16835,7 +16953,7 @@ diff -ruN -x target -x .git more7-draft/crates/ethercat-testkit/tests/whole_numb
 -    assert_eq!(problems.len(), 2, "{problems:?}");
 -    assert!(problems[0].contains(name(SIGNED)) && problems[1].contains(name(LONG_BACK)), "{problems:?}");
 -}
-diff -ruN -x target -x .git more7-draft/crates/polymx-interface-0-0-5/Cargo.toml more7-combined/crates/polymx-interface-0-0-5/Cargo.toml
+diff -ruN -x target -x .git -x Cargo.lock more7-draft/crates/polymx-interface-0-0-5/Cargo.toml more7-combined/crates/polymx-interface-0-0-5/Cargo.toml
 --- more7-draft/crates/polymx-interface-0-0-5/Cargo.toml	2026-12-31 16:49:15.458224433 +0100
 +++ more7-combined/crates/polymx-interface-0-0-5/Cargo.toml	2026-12-31 19:46:01.799888131 +0100
 @@ -23,6 +23,7 @@
@@ -16846,8 +16964,8 @@ diff -ruN -x target -x .git more7-draft/crates/polymx-interface-0-0-5/Cargo.toml
  # The machine the interface is served on, on its simulated ring.
  polymx-machine = { path = "../polymx-machine", default-features = false, features = ["simulated-ring"] }
  ethercat-server = { path = "../ethercat-server", default-features = false }
-diff -ruN -x target -x .git more7-draft/crates/polymx-interface-0-0-5/tests/calls.rs more7-combined/crates/polymx-interface-0-0-5/tests/calls.rs
---- more7-draft/crates/polymx-interface-0-0-5/tests/calls.rs	2026-12-31 19:37:39.591379662 +0100
+diff -ruN -x target -x .git -x Cargo.lock more7-draft/crates/polymx-interface-0-0-5/tests/calls.rs more7-combined/crates/polymx-interface-0-0-5/tests/calls.rs
+--- more7-draft/crates/polymx-interface-0-0-5/tests/calls.rs	2026-12-31 21:47:36.951690587 +0100
 +++ more7-combined/crates/polymx-interface-0-0-5/tests/calls.rs	2026-12-31 19:47:20.865062516 +0100
 @@ -30,6 +30,7 @@
  use polymx_machine::{
@@ -17041,8 +17159,8 @@ diff -ruN -x target -x .git more7-draft/crates/polymx-interface-0-0-5/tests/call
  }
  
  #[tokio::test(flavor = "multi_thread")]
-diff -ruN -x target -x .git more7-draft/crates/polymx-machine/tests/light_lift.rs more7-combined/crates/polymx-machine/tests/light_lift.rs
---- more7-draft/crates/polymx-machine/tests/light_lift.rs	2026-12-31 19:24:40.714693066 +0100
+diff -ruN -x target -x .git -x Cargo.lock more7-draft/crates/polymx-machine/tests/light_lift.rs more7-combined/crates/polymx-machine/tests/light_lift.rs
+--- more7-draft/crates/polymx-machine/tests/light_lift.rs	2026-12-31 21:47:36.951690587 +0100
 +++ more7-combined/crates/polymx-machine/tests/light_lift.rs	2026-12-31 19:47:20.865062516 +0100
 @@ -2,8 +2,8 @@
  
@@ -17077,8 +17195,8 @@ diff -ruN -x target -x .git more7-draft/crates/polymx-machine/tests/light_lift.r
      fn a_move_setting_is_written_to_both_lights_or_to_neither_where_one_does_not_take_it(
          highest in prop::array::uniform2(0..100i32),
          written in 0..100i32,
-diff -ruN -x target -x .git more7-draft/crates/polymx-machine/tests/machine.rs more7-combined/crates/polymx-machine/tests/machine.rs
---- more7-draft/crates/polymx-machine/tests/machine.rs	2026-12-31 19:25:55.357341637 +0100
+diff -ruN -x target -x .git -x Cargo.lock more7-draft/crates/polymx-machine/tests/machine.rs more7-combined/crates/polymx-machine/tests/machine.rs
+--- more7-draft/crates/polymx-machine/tests/machine.rs	2026-12-31 21:47:36.951690587 +0100
 +++ more7-combined/crates/polymx-machine/tests/machine.rs	2026-12-31 19:47:20.865062516 +0100
 @@ -3,21 +3,17 @@
  
@@ -17881,8 +17999,8 @@ diff -ruN -x target -x .git more7-draft/crates/polymx-machine/tests/machine.rs m
 -        assert!(height < f64::from(LIGHT_HEIGHT_UM), "axis {axis} finished its move");
 -    }
  }
-diff -ruN -x target -x .git more7-draft/crates/polymx-machine/tests/server.rs more7-combined/crates/polymx-machine/tests/server.rs
---- more7-draft/crates/polymx-machine/tests/server.rs	2026-12-31 16:49:15.475523920 +0100
+diff -ruN -x target -x .git -x Cargo.lock more7-draft/crates/polymx-machine/tests/server.rs more7-combined/crates/polymx-machine/tests/server.rs
+--- more7-draft/crates/polymx-machine/tests/server.rs	2026-12-31 21:47:36.951690587 +0100
 +++ more7-combined/crates/polymx-machine/tests/server.rs	2026-12-31 19:47:20.865062516 +0100
 @@ -1,13 +1,13 @@
  //! The machine's server as a process: its check of a machine file, and a run on the simulated

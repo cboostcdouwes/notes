@@ -2,8 +2,8 @@
 
 use ethercat_frontend::targets::FrontTarget;
 use ethercat_port::{
-    AxisCommand, AxisFeature, AxisRefusal, AxisState, Description, Direction, Limits, Quantity, Reading, Reason,
-    TargetId, TargetInfo, TargetKind, Value,
+    AxisCommand, AxisFeature, AxisRefusal, AxisState, Description, Direction, Limits, Outcome, Quantity, Reading,
+    Reason, TargetId, TargetInfo, TargetKind, Value,
 };
 use polymx_machine::light_lift::{Light, light_lift_of};
 use proptest::prelude::*;
@@ -109,6 +109,21 @@ proptest! {
             true => prop_assert_eq!(sent, Err(Reason::Axis(AxisRefusal::NotFaulted))),
             false => prop_assert_eq!(sent, Ok(expected)),
         }
+    }
+
+    #[test]
+    fn the_light_that_accepted_a_command_the_other_refused_is_stopped_and_no_other_is(
+        accepted in prop::array::uniform2(any::<bool>()),
+    ) {
+        let outcome = |accepted| match accepted {
+            true => Outcome::Applied,
+            false => Outcome::Rejected(Reason::Axis(AxisRefusal::NotEnabled)),
+        };
+        let came_of: Vec<_> = LIGHTS.iter().zip(accepted).map(|(light, accepted)| (light.axis, outcome(accepted))).collect();
+        let stop = Value::AxisCommand(AxisCommand::Stop);
+        let expected: Vec<_> =
+            LIGHTS.iter().zip(accepted).filter(|(_, accepted)| *accepted).map(|(light, _)| (light.axis, stop)).collect();
+        prop_assert_eq!(lift(0)[0].after_a_rejection(to(0), &came_of), expected);
     }
 
     #[test]

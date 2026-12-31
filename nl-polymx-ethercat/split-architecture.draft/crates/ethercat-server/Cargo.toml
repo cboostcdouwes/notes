@@ -32,6 +32,7 @@ thiserror.workspace = true
 tokio = { version = "1", default-features = false, features = ["rt", "rt-multi-thread", "macros", "signal", "time"] }
 
 [dev-dependencies]
+rstest = { version = "0.29.1", default-features = false }
 # Reads a recording.
 flate2.workspace = true
 # The log as a test reads it.

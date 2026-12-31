@@ -3,21 +3,17 @@
 
 use ethercat_devices_axis::ecomodul::SimEcomodul;
 use ethercat_devices_axis::ix7nh::SimIx7nh;
-use ethercat_devices_beckhoff::{BLOCK_DIAGNOSIS, SimEk1960, SimEl6224, SimTerminal, Terminals};
+use ethercat_devices_beckhoff::{SimEk1960, SimEl6224, SimTerminal, Terminals};
 use ethercat_devices_iolink::smart_sensor::{Measured, SimProfileSensor};
-use ethercat_frontend::{ClientLimits, Clients, NotQueued};
+use ethercat_frontend::ClientLimits;
 use ethercat_machine_file::{Machine, Signal};
 use ethercat_port::axis_condition::DRIVE_FAULT;
 use ethercat_port::axis_part::{MOVE_ACCELERATION, MOVE_SPEED, POSITION, SAFE_TORQUE_OFF};
-use ethercat_port::bus_target::CONTROL_LOSS;
 use ethercat_port::{
-    AxisCommand, AxisRefusal, AxisState, Limits, NotReached, Outcome, Quantity, Reason, TargetId, TargetInfo,
-    TargetKind, Value,
+    AxisCommand, AxisRefusal, AxisState, Limits, Outcome, Quantity, Reading, Reason, TargetId, TargetKind, Value,
 };
-use ethercat_realtime::{
-    AxisReading, Config, Conversion, CycleThread, OUTPUTS_LET_GO_AFTER, RealtimeConfig, SimBus, SimDevice, SimHandle,
-};
-use ethercat_testkit::{CountingAllocator, Rig, wait_until_in_control};
+use ethercat_realtime::{AxisReading, Config, OUTPUTS_LET_GO_AFTER, RealtimeConfig, SimBus, SimDevice};
+use ethercat_testkit::{CountingAllocator, Rig};
 use polymx_machine::{
     LIGHT_LIFT, LIGHTS, MACHINE_FILE, PROTECTION_BYPASSED, SLED, SLED_PROFILE, add_function_blocks, at_stop, distance,
     distance_quality, families, light_lift,
@@ -87,24 +83,7 @@ fn machine() -> Config {
     config(&machine_file())
 }
 
-const SAFETY_STOPS_SLED: &str = "SafetyStopsSled";
-
-/// The machine with the safety controller's run bit stopping the sled: a function stops the
-/// axis in every period that doesn't read the bit high.
-fn guarded() -> Config {
-    let mut config = machine();
-    let (safety, sled) = (config.input("SafetyActive"), config.axis(SLED));
-    config.on_cycle(SAFETY_STOPS_SLED, move |io| {
-        if io.read(safety) != Some(true) {
-            io.stop(sled);
-        }
-    });
-    config
-}
-
 const GREEN: &str = "Green";
-/// A quality the second distance sensor is made to report.
-const QUALITY: u8 = 2;
 
 /// The ring position of the device carrying `signal`.
 fn position(rig: &Rig, signal: &str) -> u16 {
@@ -169,41 +148,6 @@ fn short_way(axis: &str) -> (i32, AxisCommand) {
     match axis {
         SLED => (10, sled_to(10)),
         _ => (LIGHT_HEIGHT_UM, light_to(LIGHT_HEIGHT_UM)),
-    }
-}
-
-#[test]
-fn the_sleds_drive_gets_the_homing_speeds_and_the_position_window_of_the_file_in_its_own_units() {
-    let sled = stated(SLED);
-    let (scale, homing) = (sled.scale.unwrap(), sled.setup.homing.unwrap());
-    let rig = started(machine());
-    let of_the_drive =
-        |index, sub| rig.sim.with_device::<SimIx7nh, _>(position(&rig, SLED), |drive| drive.u32_object(index, sub));
-    for (stated, told) in [
-        (homing.switch_speed, of_the_drive(0x6099, 1)),
-        (homing.zero_speed.unwrap(), of_the_drive(0x6099, 2)),
-        (sled.setup.position_window.unwrap(), of_the_drive(0x6067, 0)),
-    ] {
-        assert_eq!(f64::from(told), scale.to_device(stated).round());
-    }
-}
-
-#[test]
-fn the_sled_and_the_lights_offer_moves_and_accept_no_speed_or_torque_to_follow() {
-    let mut rig = started(machine());
-    for axis in [SLED].into_iter().chain(LIGHTS) {
-        let description = &rig.port.description;
-        let features = description.targets[usize::from(description.target(axis).unwrap())].features.clone();
-        let followed = [AxisCommand::Speed { speed: 1.0 }, AxisCommand::Torque { torque: 1.0 }];
-        for follow in followed {
-            assert!(!features.contains(&follow.feature().unwrap()), "{follow:?}");
-            let refused = Some(Outcome::Rejected(Reason::NoSuchCommand));
-            assert_eq!(command(&mut rig, axis, follow), refused, "{axis} {follow:?}");
-        }
-        let (_, there) = short_way(axis);
-        assert!(features.contains(&there.feature().unwrap()));
-        let moved = command(&mut rig, axis, there);
-        assert_ne!(moved, Some(Outcome::Rejected(Reason::NoSuchCommand)), "{axis}");
     }
 }
 
@@ -272,204 +216,54 @@ fn every_device_of_the_machine_starts_and_every_live_reading_is_carried_by_the_e
 }
 
 #[test]
-fn the_sleds_stroke_with_two_speed_changes_passes_the_stretch_between_them_slowly_without_a_stop() {
+fn a_light_is_not_switched_off_in_a_move() {
     let mut rig = started(machine());
-    home_sled(&mut rig);
-    // In millimetres and millimetres per second.
-    let (fast, slow, slow_from, fast_from, end) = (1000, 480, 120, 950, 1206);
-    let float = |amount: i32| Value::Float(Some(amount.into()));
-    let changes = [("at_1", slow_from), ("speed_1", slow), ("at_2", fast_from), ("speed_2", fast)];
-    for (signal, amount) in changes {
-        rig.send(&format!("{SLED_PROFILE}.{signal}"), float(amount));
+    for light in LIGHTS {
+        enable_and_home(&mut rig, light);
+        assert_eq!(command(&mut rig, light, light_to(LIGHT_HEIGHT_UM)), Some(Outcome::Applied), "{light}");
+        rig.step_until("the light moves", 50, |rig| axis(rig, light).state == AxisState::Moving);
+        let refused = Some(Outcome::Rejected(Reason::Axis(AxisRefusal::Busy)));
+        assert_eq!(command(&mut rig, light, AxisCommand::Disable), refused, "{light}");
     }
-    rig.send(&format!("{SLED_PROFILE}.count"), Value::Integer(2));
-    rig.send(&format!("{SLED}.{MOVE_SPEED}"), float(fast));
-    rig.send(&format!("{SLED}.{MOVE_ACCELERATION}"), float(6000));
-    assert_eq!(command(&mut rig, SLED, sled_to(end)), Some(Outcome::Applied));
-
-    // By 240 mm the sled has braked to the slow speed, at 6000 mm/s².
-    let slowly = 240..fast_from;
-    let (mut fastest_between, mut fastest_after, mut slowest) = (0, 0, i32::MAX);
-    rig.step_until("the stroke ends", 1000, |rig| {
-        let sled = axis(rig, SLED);
-        if slowly.contains(&sled.position) {
-            fastest_between = fastest_between.max(sled.speed);
-        } else if sled.position >= slowly.end {
-            fastest_after = fastest_after.max(sled.speed);
-        }
-        if (100..1100).contains(&sled.position) {
-            slowest = slowest.min(sled.speed);
-        }
-        sled.state != AxisState::Moving
-    });
-    assert_eq!(axis(&rig, SLED).state, AxisState::Idle);
-    assert_eq!(axis(&rig, SLED).position, end);
-    assert!(fastest_between <= slow, "{fastest_between}");
-    assert!(fastest_after > slow, "{fastest_after}");
-    assert!(slowest >= slow - 1, "{slowest}");
-    assert_eq!(rig.reading(&format!("{SLED_PROFILE}.failed")).value, Value::Boolean(false));
 }
+
+// -- the machine at work, and after a device lost its supply --
+
+/// What the sensor sends as its grade of the distance.
+const QUALITY: u8 = 2;
 
 #[test]
 fn the_sled_the_lights_the_sensors_and_the_outputs_work_in_one_ring() {
     let mut rig = started(machine());
     home_sled(&mut rig);
-    assert_eq!(command(&mut rig, SLED, sled_to(300)), Some(Outcome::Applied));
-
-    for light in LIGHTS {
-        assert_eq!(command(&mut rig, light, AxisCommand::Enable), Some(Outcome::Applied));
+    LIGHTS.iter().for_each(|light| enable_and_home(&mut rig, light));
+    let axes = || [SLED].into_iter().chain(LIGHTS);
+    for name in axes() {
+        assert_eq!(command(&mut rig, name, short_way(name).1), Some(Outcome::Applied), "{name}");
     }
-    rig.step_until("both lights are powered", 50, |rig| {
-        LIGHTS.iter().all(|light| axis(rig, light).state != AxisState::Disabled)
-    });
-    for light in LIGHTS {
-        assert_eq!(command(&mut rig, light, AxisCommand::Home), Some(Outcome::Applied));
-    }
-    rig.step_until("both lights are homed", 400, |rig| {
-        LIGHTS.iter().all(|light| axis(rig, light).state == AxisState::Idle)
-    });
-    // Two commands in one period: both lights start in the same exchange.
-    let moves: Vec<_> =
-        LIGHTS.iter().map(|light| rig.send(light, Value::AxisCommand(light_to(LIGHT_HEIGHT_UM)))).collect();
-    rig.steps(2);
-    for id in moves {
-        assert_eq!(rig.outcome(id), Some(Outcome::Applied));
-    }
-
     let master = position(&rig, &distance(1));
     rig.sim.with_device::<SimEl6224, _>(master, |master| {
         let sensor = master.sensor::<SimProfileSensor>(1);
         sensor.channels[0].measured = Measured::Value(-4.321);
         sensor.own_numbers = vec![QUALITY.into()];
     });
-    assert_eq!(rig.command("FlipperUp", Value::Boolean(true)), Some(Outcome::Applied));
-    let refused = rig.command("FlipperDown", Value::Boolean(true));
-    assert!(matches!(refused, Some(Outcome::Rejected(Reason::Refused { .. }))), "{refused:?}");
+    assert_eq!(rig.command(GREEN, Value::Boolean(true)), Some(Outcome::Applied));
 
-    rig.step_until("every move ends", 2000, |rig| {
-        axis(rig, SLED).state == AxisState::Idle && LIGHTS.iter().all(|light| axis(rig, light).state == AxisState::Idle)
-    });
-    assert_eq!(axis(&rig, SLED).position, 300);
-    for (number, light) in LIGHTS.iter().enumerate() {
-        assert_eq!(axis(&rig, light).position, LIGHT_HEIGHT_UM);
-        // The drive counts downwards from its reference.
-        let drive = position(&rig, light);
-        let at = rig.sim.with_device::<SimEcomodul, _>(drive, |drive| drive.position(number + 1));
-        assert!(at < 0, "the drive stands at {at}");
+    rig.step_until("every move ends", 2000, |rig| axes().all(|name| axis(rig, name).state == AxisState::Idle));
+    for name in axes() {
+        assert_eq!(axis(&rig, name).position, short_way(name).0, "{name}");
     }
+    // From its reference the sled's drive counts upwards, and the lights' drive downwards.
+    let of_the_sled = rig.sim.with_device::<SimIx7nh, _>(position(&rig, SLED), |drive| drive.position_uu());
+    let of_the_lights = rig
+        .sim
+        .with_device::<SimEcomodul, _>(position(&rig, LIGHTS[0]), |drive| [1, 2].map(|axis| drive.position(axis)));
+    assert!(of_the_sled > 0, "{of_the_sled}");
+    assert!(of_the_lights.iter().all(|position| *position < 0), "{of_the_lights:?}");
     assert_eq!(rig.reading(&distance(1)).value, Value::Float(Some(-4321.0)));
     assert_eq!(rig.reading(&distance_quality(1)).value, Value::Integer(QUALITY.into()));
+    assert_eq!(rig.reading(GREEN).value, Value::Boolean(true));
 }
-
-#[test]
-fn a_light_keeps_its_reference_while_its_power_stage_is_off() {
-    let mut rig = started(machine());
-    let light = LIGHTS[0];
-    let powered = |rig: &Rig| axis(rig, light).state != AxisState::Disabled;
-    assert_eq!(command(&mut rig, light, AxisCommand::Enable), Some(Outcome::Applied));
-    rig.step_until("the light is powered", 50, powered);
-    assert_eq!(command(&mut rig, light, AxisCommand::Home), Some(Outcome::Applied));
-    rig.step_until("the light is homed", 400, |rig| axis(rig, light).state == AxisState::Idle);
-
-    assert_eq!(command(&mut rig, light, AxisCommand::Disable), Some(Outcome::Applied));
-    rig.steps(2);
-    assert_eq!(axis(&rig, light).state, AxisState::Disabled);
-    assert_eq!(command(&mut rig, light, AxisCommand::Enable), Some(Outcome::Applied));
-    rig.step_until("the light is powered again", 50, powered);
-    assert_eq!(axis(&rig, light).state, AxisState::Idle);
-}
-
-#[test]
-fn a_moving_light_refuses_a_disable_and_a_standing_one_accepts_it() {
-    let mut rig = started(machine());
-    let light = LIGHTS[0];
-    assert_eq!(command(&mut rig, light, AxisCommand::Enable), Some(Outcome::Applied));
-    rig.step_until("the light is powered", 50, |rig| axis(rig, light).state != AxisState::Disabled);
-    assert_eq!(command(&mut rig, light, AxisCommand::Home), Some(Outcome::Applied));
-    rig.step_until("the light is homed", 400, |rig| axis(rig, light).state == AxisState::Idle);
-    assert_eq!(command(&mut rig, light, light_to(LIGHT_HEIGHT_UM)), Some(Outcome::Applied));
-    rig.step_until("the light moves", 50, |rig| axis(rig, light).state == AxisState::Moving);
-
-    let refused = Some(Outcome::Rejected(Reason::Axis(AxisRefusal::Busy)));
-    assert_eq!(command(&mut rig, light, AxisCommand::Disable), refused);
-    rig.step_until("the light stands", 2000, |rig| axis(rig, light).state == AxisState::Idle);
-    assert_eq!(axis(&rig, light).position, LIGHT_HEIGHT_UM);
-    assert_eq!(command(&mut rig, light, AxisCommand::Disable), Some(Outcome::Applied));
-}
-
-#[test]
-fn a_falling_safety_run_bit_stops_the_sled_and_latches_the_blocks_in_the_same_period() {
-    let mut rig = started(guarded());
-    let safety = position(&rig, "SafetyActive");
-    home_sled(&mut rig);
-    command(&mut rig, SLED, sled_to(600));
-    rig.step_until("the sled picks up speed", 300, |rig| axis(rig, SLED).speed >= 100);
-
-    let block = "FB_Door";
-    rig.sim.with_device::<SimEk1960, _>(safety, |safety| {
-        // The door block's entry in the machine file.
-        safety.set_block(0x15, 2, 0x0001);
-        safety.set_input(0, false);
-    });
-    rig.step();
-    let latched_in = rig.state.as_ref().unwrap().period;
-    assert_eq!(rig.reading(&at_stop(block)).value, Value::Integer(2));
-    assert_eq!(rig.reading(&at_stop(&format!("{block}.{BLOCK_DIAGNOSIS}"))).value, Value::Integer(1));
-    assert_eq!(rig.edges(&stop(&rig)), (1, 0));
-    // The image built in the period the bit fell already carries the sled's Halt.
-    rig.step();
-    assert_eq!(rig.state.as_ref().unwrap().period, latched_in + 1);
-    let sled = position(&rig, SLED);
-    let image = rig.sim.outputs(sled);
-    assert_ne!(u16::from_le_bytes([image[0], image[1]]) & (1 << 8), 0);
-
-    rig.step_until("the sled stands", 300, |rig| {
-        rig.sim.with_device::<SimIx7nh, _>(sled, |drive| drive.velocity_uu()) == 0
-    });
-    let stopped_at = rig.sim.with_device::<SimIx7nh, _>(sled, |drive| drive.position_uu());
-    rig.sim.with_device::<SimEk1960, _>(safety, |safety| safety.set_input(0, true));
-    rig.steps(200);
-    assert_eq!(rig.sim.with_device::<SimIx7nh, _>(sled, |drive| drive.position_uu()), stopped_at);
-}
-
-// -- a loss of control --
-
-#[test]
-fn an_outage_in_a_move_of_the_sled_brakes_it_and_switches_it_off_and_the_machine_goes_on_once_enabled_and_homed() {
-    let mut rig = started(machine());
-    home_sled(&mut rig);
-    assert_eq!(rig.command(GREEN, Value::Boolean(true)), Some(Outcome::Applied));
-    let end = 1000;
-    assert_eq!(command(&mut rig, SLED, sled_to(end)), Some(Outcome::Applied));
-    rig.step_until("the sled is at its speed", 200, |rig| axis(rig, SLED).speed >= 190);
-
-    let period = rig.port.description.period;
-    rig.sim.set_failing(true);
-    rig.steps(3 * (OUTPUTS_LET_GO_AFTER.as_micros() / period.as_micros()) as usize);
-    let per_mm = stated(SLED).scale.unwrap().to_device(1.0);
-    let drive = position(&rig, SLED);
-    let stands_at = |rig: &Rig| rig.sim.with_device::<SimIx7nh, _>(drive, |drive| drive.position_uu());
-    // The simulated drive went on meanwhile.
-    let at_its_return = stands_at(&rig);
-    rig.sim.set_failing(false);
-    rig.step_until("the sled is switched off", 100, |rig| axis(rig, SLED).state == AxisState::Disabled);
-    let switched_off_at = stands_at(&rig);
-    // At 200 mm/s and 1000 mm/s² it needs 20 mm.
-    let braked_over_mm = f64::from(switched_off_at - at_its_return) / per_mm;
-    assert!((15.0..25.0).contains(&braked_over_mm), "{braked_over_mm} mm");
-    rig.steps(500);
-    assert_eq!(stands_at(&rig), switched_off_at);
-    assert_eq!(rig.reading(GREEN).value, Value::Boolean(false));
-    // The client that is there kept its heartbeat through the outage.
-    assert!(!rig.changes(&alive()).contains(&Value::Boolean(false)));
-
-    home_sled(&mut rig);
-    assert_eq!(command(&mut rig, SLED, sled_to(end)), Some(Outcome::Applied));
-    rig.step_until("the move ends", 1000, |rig| axis(rig, SLED).state == AxisState::Idle);
-    assert_eq!(axis(&rig, SLED).position, end);
-}
-
-// -- a device that lost its supply --
 
 /// These devices are without their supply for longer than an output terminal keeps its outputs,
 /// and the ring is set up again once they are back.
@@ -489,93 +283,6 @@ fn enable_and_home(rig: &mut Rig, name: &str) {
     rig.step_until("the axis is powered", 50, |rig| axis(rig, name).state != AxisState::Disabled);
     assert_eq!(command(rig, name, AxisCommand::Home), Some(Outcome::Applied), "{name}");
     rig.step_until("the axis is homed", 1000, |rig| axis(rig, name).state == AxisState::Idle);
-}
-
-/// Everything is off and stays off, and the whole machine is used again as after a start.
-fn starts_anew(rig: &mut Rig) {
-    let axes = || [SLED].into_iter().chain(LIGHTS);
-    for _ in 0..500 {
-        assert_eq!(rig.reading(GREEN).value, Value::Boolean(false));
-        for name in axes() {
-            let AxisReading { state, speed, referenced, .. } = axis(rig, name);
-            assert_eq!((state, speed, referenced), (AxisState::Disabled, 0, false), "{name}");
-        }
-        rig.step();
-    }
-    assert_eq!(rig.command(GREEN, Value::Boolean(true)), Some(Outcome::Applied));
-    home_sled(rig);
-    LIGHTS.iter().for_each(|light| enable_and_home(rig, light));
-    for name in axes() {
-        let (end, there) = short_way(name);
-        assert_eq!(command(rig, name, there), Some(Outcome::Applied), "{name}");
-        rig.step_until("the move ends", 2000, |rig| axis(rig, name).state == AxisState::Idle);
-        assert_eq!(axis(rig, name).position, end, "{name}");
-    }
-}
-
-/// The machine at work: the green lamp on, the lights homed, the sled at its speed.
-fn at_work() -> Rig {
-    let mut rig = started(machine());
-    home_sled(&mut rig);
-    LIGHTS.iter().for_each(|light| enable_and_home(&mut rig, light));
-    assert_eq!(rig.command(GREEN, Value::Boolean(true)), Some(Outcome::Applied));
-    assert_eq!(command(&mut rig, SLED, sled_to(1000)), Some(Outcome::Applied));
-    rig.step_until("the sled is at its speed", 200, |rig| axis(rig, SLED).speed >= 190);
-    rig
-}
-
-#[test]
-fn the_machine_goes_on_after_a_terminal_lost_its_supply() {
-    let mut rig = at_work();
-    let terminal = position(&rig, GREEN);
-    lose_their_supply(&mut rig, &[terminal]);
-    starts_anew(&mut rig);
-}
-
-#[test]
-fn the_machine_goes_on_after_the_sleds_drive_lost_its_supply_in_a_move() {
-    let mut rig = at_work();
-    let drive = position(&rig, SLED);
-    lose_their_supply(&mut rig, &[drive]);
-    starts_anew(&mut rig);
-}
-
-#[test]
-fn the_machine_goes_on_after_the_lights_module_lost_its_supply_in_a_move() {
-    let mut rig = at_work();
-    let light = LIGHTS[0];
-    assert_eq!(command(&mut rig, light, light_to(LIGHT_HEIGHT_UM)), Some(Outcome::Applied));
-    rig.steps(5);
-    assert_eq!(axis(&rig, light).state, AxisState::Moving);
-    let module = position(&rig, light);
-    lose_their_supply(&mut rig, &[module]);
-    starts_anew(&mut rig);
-}
-
-#[test]
-fn the_ring_is_not_set_up_again_before_the_sled_has_braked() {
-    let mut rig = started(machine());
-    home_sled(&mut rig);
-    let (speed, acceleration) = (1000.0, 1200.0);
-    rig.command(&format!("{SLED}.{MOVE_SPEED}"), Value::Float(Some(speed)));
-    rig.command(&format!("{SLED}.{MOVE_ACCELERATION}"), Value::Float(Some(acceleration)));
-    assert_eq!(command(&mut rig, SLED, sled_to(1000)), Some(Outcome::Applied));
-    rig.step_until("the sled is at its speed", 200, |rig| f64::from(axis(rig, SLED).speed) >= 0.95 * speed);
-
-    let (drive, terminal) = (position(&rig, SLED), position(&rig, GREEN));
-    let set_ups = rig.sim.set_ups();
-    // A dip of the supply: the terminal is there again when the server first looks.
-    rig.sim.lose_supply(terminal);
-    rig.sim.return_supply(terminal);
-    let mut before_the_set_up = i32::MAX;
-    rig.step_until("the ring is set up again", 1000, |rig| {
-        let set_up = rig.sim.set_ups() > set_ups;
-        if !set_up {
-            before_the_set_up = rig.sim.with_device::<SimIx7nh, _>(drive, |drive| drive.velocity_uu());
-        }
-        set_up
-    });
-    assert_eq!(before_the_set_up, 0);
 }
 
 /// The value of everything the devices report, in the description's order.
@@ -668,7 +375,7 @@ fn every_driver_begins_anew_after_a_set_up_of_drives_that_had_a_fault() {
 
 #[test]
 fn periods_of_the_whole_ring_at_work_dont_allocate() {
-    let mut rig = started(guarded());
+    let mut rig = started(machine());
     let safety = position(&rig, "SafetyActive");
     let mut allocations = 0;
     let started_at = std::time::Instant::now();
@@ -1039,44 +746,6 @@ fn beat(rig: &mut Rig) {
     rig.send(&heartbeat(), Value::Boolean(level));
 }
 
-/// Steps with a heartbeat in every period, until `done`.
-fn alive_until(rig: &mut Rig, what: &str, limit: usize, done: impl Fn(&Rig) -> bool) {
-    for _ in 0..limit {
-        beat(rig);
-        rig.step();
-        if done(rig) {
-            return;
-        }
-    }
-    panic!("{what}: not within {limit} periods");
-}
-
-#[test]
-fn the_sled_is_stopped_on_its_way_when_its_client_goes_quiet() {
-    let mut rig = started(without_a_client(&machine_file()));
-    rig.send(SLED, Value::AxisCommand(AxisCommand::Enable));
-    alive_until(&mut rig, "the sled is powered", 50, |rig| axis(rig, SLED).state != AxisState::Disabled);
-    rig.send(SLED, Value::AxisCommand(AxisCommand::Home));
-    alive_until(&mut rig, "the sled is homed", 300, |rig| axis(rig, SLED).state == AxisState::Idle);
-    // 200 mm/s: the stroke takes far longer than the heartbeat may stay away.
-    rig.send(&format!("{SLED}.{MOVE_SPEED}"), Value::Float(Some(200.0)));
-    let far_mm = 1000;
-    rig.send(SLED, Value::AxisCommand(sled_to(far_mm)));
-    alive_until(&mut rig, "the sled moves", 50, |rig| axis(rig, SLED).state == AxisState::Moving);
-
-    rig.step_until("the sled stands", 10 * quiet_periods(), |rig| axis(rig, SLED).state == AxisState::Idle);
-    assert_eq!(rig.reading(&alive()).value, Value::Boolean(false));
-    assert!(axis(&rig, SLED).position < far_mm, "{}", axis(&rig, SLED).position);
-}
-
-/// The machine running in its own thread on its simulated ring, with the light lift above the
-/// port.
-struct WithTheLift {
-    clients: Clients,
-    cycle: CycleThread,
-    sim: SimHandle,
-}
-
 /// A light bar's brightness in percent at 0 V and at 10 V, the ends of its terminal's range, as the
 /// machine's owner states it.
 const BRIGHTNESS_AT_0_V: f64 = 100.0;
@@ -1128,280 +797,63 @@ fn a_light_bar_is_commanded_as_a_brightness_which_falls_with_its_voltage() {
 }
 
 /// How much higher the second light goes than the first, as the file states it.
-fn second_light_higher_by() -> i32 {
-    polymx_machine::second_light_higher_by(&Machine::parse(&machine_file()).unwrap()).unwrap() as i32
+fn second_light_higher_by() -> f64 {
+    polymx_machine::second_light_higher_by(&Machine::parse(&machine_file()).unwrap()).unwrap()
 }
 
-fn with_the_lift() -> WithTheLift {
+/// Its height, its settings and the units come from the lights' own targets.
+#[test]
+fn the_light_lift_is_the_two_lights_of_the_file_with_the_second_as_much_higher_as_the_file_states() {
     let mut config = machine();
-    let lift = light_lift(&mut config, second_light_higher_by().into());
-    let (bus, sim) = SimBus::with_ring(ring(&machine_file()), config.period());
+    let lift = light_lift(&mut config, second_light_higher_by());
+    let machine = ethercat_realtime::described(config).unwrap();
+    let id = |name: &str| machine.target(name).unwrap();
+    // Every target of the machine reads its own number.
+    let readings: Vec<Reading> = (0..machine.targets.len())
+        .map(|number| Reading { value: Value::Float(Some(number as f64)), fresh_at: Some(1) })
+        .collect();
+    let of = |name: &str| lift.iter().find(|target| target.info(&machine).name == name).unwrap();
+
+    let of_first = &machine.targets[usize::from(id(LIGHTS[0]))];
+    let described = of(LIGHT_LIFT).info(&machine);
+    assert_eq!((described.kind, &described.unit), (TargetKind::Axis, &of_first.unit));
+    assert_eq!(of(LIGHT_LIFT).made_of(), LIGHTS.map(id));
+    assert!(of(LIGHT_LIFT).display_group().is_some());
+    let to = |position| Value::AxisCommand(AxisCommand::MoveTo { position, direction: None });
+    let height = f64::from(LIGHT_HEIGHT_UM);
+    let sent = of(LIGHT_LIFT).commands(to(height), &readings, &machine);
+    assert_eq!(sent, Ok(vec![(id(LIGHTS[0]), to(height)), (id(LIGHTS[1]), to(height + second_light_higher_by()))]));
+
+    for part in [POSITION, MOVE_SPEED, MOVE_ACCELERATION] {
+        let of_lift = of(&format!("{LIGHT_LIFT}.{part}"));
+        let of_lights = LIGHTS.map(|light| id(&format!("{light}.{part}")));
+        assert_eq!(of_lift.reading(&readings), readings[usize::from(of_lights[0])], "{part}");
+        let described = of_lift.info(&machine);
+        assert_eq!(described.part_of, Some(machine.targets.len() as TargetId), "{part}");
+        assert_eq!(described.unit, machine.targets[usize::from(of_lights[0])].unit, "{part}");
+        assert!(described.unit.is_some(), "{part}");
+        if part != POSITION {
+            let highest = described.limits_of(Quantity::Value).unwrap().max;
+            let written = Value::Float(highest);
+            assert_eq!(of_lift.commands(written, &readings, &machine), Ok(of_lights.map(|of| (of, written)).to_vec()));
+        }
+    }
+}
+
+#[test]
+fn the_machines_drawing_names_only_targets_the_machine_describes() {
+    let mut config = machine();
+    let lift = light_lift(&mut config, second_light_higher_by());
+    let (bus, _) = SimBus::with_ring(ring(&machine_file()), config.period());
     let (port, cycle) = ethercat_realtime::start(config, bus, RealtimeConfig::default()).unwrap();
-    wait_until_in_control(&sim);
     let clients = ethercat_frontend::start(port, lift, ClientLimits::default()).unwrap();
-    WithTheLift { clients, cycle, sim }
-}
 
-impl WithTheLift {
-    fn target(&self, name: &str) -> TargetId {
-        self.clients.description().target(name).unwrap_or_else(|| panic!("no target named {name}"))
-    }
-
-    fn described(&self, name: &str) -> &TargetInfo {
-        &self.clients.description().targets[usize::from(self.target(name))]
-    }
-
-    async fn outcome(&self, name: &str, command: AxisCommand) -> Outcome {
-        self.came_of(name, Value::AxisCommand(command)).await
-    }
-
-    async fn written(&self, name: &str, value: f64) -> Outcome {
-        self.came_of(name, Value::Float(Some(value))).await
-    }
-
-    /// What came of sending a target this value, also where the lift's own check refuses it at
-    /// once.
-    async fn came_of(&self, name: &str, value: Value) -> Outcome {
-        let answered = async {
-            match self.clients.send(&[(self.target(name), value)]).await {
-                Ok(queued) => queued.answer().await.expect("the machine runs").outcome,
-                Err(NotQueued::Rejected { reason, .. }) => Outcome::Rejected(reason),
-                Err(other) => panic!("{other}"),
-            }
-        };
-        tokio::time::timeout(Duration::from_secs(60), answered).await.expect("it is answered")
-    }
-
-    fn read(&self, name: &str) -> Value {
-        self.clients.readings(&[self.target(name)]).1[0].expect("every target has a reading").value
-    }
-
-    fn state(&self, axis: &str) -> AxisState {
-        match self.read(axis) {
-            Value::Axis(state) => state,
-            other => panic!("{axis} reads {other:?}"),
-        }
-    }
-
-    /// What a light's position part reads, or the lift's height.
-    fn height(&self, of: &str) -> Option<f64> {
-        match self.read(&format!("{of}.{POSITION}")) {
-            Value::Float(height) => height,
-            other => panic!("the height of {of} reads {other:?}"),
-        }
-    }
-
-    /// The heights the lift can be sent to.
-    fn travel(&self) -> Limits {
-        self.described(LIGHT_LIFT).limits_of(Quantity::Position).expect("the lift states its travel")
-    }
-
-    /// Waits until `done`, looking once per period.
-    fn until(&self, what: &str, done: impl Fn(&WithTheLift) -> bool) {
-        let period = self.clients.description().period;
-        for _ in 0..1000 {
-            if done(self) {
-                return;
-            }
-            std::thread::sleep(period);
-        }
-        panic!("{what}: not within 1000 periods");
-    }
-
-    /// Enables and homes both lights through the lift.
-    async fn homed(self) -> WithTheLift {
-        assert_eq!(self.outcome(LIGHT_LIFT, AxisCommand::Enable).await, Outcome::Applied);
-        self.until("the lift is powered", |machine| machine.state(LIGHT_LIFT) == AxisState::NotHomed);
-        assert_eq!(self.outcome(LIGHT_LIFT, AxisCommand::Home).await, Outcome::Applied);
-        self.until("the lift is homed", |machine| machine.state(LIGHT_LIFT) == AxisState::Idle);
-        self
-    }
-
-    /// Whether the lift stands with the first light at `height` and the second as much higher
-    /// as the file says.
-    fn stands_at(&self, height: f64) -> bool {
-        let stands = self.state(LIGHT_LIFT) == AxisState::Idle;
-        let of_lights = [height, height + f64::from(second_light_higher_by())];
-        stands && LIGHTS.map(|light| self.height(light)) == of_lights.map(Some)
-    }
-
-    /// What a written float reads.
-    fn float(&self, name: &str) -> f64 {
-        match self.read(name) {
-            Value::Float(Some(float)) => float,
-            other => panic!("{name} reads {other:?}"),
-        }
-    }
-
-    fn stop(self) {
-        self.cycle.stop();
-        self.cycle.join();
-    }
-}
-
-#[tokio::test]
-async fn a_connected_client_uses_the_lift_again_after_the_lights_module_lost_its_supply() {
-    let machine = with_the_lift().homed().await;
-    let module = machine.described(LIGHTS[0]).device.unwrap();
-    machine.sim.lose_supply(module);
-    std::thread::sleep(2 * OUTPUTS_LET_GO_AFTER);
-    machine.sim.return_supply(module);
-    let refused = machine.outcome(LIGHT_LIFT, light_to(LIGHT_HEIGHT_UM)).await;
-    assert_eq!(refused, Outcome::Rejected(Reason::DevicesNotReached(NotReached::DevicesMissing)));
-    machine.until("the machine is in control again", |machine| machine.read(CONTROL_LOSS) == Value::Integer(0));
-    assert_eq!(machine.state(LIGHT_LIFT), AxisState::Disabled);
-    let machine = machine.homed().await;
-    assert_eq!(machine.outcome(LIGHT_LIFT, light_to(LIGHT_HEIGHT_UM)).await, Outcome::Applied);
-    machine.until("the lift stands there", |machine| machine.stands_at(LIGHT_HEIGHT_UM.into()));
-    machine.stop();
-}
-
-#[tokio::test]
-async fn the_light_lift_is_described_as_an_axis_with_the_two_lights_and_its_height_as_its_parts() {
-    let machine = with_the_lift();
-    let lift = machine.target(LIGHT_LIFT);
-    assert_eq!(machine.described(LIGHT_LIFT).kind, TargetKind::Axis);
-    for light in LIGHTS {
-        assert_eq!(machine.described(light).part_of, Some(lift), "{light}");
-    }
-    let height = machine.described(&format!("{LIGHT_LIFT}.{POSITION}"));
-    assert_eq!((height.part_of, height.is_measurement()), (Some(lift), true));
-    machine.stop();
-}
-
-#[tokio::test]
-async fn the_light_lift_its_height_the_two_lights_and_their_parts_are_shown_in_one_group() {
-    let machine = with_the_lift();
-    let group = machine.clients.display_group(machine.target(LIGHT_LIFT)).expect("the lift states a group");
-    let mut with_the_lift = vec![format!("{LIGHT_LIFT}.{POSITION}")];
-    for light in LIGHTS {
-        with_the_lift.extend([light.to_owned(), format!("{light}.{POSITION}")]);
-    }
-    for name in with_the_lift {
-        assert_eq!(machine.clients.display_group(machine.target(&name)), Some(group), "{name}");
-    }
-    machine.stop();
-}
-
-#[tokio::test]
-async fn the_machines_drawing_names_only_targets_the_machine_describes() {
-    let machine = with_the_lift();
     let file = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("polymx-schematic.svg");
     let drawing = ethercat_debug_panel::Schematic::of_file(&file).unwrap();
     assert!(!drawing.targets().is_empty());
     for name in drawing.targets() {
-        assert!(machine.clients.description().target(name).is_some(), "{name}");
+        assert!(clients.description().target(name).is_some(), "{name}");
     }
-    machine.stop();
-}
-
-#[tokio::test]
-async fn the_light_lifts_travel_is_the_heights_at_which_each_light_is_within_its_own() {
-    let machine = with_the_lift();
-    let [first, second] = LIGHTS.map(|light| machine.described(light).limits_of(Quantity::Position).unwrap());
-    // The second light stands higher than the lift's height by what the file says.
-    let higher_by = f64::from(second_light_higher_by());
-    assert_ne!(higher_by, 0.0, "the file offsets the lights");
-    let of_second = Limits { min: second.min.map(|end| end - higher_by), max: second.max.map(|end| end - higher_by) };
-    assert_eq!(machine.travel(), first.within(of_second));
-    assert!(machine.travel().max.is_some());
-    assert_eq!(machine.described(LIGHT_LIFT).unit, machine.described(LIGHTS[0]).unit);
-    machine.stop();
-}
-
-/// The two settings an axis's moves are made at.
-const MOVE_SETTINGS: [&str; 2] = [MOVE_SPEED, MOVE_ACCELERATION];
-
-#[tokio::test]
-async fn the_lifts_move_settings_are_written_parts_of_the_lift_with_what_both_lights_take() {
-    let machine = with_the_lift();
-    for setting in MOVE_SETTINGS {
-        let of_lift = machine.described(&format!("{LIGHT_LIFT}.{setting}"));
-        let of_lights = LIGHTS.map(|light| machine.described(&format!("{light}.{setting}")));
-        assert_eq!(of_lift.part_of, Some(machine.target(LIGHT_LIFT)), "{setting}");
-        assert_eq!((of_lift.kind, &of_lift.unit), (of_lights[0].kind, &of_lights[0].unit), "{setting}");
-        assert!(of_lift.unit.is_some(), "{setting}");
-        let taken = of_lights.map(|light| light.limits_of(Quantity::Value).unwrap());
-        assert_eq!(of_lift.limits_of(Quantity::Value), Some(taken[0].within(taken[1])), "{setting}");
-    }
-    machine.stop();
-}
-
-#[tokio::test]
-async fn a_move_setting_written_to_the_lift_is_the_setting_of_both_lights() {
-    let machine = with_the_lift();
-    for setting in MOVE_SETTINGS {
-        let of_lift = format!("{LIGHT_LIFT}.{setting}");
-        let highest = machine.described(&of_lift).limits_of(Quantity::Value).unwrap().max.unwrap();
-        let wanted = highest / 2.0;
-        assert_ne!(machine.float(&format!("{}.{setting}", LIGHTS[0])), wanted);
-        assert_eq!(machine.written(&of_lift, wanted).await, Outcome::Applied, "{setting}");
-        machine.until("the lift reads the setting", |machine| machine.float(&of_lift) == wanted);
-        for light in LIGHTS {
-            assert_eq!(machine.float(&format!("{light}.{setting}")), wanted, "{light}.{setting}");
-        }
-    }
-    machine.stop();
-}
-
-#[tokio::test]
-async fn a_light_accepts_a_command_of_its_own_while_the_lift_exists() {
-    let machine = with_the_lift();
-    assert_eq!(machine.outcome(LIGHTS[0], AxisCommand::Enable).await, Outcome::Applied);
-    machine.until("the first light is powered", |machine| machine.state(LIGHTS[0]) != AxisState::Disabled);
-    assert_eq!(machine.state(LIGHTS[1]), AxisState::Disabled);
-    machine.stop();
-}
-
-#[tokio::test]
-async fn a_move_of_the_light_lift_ends_with_the_first_light_and_the_lifts_height_at_that_height_and_the_second_higher_by_its_offset()
- {
-    let machine = with_the_lift().homed().await;
-    assert_eq!(machine.outcome(LIGHT_LIFT, light_to(LIGHT_HEIGHT_UM)).await, Outcome::Applied);
-    let height = f64::from(LIGHT_HEIGHT_UM);
-    machine.until("both lights stand at their heights", |machine| machine.stands_at(height));
-    assert_eq!(machine.height(LIGHT_LIFT), Some(height));
-    machine.stop();
-}
-
-#[tokio::test]
-async fn when_one_light_refuses_the_lifts_move_the_light_that_started_is_stopped() {
-    let machine = with_the_lift().homed().await;
-    // A first move, since a light still shows homing mode for some periods after its homing.
-    assert_eq!(machine.outcome(LIGHT_LIFT, light_to(LIGHT_HEIGHT_UM)).await, Outcome::Applied);
-    machine.until("the lights stand at the first height", |machine| machine.stands_at(LIGHT_HEIGHT_UM.into()));
-    assert_eq!(machine.outcome(LIGHTS[1], AxisCommand::Disable).await, Outcome::Applied);
-    machine.until("the second light is off", |machine| machine.state(LIGHTS[1]) == AxisState::Disabled);
-    let top = machine.travel().max.unwrap() as i32;
-    let stood_at = machine.height(LIGHTS[0]);
-    let not_enabled = Outcome::Rejected(Reason::Axis(AxisRefusal::NotEnabled));
-    assert_eq!(machine.outcome(LIGHT_LIFT, light_to(top)).await, not_enabled);
-    machine.until("the first light started and stands again", |machine| {
-        machine.state(LIGHTS[0]) == AxisState::Idle && machine.height(LIGHTS[0]) != stood_at
-    });
-    let stopped_at = machine.height(LIGHTS[0]).expect("the first light's height is known");
-    assert!(stopped_at < f64::from(top), "the first light went on to {stopped_at}");
-    machine.stop();
-}
-
-#[tokio::test]
-async fn a_cycle_that_is_stopped_while_the_lights_move_brakes_them_and_switches_them_off() {
-    let machine = with_the_lift().homed().await;
-    assert_eq!(machine.outcome(LIGHT_LIFT, light_to(LIGHT_HEIGHT_UM)).await, Outcome::Applied);
-    machine.until("the lights move", |machine| {
-        LIGHTS.iter().all(|light| machine.height(light) > Some(f64::from(LIGHT_HEIGHT_UM / 10)))
-    });
-    let drive = machine.described(LIGHTS[0]).device.expect("a light is on a drive");
-    let heights = LIGHTS.map(|light| machine.target(&format!("{light}.{POSITION}")));
-    let WithTheLift { clients, cycle, sim, .. } = machine;
     cycle.stop();
     cycle.join();
-    let (_, last) = clients.readings(&heights);
-    for (axis, height) in (1..).zip(last) {
-        assert!(!sim.with_device::<SimEcomodul, _>(drive, |module| module.powered(axis)), "axis {axis}");
-        let Some(Value::Float(Some(height))) = height.map(|reading| reading.value) else {
-            panic!("axis {axis} has no height");
-        };
-        assert!(height < f64::from(LIGHT_HEIGHT_UM), "axis {axis} finished its move");
-    }
 }

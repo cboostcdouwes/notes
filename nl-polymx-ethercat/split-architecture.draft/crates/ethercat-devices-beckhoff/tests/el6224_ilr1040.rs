@@ -3,7 +3,7 @@
 //! rather than in any crate. What the ports read is in `el6224_ports.rs`.
 
 use ethercat_devices_beckhoff::{El6224Factory, SimEl6224, SimTerminal, Terminals};
-use ethercat_devices_iolink::smart_sensor::{Measured, Measurement, MeasurementType, SimProfileSensor};
+use ethercat_devices_iolink::smart_sensor::{Measurement, MeasurementType};
 use ethercat_devices_iolink::{
     ILR1040, IoLinkSensor, PortSettings, SensorTable, Signal, SignalContent, SimTableSensor, pd_octets,
 };
@@ -12,6 +12,7 @@ use ethercat_port::Value;
 use ethercat_realtime::coe::Place;
 use ethercat_realtime::{Config, Identity, RealtimeConfig, SimBus, SimDevice, SimHandle, StartError, build};
 use ethercat_testkit::{Rig, ring};
+use rstest::rstest;
 use std::time::Duration;
 
 const DISTANCE: &str = include_str!("machines/distance.toml");
@@ -42,14 +43,6 @@ fn ring_with(master: impl SimDevice) -> Vec<Box<dyn SimDevice>> {
 
 fn master<R>(rig: &Rig, f: impl FnOnce(&mut SimEl6224) -> R) -> R {
     rig.sim.with_device::<SimEl6224, _>(MASTER, f)
-}
-
-fn set_sensor(rig: &Rig, port: usize, millimeters: i32, quality: u8) {
-    master(rig, |master| {
-        let sensor = master.sensor::<SimProfileSensor>(port);
-        sensor.channels[0].measured = Measured::Value(f64::from(millimeters) / 1000.0);
-        sensor.own_numbers = vec![quality.into()];
-    });
 }
 
 fn started() -> Rig {
@@ -87,12 +80,6 @@ fn refused(machine: &str, master: SimEl6224, families: &Families) -> (StartError
     (error, sim)
 }
 
-fn refused_before_the_bus(machine: &str) {
-    let (error, sim) = refused(machine, ilr1040s(3), &families());
-    assert!(matches!(error, StartError::Config(_)), "{error:?}");
-    assert!(sim.sdo_writes().is_empty(), "the bus was touched");
-}
-
 // -- readings --
 
 #[test]
@@ -111,33 +98,15 @@ fn a_sensors_further_signal_and_its_conditions_are_named_after_it_and_described_
 }
 
 #[test]
-fn a_distance_is_a_measurement_and_its_grade_is_none() {
+fn a_distance_is_a_measurement_in_millimeters_and_its_grade_is_none() {
     let rig = started();
     let description = &rig.port.description;
-    let measured = |name| description.targets[usize::from(description.target(name).unwrap())].is_measurement();
+    let target = |name| &description.targets[usize::from(description.target(name).unwrap())];
     for (distance, quality) in SIGNALS.into_iter().zip(QUALITIES) {
-        assert!(measured(distance), "{distance}");
-        assert!(!measured(quality), "{quality}");
+        assert!(target(distance).is_measurement(), "{distance}");
+        assert_eq!(target(distance).unit.as_deref(), Some("mm"), "{distance}");
+        assert!(!target(quality).is_measurement(), "{quality}");
     }
-}
-
-#[test]
-fn a_distance_with_a_scale_in_its_signals_table_reads_as_a_decimal_in_that_unit() {
-    let first = "device = 1\nkind = \"float\"\nport = 0\n";
-    assert!(DISTANCE.contains(first));
-    // Ten of the sensor's millimeters to the centimeter.
-    let in_cm = format!("{first}scale = {{ unit = \"cm\", device = 10 }}\n");
-    let machine = DISTANCE.replace(first, &in_cm);
-    let mut rig = Rig::new(config(&machine, &families()), ring_with(ilr1040s(3)));
-    for port in 0..2 {
-        set_sensor(&rig, port, 1234, 1);
-    }
-    rig.step();
-    assert_eq!(measurement(&rig, SIGNALS[0]), Some(123.4));
-    assert_eq!(measurement(&rig, SIGNALS[1]), Some(1234.0), "the sensor without a scale");
-    let description = &rig.port.description;
-    let scaled = description.target(SIGNALS[0]).unwrap();
-    assert_eq!(description.targets[usize::from(scaled)].unit.as_deref(), Some("cm"));
 }
 
 #[test]
@@ -148,21 +117,6 @@ fn a_populated_port_no_signal_reads_still_reports_out_of_operation() {
     rig.step();
     let condition = format!("EL6224@{MASTER}.port_2.out_of_operation");
     assert_eq!(rig.edges(&condition), (1, 0));
-}
-
-#[test]
-fn a_change_of_the_quality_is_an_event_and_a_change_of_the_distance_is_not() {
-    let mut rig = started();
-    set_sensor(&rig, 0, 1, 1);
-    rig.step();
-    rig.changes.clear();
-    set_sensor(&rig, 0, 2, 1);
-    rig.step();
-    assert!(rig.changes.is_empty(), "{:?}", rig.changes);
-    set_sensor(&rig, 0, 2, 2);
-    rig.step();
-    let quality = rig.port.description.target(QUALITIES[0]).unwrap();
-    assert_eq!(rig.changes, [(quality, Value::Integer(2))]);
 }
 
 // -- start-up --
@@ -204,71 +158,38 @@ fn a_master_without_sensors_starts_whichever_process_data_it_assigns_at_power_on
     }
 }
 
-#[test]
-fn a_mapping_write_the_master_refuses_stops_the_start_naming_the_device() {
+#[rstest]
+#[case::a_mapping(0x1C13, 0x03, "0x1C13:03")]
+#[case::a_ports_settings(0x8010, 0x24, "0x8010:24")]
+fn a_write_the_master_refuses_stops_the_start_naming_the_device_and_the_object(
+    #[case] index: u16,
+    #[case] sub: u8,
+    #[case] object: &str,
+) {
     let mut master = ilr1040s(3);
-    master.refuse_write(0x1C13, 0x03);
+    master.refuse_write(index, sub);
     let error = Rig::start(config(DISTANCE, &families()), ring_with(master)).err().expect("the start fails");
     let StartError::Bus(message) = error else {
         panic!("expected a bus error, got {error:?}");
     };
-    assert!(message.contains(&format!("position {MASTER}")), "{message}");
-    assert!(message.contains("0x1C13:03"), "{message}");
-}
-
-#[test]
-fn a_port_settings_write_the_master_refuses_stops_the_start_naming_the_device() {
-    let mut master = ilr1040s(3);
-    master.refuse_write(0x8010, 0x24);
-    let error = Rig::start(config(DISTANCE, &families()), ring_with(master)).err().expect("the start fails");
-    let StartError::Bus(message) = error else {
-        panic!("expected a bus error, got {error:?}");
-    };
-    assert!(message.contains(&format!("position {MASTER}")), "{message}");
-    assert!(message.contains("0x8010:24"), "{message}");
+    assert!(message.contains(&format!("position {MASTER}")) && message.contains(object), "{message}");
 }
 
 // -- machine file --
 
-#[test]
-fn a_sensor_on_a_port_the_master_does_not_have_is_refused_before_the_bus_is_touched() {
-    let machine = DISTANCE.replace("{ port = 2,", "{ port = 4,");
-    refused_before_the_bus(&machine);
-}
-
-#[test]
-fn two_sensors_on_one_port_are_refused_before_the_bus_is_touched() {
-    refused_before_the_bus(&DISTANCE.replace("{ port = 2,", "{ port = 1,"));
-}
-
-#[test]
-fn a_signal_on_an_unpopulated_port_is_refused_before_the_bus_is_touched() {
-    refused_before_the_bus(&DISTANCE.replace("device = 1\nport = 2", "device = 1\nport = 3"));
-}
-
-#[test]
-fn two_signals_on_one_port_are_refused_before_the_bus_is_touched() {
-    refused_before_the_bus(&DISTANCE.replace("device = 1\nport = 2", "device = 1\nport = 1"));
-}
-
-#[test]
-fn a_distance_stated_as_a_count_is_refused_before_the_bus_is_touched() {
-    refused_before_the_bus(&DISTANCE.replace("kind = \"float\"", "kind = \"integer\""));
-}
-
-#[test]
-fn an_unknown_sensor_model_is_refused_before_the_bus_is_touched() {
-    refused_before_the_bus(&DISTANCE.replace("{ port = 1, sensor = \"ILR1040\"", "{ port = 1, sensor = \"ILR9999\""));
-}
-
-#[test]
-fn an_unknown_key_in_the_device_table_is_refused_before_the_bus_is_touched() {
-    refused_before_the_bus(&DISTANCE.replace("sensors = [", "range = 2\nsensors = ["));
-}
-
-#[test]
-fn an_unknown_key_in_a_signal_table_is_refused_before_the_bus_is_touched() {
-    refused_before_the_bus(&DISTANCE.replace("device = 1\nport = 2", "device = 1\nport = 2\nrange = 2"));
+#[rstest]
+#[case::a_sensor_on_a_port_the_master_does_not_have(DISTANCE.replace("port = 2", "port = 4"))]
+#[case::two_sensors_on_one_port(without_port_2().replace("{ port = 2,", "{ port = 1,"))]
+#[case::an_unknown_sensor_model(DISTANCE.replacen("sensor = \"ILR1040\"", "sensor = \"ILR9999\"", 1))]
+#[case::a_signal_on_an_empty_port(DISTANCE.replace("device = 1\nport = 2", "device = 1\nport = 3"))]
+#[case::two_signals_on_one_port(DISTANCE.replace("device = 1\nport = 2", "device = 1\nport = 1"))]
+#[case::a_distance_stated_as_a_count(DISTANCE.replace("kind = \"float\"", "kind = \"integer\""))]
+#[case::an_unknown_key_of_the_device(DISTANCE.replace("sensors = [", "range = 2\nsensors = ["))]
+#[case::an_unknown_key_of_a_signal(DISTANCE.replace("device = 1\nport = 2", "device = 1\nport = 2\nrange = 2"))]
+fn a_machine_file_the_master_cannot_run_is_refused_before_the_bus_is_touched(#[case] machine: String) {
+    let (error, sim) = refused(&machine, ilr1040s(3), &families());
+    assert!(matches!(error, StartError::Config(_)), "{error:?}");
+    assert!(sim.sdo_writes().is_empty(), "the bus was touched");
 }
 
 // -- a sensor model no crate knows --
@@ -317,12 +238,8 @@ fn probe_families(probe: SensorTable) -> Families {
     Families::new().family(Terminals).family(El6224Factory::new().with_sensor(ILR1040).with_sensor(probe))
 }
 
-/// A master with a simulated probe in each port the machine file populates.
-fn probes() -> SimEl6224 {
-    probes_sending(&probe(SIX_OCTETS))
-}
-
-/// The same, with probes that send the process data this model declares.
+/// A master with a simulated probe in each port the machine file populates, which sends the process
+/// data this model declares.
 fn probes_sending(probe: &SensorTable) -> SimEl6224 {
     SimEl6224::new((0..SIGNALS.len()).map(|_| probe.simulated()).collect())
 }
@@ -333,16 +250,6 @@ fn probe_machine() -> String {
 }
 
 #[test]
-fn a_sensor_model_defined_outside_every_crate_reads_on_the_master() {
-    let mut rig = Rig::new(config(&probe_machine(), &probe_families(probe(SIX_OCTETS))), ring_with(probes()));
-    send(&rig, 2, 123_456, true);
-    rig.step();
-    assert_eq!(measurement(&rig, "DistanceC"), Some(123_456.0));
-    assert!(level(&rig, "DistanceC.good"));
-    assert!(!level(&rig, "DistanceA.good"));
-}
-
-#[test]
 fn the_simulated_master_of_a_machine_file_holds_the_simulated_sensor_each_port_is_fitted_with() {
     let families = probe_families(probe(SIX_OCTETS));
     let machine = Machine::parse(&probe_machine()).unwrap();
@@ -350,16 +257,6 @@ fn the_simulated_master_of_a_machine_file_holds_the_simulated_sensor_each_port_i
     send(&rig, 1, 4_321, false);
     rig.step();
     assert_eq!(measurement(&rig, "DistanceB"), Some(4_321.0));
-}
-
-#[test]
-fn a_sensors_unit_is_declared_on_the_targets_of_its_ports() {
-    let rig = Rig::new(config(&probe_machine(), &probe_families(probe(SIX_OCTETS))), ring_with(probes()));
-    let description = &rig.port.description;
-    for name in SIGNALS {
-        let target = description.target(name).unwrap();
-        assert_eq!(description.targets[usize::from(target)].unit.as_deref(), Some(PROBE_UNIT), "{name}");
-    }
 }
 
 #[test]

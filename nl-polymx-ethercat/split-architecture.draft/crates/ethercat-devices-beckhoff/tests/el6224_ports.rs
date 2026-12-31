@@ -1,5 +1,6 @@
 //! The ports of an EL6224 as one system: whatever its sensors measure, whichever of them drop out
-//! or were never the expected ones, and whichever exchanges fail, every signal of a port reads as
+//! or were never the expected ones, whatever the master reports of a port, and whichever exchanges
+//! fail, every signal of a port reads as
 //! the table in [`Port::reads`] says.
 
 use ethercat_devices_beckhoff::{El6224Factory, SimEl6224, SimTerminal, Terminals};
@@ -92,6 +93,8 @@ enum Happens {
     Measures(usize, Measures),
     Unplug(usize),
     Plug(usize),
+    /// The master puts these bits beside the port's mode: invalid process data, an error.
+    Reports(usize, u8),
     /// A client's command to the control signal of a port, which switches its sensor off.
     Control(usize, bool),
 }
@@ -110,10 +113,13 @@ fn history() -> impl Strategy<Value = Vec<Step>> {
     let measures = (distance, any::<[bool; 2]>(), 0..4u8, any::<bool>())
         .prop_map(|(distance, switching, quality, uncertain)| Measures { distance, switching, quality, uncertain });
     let port = 0..PORTS.len();
+    // Bit 3 and the high nibble; the three bits below are the mode.
+    let diagnostics = prop_oneof![1 => Just(0), 2 => (1..32u8).prop_map(|bits| bits << 3)];
     let happens = prop_oneof![
         4 => (port.clone(), measures).prop_map(|(port, measures)| Happens::Measures(port, measures)),
         1 => port.clone().prop_map(Happens::Unplug),
-        2 => port.prop_map(Happens::Plug),
+        2 => port.clone().prop_map(Happens::Plug),
+        2 => (port, diagnostics).prop_map(|(port, bits)| Happens::Reports(port, bits)),
         2 => (LASER + 1..PORTS.len(), any::<bool>()).prop_map(|(port, off)| Happens::Control(port, off)),
     ];
     let failing = prop_oneof![4 => Just(0), 1 => 1..4usize];
@@ -134,6 +140,8 @@ struct Port {
     /// The sensor in it is the expected one.
     expected: bool,
     plugged: bool,
+    /// What the master reports beside the port's mode.
+    diagnostics: u8,
     measures: Measures,
     /// The control signal as commanded.
     switched_off: bool,
@@ -143,7 +151,7 @@ struct Port {
 
 impl Port {
     fn operates(&self) -> bool {
-        self.expected && self.plugged
+        self.expected && self.plugged && self.diagnostics == 0
     }
 
     /// An exchange that works, in this period.
@@ -243,6 +251,7 @@ impl System {
         let ports = plugged.map(|plugged| Port {
             expected: matches!(plugged, Plugged::Expected | Plugged::Nothing),
             plugged: plugged != Plugged::Nothing,
+            diagnostics: 0,
             measures: still,
             switched_off: false,
             sent: None,
@@ -266,6 +275,10 @@ impl System {
             Happens::Plug(port) => {
                 master.plug(PORTS[port].0);
                 ports[port].plugged = true;
+            }
+            Happens::Reports(port, bits) => {
+                master.report(PORTS[port].0, bits);
+                ports[port].diagnostics = bits;
             }
             Happens::Control(..) => {}
         });
@@ -300,8 +313,6 @@ impl System {
 }
 
 proptest! {
-    #![proptest_config(ProptestConfig { failure_persistence: None, ..ProptestConfig::default() })]
-
     #[test]
     fn every_signal_of_a_port_reads_what_its_sensor_sent_last_and_no_measurement_out_of_operation(
         plugged in plugged(),

@@ -82,40 +82,24 @@ impl<Alike: Eq + Hash> LogAllowances<Alike> {
 mod tests {
     use super::*;
 
-    /// Asks for this many lines at once; how many of them were written.
-    fn written(allowance: &mut LogAllowance, asked: u32, now: Instant) -> u32 {
-        (0..asked).filter_map(|_| allowance.line(now)).count() as u32
-    }
-
+    /// The first stretch has room for `LINES`, and so has each after one that held nothing back;
+    /// any other has room for one, which tells how many were held back.
     #[test]
-    fn the_first_lines_of_a_stretch_are_written_and_any_more_are_held_back_and_counted() {
+    fn what_goes_on_and_on_gets_one_line_per_stretch_that_tells_how_many_were_held_back() {
         let mut allowance = LogAllowance::default();
         let start = Instant::now();
-        assert_eq!(written(&mut allowance, LINES + 5, start), LINES);
-        assert!(allowance.is_used_up() && !allowance.owes_a_line(start));
-        let next = start + STRETCH;
-        assert!(allowance.owes_a_line(next));
-        assert_eq!(allowance.line(next), Some(5));
-        assert!(!allowance.owes_a_line(next + STRETCH));
-    }
-
-    #[test]
-    fn what_goes_on_without_end_gets_one_line_per_stretch_after_the_first() {
-        let mut allowance = LogAllowance::default();
-        let start = Instant::now();
-        written(&mut allowance, 2 * LINES, start);
-        for stretch in 1..4 {
-            assert_eq!(written(&mut allowance, 2 * LINES, start + stretch * STRETCH), 1);
+        let mut held_back = 0;
+        for (stretch, (asked, written)) in
+            (0..).zip([(LINES + 5, LINES), (2 * LINES, 1), (3, 1), (1, 1), (2 * LINES, LINES)])
+        {
+            let now = start + stretch * STRETCH;
+            assert_eq!(allowance.owes_a_line(now), held_back > 0, "in stretch {stretch}");
+            let lines: Vec<u64> = (0..asked).filter_map(|_| allowance.line(now)).collect();
+            assert_eq!(lines.len() as u32, written, "in stretch {stretch}");
+            assert_eq!(lines.iter().sum::<u64>(), held_back, "in stretch {stretch}");
+            assert!(!allowance.owes_a_line(now), "in stretch {stretch}");
+            held_back = u64::from(asked - written);
         }
-    }
-
-    #[test]
-    fn a_stretch_that_held_nothing_back_is_followed_by_one_of_as_many_lines_as_the_first() {
-        let mut allowance = LogAllowance::default();
-        let start = Instant::now();
-        written(&mut allowance, 2 * LINES, start);
-        written(&mut allowance, 1, start + STRETCH);
-        assert_eq!(written(&mut allowance, 2 * LINES, start + 2 * STRETCH), LINES);
     }
 
     #[test]

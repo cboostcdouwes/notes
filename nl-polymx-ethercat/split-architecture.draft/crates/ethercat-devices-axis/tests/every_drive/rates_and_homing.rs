@@ -2,10 +2,10 @@
 //! the axis moves by it in the machine's units, or the machine does not start.
 
 use crate::drives::{DriveUnderTest, Ecomodul, Ix7nh};
-use crate::machine::{AXIS, Machine, PERIOD};
+use crate::machine::{AXIS, Machine, PERIOD, comes_to_rest, commanded};
 use ethercat_port::{AxisCommand, AxisState, Outcome, Value, axis_part};
 use ethercat_realtime::{Homing, HomingMethod, StartError};
-use ethercat_testkit::{Rig, ring};
+use ethercat_testkit::Rig;
 use proptest::prelude::*;
 use rstest::rstest;
 use std::cell::RefCell;
@@ -22,7 +22,7 @@ const ROUNDING: f64 = 2.0;
 fn switched_on<D: DriveUnderTest>(machine: &Machine) -> Result<Rig, String> {
     let travel = format!("signal.Axis.limits.position = {{ min = -{TRAVEL}, max = {TRAVEL} }}");
     let machine = machine.clone().with(&travel);
-    let mut rig = match machine.started::<D>(ring![D::simulated(HOMING_PERIODS)]) {
+    let mut rig = match machine.started::<D>(D::simulated(HOMING_PERIODS)) {
         Ok(rig) => rig,
         Err(StartError::Config(problems)) => return Err(problems.join("; ")),
         Err(error) => panic!("the drive refuses what the driver does not: {error}"),
@@ -30,10 +30,6 @@ fn switched_on<D: DriveUnderTest>(machine: &Machine) -> Result<Rig, String> {
     commanded(&mut rig, AxisCommand::Enable);
     rig.step_until("the axis is on", 100, |rig| rig.axis(AXIS).state == AxisState::NotHomed);
     Ok(rig)
-}
-
-fn commanded(rig: &mut Rig, command: AxisCommand) {
-    assert_eq!(rig.command(AXIS, Value::AxisCommand(command)), Some(Outcome::Applied), "{command:?}");
 }
 
 /// The speed in each period until the axis stands, from the last before it moves.
@@ -127,7 +123,7 @@ prop_compose! {
 /// axis homes at the stated speeds and acceleration and has its reference. The drive makes every kind it has.
 #[rstest]
 fn a_homing_is_made_as_stated_or_refused_before_the_start<D: DriveUnderTest>(#[values(Ix7nh, Ecomodul)] _drive: D) {
-    let config = ProptestConfig { cases: 3000, failure_persistence: None, ..ProptestConfig::default() };
+    let config = ProptestConfig { cases: 3000, ..ProptestConfig::default() };
     let made = RefCell::new(HashSet::new());
     let used = D::USED_BY_HOMINGS;
     let machine = Machine::of::<D>().with("signal.Axis.limits.acceleration.max = 1_000_000");
@@ -160,43 +156,135 @@ fn a_homing_is_made_as_stated_or_refused_before_the_start<D: DriveUnderTest>(#[v
     assert_eq!(made.borrow().len(), D::KINDS_OF_HOMING, "a kind of method the drive has is always refused");
 }
 
-/// A move has the speed and the acceleration that are set for it. A stop brakes a move at that
-/// acceleration, and any other motion at the highest.
+prop_compose! {
+    /// The speed and the acceleration written for a move.
+    fn any_rates()(speed in 20_000u32..=100_000, acceleration in 150_000u32..=400_000) -> (f64, f64) {
+        (speed.into(), acceleration.into())
+    }
+}
+
+/// A move has the speed and the acceleration last written before it, and the highest there are
+/// before anything is written, also in place of a move under way. A stop brakes a move at that acceleration,
+/// and any other motion at the highest.
 #[rstest]
 fn an_axis_moves_and_brakes_at_the_stated_rates<D: DriveUnderTest>(#[values(Ix7nh, Ecomodul)] _drive: D) {
-    let config = ProptestConfig { cases: 100, failure_persistence: None, ..ProptestConfig::default() };
+    const FOLLOWED: f64 = 60_000.0;
+    let to_the_end = AxisCommand::MoveTo { position: TRAVEL, direction: None };
+    let motions =
+        prop::sample::select(vec![to_the_end, to_the_end, AxisCommand::Home, AxisCommand::Speed { speed: FOLLOWED }]);
+    let config = ProptestConfig { cases: 100, ..ProptestConfig::default() };
     proptest!(config, |(
-        speed in 20_000u32..=100_000,
         highest_acceleration in 400_000u32..=900_000,
-        part in 0.3f64..=1.0,
+        motions in prop::collection::vec((motions, any_rates(), any::<bool>()), 1..=3),
     )| {
-        let (speed, highest) = (f64::from(speed), f64::from(highest_acceleration));
-        let acceleration = (highest * part).floor();
+        let highest = f64::from(highest_acceleration);
         let machine = Machine::of::<D>().stating("signal.Axis.limits.acceleration.max", highest);
         let mut rig = switched_on::<D>(&machine).expect("the machine starts");
         commanded(&mut rig, AxisCommand::Home);
-        rig.step_until("the axis is homed", 400, |rig| rig.axis(AXIS).state == AxisState::Idle);
-        for (setting, rate) in [(axis_part::MOVE_SPEED, speed), (axis_part::MOVE_ACCELERATION, acceleration)] {
-            rig.send(&format!("{AXIS}.{setting}"), Value::Float(Some(rate)));
-        }
-        for (motion, brakes_at) in [
-            (AxisCommand::MoveTo { position: TRAVEL, direction: None }, acceleration),
-            (AxisCommand::Home, highest),
-        ] {
+        comes_to_rest(&mut rig);
+        let (mut speed, mut acceleration) = (100_000.0, highest);
+        for (motion, next, replaced) in motions {
             commanded(&mut rig, motion);
             let mut speeds = Vec::new();
-            for _ in 0..120 {
+            for period in 0..120 {
                 speeds.push(f64::from(rig.axis(AXIS).speed).abs());
+                if period == 10 {
+                    for (setting, rate) in [(axis_part::MOVE_SPEED, next.0), (axis_part::MOVE_ACCELERATION, next.1)] {
+                        rig.send(&format!("{AXIS}.{setting}"), Value::Float(Some(rate)));
+                    }
+                }
                 rig.step();
             }
-            if motion != AxisCommand::Home {
-                prop_assert!(is_speed(kept(&speeds)[0], speed), "moves at {}", kept(&speeds)[0]);
+            if motion == to_the_end {
+                prop_assert!(kept(&speeds).iter().all(|kept| is_speed(*kept, speed)), "moves at {:?}", kept(&speeds));
                 prop_assert!(is_acceleration(steepest(&speeds), acceleration), "gains {}", steepest(&speeds));
+                if replaced {
+                    commanded(&mut rig, motion);
+                    rig.steps(AT_ITS_SPEED_WITHIN);
+                    prop_assert!(is_speed(f64::from(rig.axis(AXIS).speed).abs(), next.0), "goes on at the speed before");
+                    acceleration = next.1;
+                }
             }
             commanded(&mut rig, AxisCommand::Stop);
             let braking = speeds_until_it_stands(&mut rig);
+            let brakes_at = if motion == to_the_end { acceleration } else { highest };
             prop_assert!(is_acceleration(steepest(&braking), brakes_at), "{motion:?}: brakes at {}", steepest(&braking));
             rig.steps(5);
+            (speed, acceleration) = next;
+            if motion == AxisCommand::Home {
+                commanded(&mut rig, AxisCommand::Home);
+                comes_to_rest(&mut rig);
+            }
         }
+    });
+}
+
+/// More periods than an axis takes from one speed to any other.
+const AT_ITS_SPEED_WITHIN: usize = 80;
+
+fn any_followed() -> impl Strategy<Value = AxisCommand> {
+    prop_oneof![
+        4 => (-100_000i32..=100_000).prop_map(|speed| AxisCommand::Speed { speed: speed.into() }),
+        1 => Just(AxisCommand::Speed { speed: 0.0 }),
+        2 => (20i32..=50, any::<bool>())
+            .prop_map(|(torque, back)| AxisCommand::Torque { torque: f64::from(if back { -torque } else { torque }) }),
+    ]
+}
+
+/// An axis goes straight from what it followed to the next, without braking in between, and follows that until
+/// another comes, also a speed of zero, and also where one comes in every period.
+#[rstest]
+fn an_axis_follows_the_last_speed_or_torque<D: DriveUnderTest>(#[values(Ix7nh, Ecomodul)] _drive: D) {
+    let config = ProptestConfig { cases: 100, ..ProptestConfig::default() };
+    let machine = Machine::of::<D>().without("signal.Axis.limits.position");
+    proptest!(config, |(followed in prop::collection::vec((any_followed(), any::<bool>()), 1..=6))| {
+        let mut rig = machine.homed::<D>();
+        let mut pushed = false;
+        for (follow, for_a_period) in followed {
+            let speed = |rig: &Rig| f64::from(rig.axis(AXIS).speed);
+            let from = speed(&rig);
+            let sent = rig.send(AXIS, Value::AxisCommand(follow));
+            rig.step();
+            if for_a_period {
+                pushed = true;
+                continue;
+            }
+            rig.step();
+            prop_assert_eq!(rig.outcome(sent), Some(Outcome::Applied));
+            match follow {
+                AxisCommand::Speed { speed: wanted } => {
+                    // A torque goes on for some periods more.
+                    let room = if pushed { 20_000.0 } else { ROUNDING };
+                    let between = from.min(wanted) - room..=from.max(wanted) + room;
+                    for period in 0.. {
+                        prop_assert!(between.contains(&speed(&rig)), "from {from} to {wanted} by {}", speed(&rig));
+                        prop_assert!(period < AT_ITS_SPEED_WITHIN, "goes at {}", speed(&rig));
+                        if is_speed(speed(&rig), wanted) {
+                            break;
+                        }
+                        rig.step();
+                    }
+                    rig.steps(10);
+                    prop_assert!(is_speed(speed(&rig), wanted), "goes on at {}", speed(&rig));
+                }
+                AxisCommand::Torque { torque } => {
+                    rig.steps(8);
+                    for _ in 0..10 {
+                        let before = speed(&rig);
+                        rig.step();
+                        prop_assert!((speed(&rig) - before) * torque > 0.0, "from {before} to {}", speed(&rig));
+                    }
+                    let shown = rig.axis(AXIS).torque;
+                    prop_assert!(shown.is_none_or(|shown| f64::from(shown) == torque), "{shown:?}");
+                }
+                _ => unreachable!("neither a speed nor a torque"),
+            }
+            pushed = matches!(follow, AxisCommand::Torque { .. });
+            prop_assert_eq!(rig.axis(AXIS).state, AxisState::Moving);
+            prop_assert_eq!(rig.axis(AXIS).target, None);
+        }
+        commanded(&mut rig, AxisCommand::Stop);
+        comes_to_rest(&mut rig);
+        prop_assert_eq!(rig.axis(AXIS).state, AxisState::Idle);
     });
 }

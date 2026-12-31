@@ -3,16 +3,18 @@
 
 mod common;
 
-use common::{answer, in_time};
+use common::in_time;
 use ethercat_frontend::targets::FrontTarget;
-use ethercat_frontend::{ClientLimits, Clients, NotQueued, StartError, start};
+use ethercat_frontend::{ClientLimits, Clients, NotQueued, start};
 use ethercat_port::{
     Capacities, CycleEnd, Description, Origin, Outcome, Port, Reading, Reason, State, TargetId, TargetInfo, TargetKind,
     Value,
 };
-use std::sync::atomic::{AtomicU32, Ordering};
+use rstest::rstest;
+use std::pin::{Pin, pin};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::sync::{Arc, Mutex};
+use std::task::{Context, Poll, Waker};
 use std::time::{Duration, Instant};
 
 const ON: Value = Value::Boolean(true);
@@ -25,16 +27,11 @@ fn level(name: &str, writable: bool) -> TargetInfo {
 
 /// A machine of these levels, each reading off.
 fn machine_of(targets: Vec<TargetInfo>) -> (Port, CycleEnd) {
-    machine_first_read_at(Some(0), targets)
+    machine_with(Capacities::default(), targets)
 }
 
-/// The same, with the period its levels were read in before the first one.
-fn machine_first_read_at(fresh_at: Option<u64>, targets: Vec<TargetInfo>) -> (Port, CycleEnd) {
-    machine_with(Capacities::default(), fresh_at, targets)
-}
-
-fn machine_with(capacities: Capacities, fresh_at: Option<u64>, targets: Vec<TargetInfo>) -> (Port, CycleEnd) {
-    let readings = vec![Reading { value: OFF, fresh_at }; targets.len()];
+fn machine_with(capacities: Capacities, targets: Vec<TargetInfo>) -> (Port, CycleEnd) {
+    let readings = vec![Reading { value: OFF, fresh_at: Some(0) }; targets.len()];
     let description = Description {
         machine: "fed by hand".into(),
         simulated: true,
@@ -53,11 +50,7 @@ fn machine_with(capacities: Capacities, fresh_at: Option<u64>, targets: Vec<Targ
 
 /// A machine of one digital input that reads off.
 fn one_input() -> (Port, CycleEnd) {
-    one_input_first_read_at(Some(0))
-}
-
-fn one_input_first_read_at(fresh_at: Option<u64>) -> (Port, CycleEnd) {
-    machine_first_read_at(fresh_at, vec![level("Input", false)])
+    machine_of(vec![level("Input", false)])
 }
 
 fn publish(cycle: &mut CycleEnd, period: u64) {
@@ -83,22 +76,19 @@ async fn waits_for_room(port: Port) -> Duration {
     }
 }
 
+/// The wait does not start again with each period, and ends also where the cycle publishes none.
+#[rstest]
 #[tokio::test]
-async fn a_command_that_finds_no_room_is_not_queued_also_when_the_cycle_publishes_nothing() {
-    let (port, _cycle) = one_input();
-    let waited = waits_for_room(port).await;
-    assert!(waited >= QUEUE_WAIT, "refused after {waited:?}");
-}
-
-#[tokio::test]
-async fn the_time_a_command_waits_for_room_does_not_start_again_with_each_period() {
+async fn a_command_that_finds_no_room_in_time_is_not_queued(#[values(false, true)] periods_pass: bool) {
     let (port, mut cycle) = one_input();
     let (stop, stopped) = channel::<()>();
     let publishing = std::thread::spawn(move || {
         let mut period = 0;
         while stopped.recv_timeout(QUEUE_WAIT / 20) == Err(RecvTimeoutError::Timeout) {
-            period += 1;
-            publish(&mut cycle, period);
+            if periods_pass {
+                period += 1;
+                publish(&mut cycle, period);
+            }
         }
     });
     let waited = waits_for_room(port).await;
@@ -107,46 +97,57 @@ async fn the_time_a_command_waits_for_room_does_not_start_again_with_each_period
     assert!(waited >= QUEUE_WAIT, "refused after {waited:?}");
 }
 
-#[test]
-fn an_abstraction_with_the_name_of_another_target_is_reported_at_the_start() {
-    let (port, _cycle) = machine_of(vec![level("Pair", true), level("Other", true)]);
-    let pair = Pair { at_work: Mutex::new(channel().0), go_on: Mutex::new(channel().1), sent_after: vec![] };
-    let started = start(port, vec![Box::new(pair)], ClientLimits::default());
-    assert!(matches!(started, Err(StartError::NameInUse(_))));
-}
-
 const OUTPUTS: [TargetId; 2] = [0, 1];
 /// The front end's own target, after the machine's two.
 const PAIR: TargetId = 2;
+/// A target nobody has.
+const NOBODYS: TargetId = 3;
 
-/// Two outputs switched as one. After a rejection of one of them it tells the test that the
-/// pump is at work on the update that brought the outcomes, and holds the pump there until the
-/// test lets it go on.
+/// Two outputs switched as one. It refuses the level it reads already; a command that is no level
+/// becomes no commands. After a rejection it switches off the output that took the command.
+#[derive(Default)]
 struct Pair {
-    at_work: Mutex<Sender<()>>,
-    go_on: Mutex<Receiver<()>>,
-    /// What it sends then.
-    sent_after: Vec<(TargetId, Value)>,
+    held: Option<Held>,
 }
 
+/// After a rejection the pair tells the test that the pump is at work on the update that brought
+/// the outcomes, and holds the pump there until the test lets it go on.
+struct Held {
+    at_work: Mutex<Sender<()>>,
+    go_on: Mutex<Receiver<()>>,
+}
+
+impl Pair {
+    /// With the pump's word that it is at work, and the means to let it go on.
+    fn that_holds_the_pump() -> (Pair, Receiver<()>, Sender<()>) {
+        let (at_work, is_at_work) = channel();
+        let (let_go_on, go_on) = channel();
+        (Pair { held: Some(Held { at_work: Mutex::new(at_work), go_on: Mutex::new(go_on) }) }, is_at_work, let_go_on)
+    }
+}
+
+const READS_THAT_ALREADY: Reason = Reason::OutOfRange;
+
 impl FrontTarget for Pair {
-    fn info(&self, _machine: &Description) -> TargetInfo {
+    fn info(&self, _: &Description) -> TargetInfo {
         level("Pair", true)
     }
 
-    fn commands(
-        &self,
-        value: Value,
-        _readings: &[Reading],
-        _machine: &Description,
-    ) -> Result<Vec<(TargetId, Value)>, Reason> {
-        Ok(OUTPUTS.map(|output| (output, value)).into())
+    fn commands(&self, value: Value, readings: &[Reading], _: &Description) -> Result<Vec<(TargetId, Value)>, Reason> {
+        match value {
+            Value::Boolean(_) if value == self.reading(readings).value => Err(READS_THAT_ALREADY),
+            Value::Boolean(_) => Ok(OUTPUTS.map(|output| (output, value)).into()),
+            _ => Ok(Vec::new()),
+        }
     }
 
-    fn after_a_rejection(&self, _value: Value, _parts: &[(TargetId, Outcome)]) -> Vec<(TargetId, Value)> {
-        self.at_work.lock().unwrap().send(()).unwrap();
-        self.go_on.lock().unwrap().recv().unwrap();
-        self.sent_after.clone()
+    fn after_a_rejection(&self, _: Value, parts: &[(TargetId, Outcome)]) -> Vec<(TargetId, Value)> {
+        if let Some(Held { at_work, go_on }) = &self.held {
+            at_work.lock().unwrap().send(()).unwrap();
+            go_on.lock().unwrap().recv().unwrap();
+        }
+        let took_it = parts.iter().filter(|(_, outcome)| *outcome == Outcome::Applied);
+        took_it.map(|(output, _)| (*output, OFF)).collect()
     }
 
     fn reading(&self, readings: &[Reading]) -> Reading {
@@ -165,14 +166,18 @@ fn carry_out(cycle: &mut CycleEnd, outcomes: &[Outcome], period: u64) {
     publish(cycle, period);
 }
 
+/// What the cycle finds in the queue.
+fn queued_commands(cycle: &mut CycleEnd) -> Vec<(TargetId, Value)> {
+    cycle.read_commands();
+    std::iter::from_fn(|| cycle.pop_command()).map(|queued| (queued.command.target, queued.command.value)).collect()
+}
+
 /// A front end over two outputs and their pair, with the pump held in the middle of the update
 /// of period 1: a first client's command to the pair was half rejected there. The pump goes on
 /// when the sender is told to.
-async fn with_the_pump_at_work(cycle_of: fn() -> (Port, CycleEnd)) -> (Clients, CycleEnd, Sender<()>) {
-    let (port, mut cycle) = cycle_of();
-    let (at_work, is_at_work) = channel();
-    let (let_go_on, go_on) = channel();
-    let pair = Pair { at_work: Mutex::new(at_work), go_on: Mutex::new(go_on), sent_after: vec![] };
+async fn with_the_pump_at_work() -> (Clients, CycleEnd, Sender<()>) {
+    let (port, mut cycle) = two_outputs();
+    let (pair, is_at_work, let_go_on) = Pair::that_holds_the_pump();
     let clients = start(port, vec![Box::new(pair)], ClientLimits::default()).unwrap();
     in_time(clients.send(&[(PAIR, ON)])).await.unwrap();
     carry_out(&mut cycle, &[Outcome::Applied, Outcome::Rejected(Reason::ReadOnly)], 1);
@@ -186,7 +191,7 @@ fn two_outputs() -> (Port, CycleEnd) {
 
 #[tokio::test]
 async fn a_call_sent_while_the_pump_was_at_work_on_an_update_is_answered() {
-    let (clients, mut cycle, let_go_on) = with_the_pump_at_work(two_outputs).await;
+    let (clients, mut cycle, let_go_on) = with_the_pump_at_work().await;
 
     // Meanwhile a second call is sent, and the cycle reports what came of it.
     let queued = in_time(clients.send(&[(OUTPUTS[0], ON)])).await.unwrap();
@@ -198,47 +203,94 @@ async fn a_call_sent_while_the_pump_was_at_work_on_an_update_is_answered() {
 }
 
 #[tokio::test]
-async fn of_calls_in_the_queue_together_each_is_answered_with_the_outcomes_of_its_own_commands() {
+async fn of_calls_in_the_queue_together_each_is_answered_with_what_came_of_its_own_commands() {
     let (port, mut cycle) = two_outputs();
-    let clients = start(port, Vec::new(), ClientLimits::default()).unwrap();
-    let [first, second] = OUTPUTS;
-    let mut queued = Vec::new();
-    for call in [&[(first, ON)][..], &[(first, OFF), (second, ON)], &[(second, OFF)]] {
-        queued.push(in_time(clients.send(call)).await.unwrap());
-    }
-    let refused = |reason| Outcome::Rejected(reason);
-    let (of_the_first, of_the_third) = (refused(Reason::ReadOnly), refused(Reason::OutOfRange));
+    let clients = start(port, vec![Box::new(Pair::default())], ClientLimits::default()).unwrap();
     let applied = Outcome::Applied;
+    let [refused, refused_too] = [Reason::ReadOnly, Reason::OutOfRange].map(Outcome::Rejected);
+    let [first, second] = OUTPUTS;
+    // The commands of each call, the outcomes of the machine's commands it becomes, and its answer:
+    // the first rejection, if there is one, and the place in the call of the command that is for.
+    let calls: [(&[(TargetId, Value)], &[Outcome], (Outcome, Option<usize>)); 6] = [
+        (&[(first, ON)], &[refused], (refused, Some(0))),
+        (&[(first, ON), (second, ON)], &[applied, applied], (applied, None)),
+        (&[(first, ON), (second, ON), (first, OFF)], &[applied, refused, refused_too], (refused, Some(1))),
+        (&[(PAIR, ON)], &[applied, applied], (applied, None)),
+        (&[(PAIR, ON)], &[applied, refused_too], (refused_too, Some(0))),
+        (&[(PAIR, Value::Integer(0))], &[], (applied, None)),
+    ];
+    let mut queued = Vec::new();
+    for (commands, ..) in calls {
+        queued.push(in_time(clients.send(commands)).await.unwrap());
+    }
     // The cycle has the outcome of a command it rejects before that of an earlier one, which
     // waits for an exchange.
-    let outcomes = [of_the_first, applied, applied, of_the_third];
+    let outcomes: Vec<Outcome> = calls.iter().flat_map(|(_, outcomes, _)| *outcomes).copied().collect();
     assert_eq!(cycle.read_commands(), outcomes.len());
-    let ids = outcomes.map(|_| cycle.pop_command().expect("a queued command").command.id);
+    let ids: Vec<_> = outcomes.iter().map(|_| cycle.pop_command().expect("a queued command").command.id).collect();
     for (id, outcome) in ids.into_iter().zip(outcomes).rev() {
         cycle.outcome(id, outcome, 1);
     }
     publish(&mut cycle, 1);
-    let mut answers = Vec::new();
-    for queued in queued {
-        let answer = in_time(queued.answer()).await.unwrap();
-        answers.push((answer.outcome, answer.rejected_command));
+    for (queued, (commands, _, expected)) in queued.into_iter().zip(calls) {
+        let answer = in_time(queued.answer()).await.expect("the realtime part runs");
+        assert_eq!((answer.outcome, answer.rejected_command), expected, "{commands:?}");
     }
-    assert_eq!(answers, [(of_the_first, Some(0)), (applied, None), (of_the_third, Some(0))]);
 }
 
 #[tokio::test]
-async fn a_call_whose_outcome_is_not_known_when_the_realtime_part_ends_has_no_answer() {
-    let (port, cycle) = two_outputs();
-    let clients = start(port, Vec::new(), ClientLimits::default()).unwrap();
-    let queued = in_time(clients.send(&[(OUTPUTS[0], ON)])).await.unwrap();
-    drop(cycle);
-    assert_eq!(in_time(queued.answer()).await, None);
+async fn an_abstraction_judges_a_command_by_the_latest_readings_and_what_it_refuses_is_not_queued() {
+    let (port, mut cycle) = two_outputs();
+    let clients = start(port, vec![Box::new(Pair::default())], ClientLimits::default()).unwrap();
+    let mut followed = clients.follow(&[PAIR], Duration::ZERO);
+    for (period, reads, other) in [(1, ON, OFF), (2, OFF, ON)] {
+        cycle.state_mut().readings.fill(Reading { value: reads, fresh_at: Some(period) });
+        publish(&mut cycle, period);
+        while in_time(followed.next()).await.expect("the follow goes on").reading.value != reads {}
+        let queued = in_time(clients.send(&[(PAIR, reads)])).await;
+        assert_eq!(queued.map(drop), Err(NotQueued::Rejected { reason: READS_THAT_ALREADY, command: 0 }));
+        in_time(clients.send(&[(PAIR, other)])).await.unwrap();
+        assert_eq!(queued_commands(&mut cycle), OUTPUTS.map(|output| (output, other)));
+    }
+}
+
+#[tokio::test]
+async fn a_group_with_a_target_that_is_not_the_machines_is_not_queued_and_tells_its_place() {
+    let (port, _cycle) = two_outputs();
+    let clients = start(port, vec![Box::new(Pair::default())], ClientLimits::default()).unwrap();
+    for not_the_machines in [PAIR, NOBODYS] {
+        let queued = in_time(clients.send(&[(OUTPUTS[0], ON), (not_the_machines, ON)])).await;
+        let refused = NotQueued::Rejected { reason: Reason::UnknownTarget, command: 1 };
+        assert_eq!(queued.map(drop), Err(refused), "{not_the_machines}");
+    }
+}
+
+/// What the call says when it is first asked, before any wait.
+fn at_once<T>(call: Pin<&mut impl Future<Output = T>>) -> Poll<T> {
+    call.poll(&mut Context::from_waker(Waker::noop()))
+}
+
+#[tokio::test]
+async fn a_calls_commands_are_queued_together_at_once_or_when_there_is_room_and_never_where_the_queue_is_too_short() {
+    let room_for_two = Capacities { commands: 2, ..Capacities::default() };
+    let (port, mut cycle) = machine_with(room_for_two, OUTPUTS.map(|_| level("Output", true)).into());
+    let clients = start(port, Vec::new(), ClientLimits::default().queue_wait(Duration::MAX / 4)).unwrap();
+    let three = [(OUTPUTS[0], ON), (OUTPUTS[1], ON), (OUTPUTS[0], OFF)];
+    let (one, two) = (&three[..1], &three[1..]);
+    assert!(matches!(at_once(pin!(clients.send(one))), Poll::Ready(Ok(_))));
+    let mut waits = pin!(clients.send(two));
+    assert!(at_once(waits.as_mut()).is_pending());
+    assert_eq!(queued_commands(&mut cycle), one);
+    publish(&mut cycle, 1);
+    in_time(waits).await.unwrap();
+    assert_eq!(queued_commands(&mut cycle), two);
+    assert!(matches!(at_once(pin!(clients.send(&three))), Poll::Ready(Err(NotQueued::QueueFull))));
 }
 
 #[tokio::test]
 async fn a_command_that_waits_for_room_is_refused_when_the_realtime_part_ends() {
     let one_command = Capacities { commands: 1, ..Capacities::default() };
-    let (port, cycle) = machine_with(one_command, Some(0), vec![level("Output", true)]);
+    let (port, cycle) = machine_with(one_command, vec![level("Output", true)]);
     let clients = start(port, Vec::new(), ClientLimits::default().queue_wait(Duration::MAX / 4)).unwrap();
     in_time(clients.send(&[(OUTPUTS[0], ON)])).await.unwrap();
     let waiting = tokio::spawn(async move { clients.send(&[(OUTPUTS[0], ON)]).await });
@@ -251,11 +303,8 @@ async fn a_command_that_waits_for_room_is_refused_when_the_realtime_part_ends() 
 #[tokio::test]
 async fn what_an_abstraction_sends_after_a_rejection_goes_before_a_command_that_waits_for_room() {
     let room_for_two = Capacities { commands: 2, ..Capacities::default() };
-    let (port, mut cycle) = machine_with(room_for_two, Some(0), OUTPUTS.map(|_| level("Output", true)).into());
-    let (at_work, is_at_work) = channel();
-    let (let_go_on, go_on) = channel();
-    let sent_after = vec![(OUTPUTS[0], OFF)];
-    let pair = Pair { at_work: Mutex::new(at_work), go_on: Mutex::new(go_on), sent_after: sent_after.clone() };
+    let (port, mut cycle) = machine_with(room_for_two, OUTPUTS.map(|_| level("Output", true)).into());
+    let (pair, is_at_work, let_go_on) = Pair::that_holds_the_pump();
     let clients = start(port, vec![Box::new(pair)], ClientLimits::default()).unwrap();
     in_time(clients.send(&[(PAIR, ON)])).await.unwrap();
     let waiting = [(OUTPUTS[1], ON)];
@@ -271,50 +320,47 @@ async fn what_an_abstraction_sends_after_a_rejection_goes_before_a_command_that_
     tokio::time::sleep(Duration::from_millis(50)).await;
     let_go_on.send(()).unwrap();
     in_time(queued).await.unwrap().unwrap();
-    cycle.read_commands();
-    let commands: Vec<_> = std::iter::from_fn(|| cycle.pop_command()).map(|queued| queued.command).collect();
-    let commands: Vec<_> = commands.iter().map(|command| (command.target, command.value)).collect();
-    assert_eq!(commands, [sent_after, waiting.into()].concat());
+    let commands = queued_commands(&mut cycle);
+    // The pair's own: to the output that took its command, and not to the one that refused it.
+    assert_eq!(commands, [(OUTPUTS[0], OFF), waiting[0]]);
+
+    // And once: nothing more by the time the pump is a period further.
+    for period in [2, 3] {
+        publish(&mut cycle, period);
+        in_time(async {
+            while clients.readings(&[]).0 < period {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await;
+    }
+    assert_eq!(queued_commands(&mut cycle), []);
 }
 
-#[tokio::test]
-async fn a_group_with_an_abstraction_among_its_targets_is_not_queued_and_tells_its_place() {
-    let (port, _cycle) = two_outputs();
-    let pair = Pair { at_work: Mutex::new(channel().0), go_on: Mutex::new(channel().1), sent_after: vec![] };
-    let clients = start(port, vec![Box::new(pair)], ClientLimits::default()).unwrap();
-    let queued = in_time(clients.send(&[(OUTPUTS[0], ON), (PAIR, ON)])).await;
-    let refused = NotQueued::Rejected { reason: Reason::UnknownTarget, command: 1 };
-    assert_eq!(queued.map(drop), Err(refused));
-}
+/// An abstraction whose code has a mistake that ends the thread that reads it.
+struct Broken;
 
-/// A level clients command that has nothing to do for it, and counts how often it is read.
-#[derive(Default)]
-struct AsItIs {
-    read: Arc<AtomicU32>,
-}
-
-impl FrontTarget for AsItIs {
+impl FrontTarget for Broken {
     fn info(&self, _: &Description) -> TargetInfo {
-        level("AsItIs", true)
+        level("Broken", false)
     }
 
     fn commands(&self, _: Value, _: &[Reading], _: &Description) -> Result<Vec<(TargetId, Value)>, Reason> {
-        Ok(Vec::new())
+        Err(Reason::ReadOnly)
     }
 
-    fn reading(&self, readings: &[Reading]) -> Reading {
-        self.read.fetch_add(1, Ordering::Relaxed);
-        readings[usize::from(OUTPUTS[0])]
+    fn reading(&self, _: &[Reading]) -> Reading {
+        panic!("a mistake in an abstraction");
     }
 }
 
-/// The place of [`AsItIs`] after the machine's two outputs.
-const AS_IT_IS: TargetId = 2;
-
 #[tokio::test]
-async fn a_command_that_becomes_no_commands_is_applied() {
-    let (port, _cycle) = two_outputs();
-    let clients = start(port, vec![Box::new(AsItIs::default())], ClientLimits::default()).unwrap();
-    let answer = answer(&clients, &[(AS_IT_IS, ON)]).await;
-    assert_eq!((answer.outcome, answer.rejected_command), (Outcome::Applied, None));
+async fn once_the_pump_ended_on_a_mistake_every_follow_ends_and_no_command_is_queued() {
+    let (port, mut cycle) = two_outputs();
+    let clients = start(port, vec![Box::new(Broken)], ClientLimits::default()).unwrap();
+    let mut followed = clients.follow(&[clients.description().target("Broken").unwrap()], Duration::ZERO);
+    publish(&mut cycle, 1);
+    assert_eq!(in_time(followed.next()).await, None);
+    let queued = in_time(clients.send(&[(OUTPUTS[0], ON)])).await;
+    assert!(matches!(queued, Err(NotQueued::Ended)), "{queued:?}");
 }

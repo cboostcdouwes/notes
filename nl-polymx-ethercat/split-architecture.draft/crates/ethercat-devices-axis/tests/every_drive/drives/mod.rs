@@ -37,6 +37,11 @@ pub trait DriveUnderTest: Copy + 'static {
     fn act(simulated: &mut Self::Simulated, acts: bool);
     fn powered(simulated: &Self::Simulated) -> bool;
 
+    /// Whether this controlword asks the axis to brake and stand.
+    fn asks_to_stand(controlword: u16) -> bool;
+    /// The speed of the last move the drive took, until it has another set-point.
+    fn move_speed(simulated: &Self::Simulated) -> Option<u32>;
+
     // What only some simulated drives do.
 
     /// It brakes the axis by itself, as at a limit switch.

@@ -840,6 +840,7 @@ pub mod device_condition {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use rstest::rstest;
 
     #[test]
     fn a_list_of_examples_holds_every_kind_of_value_once() {
@@ -906,32 +907,18 @@ mod tests {
         assert!(!Limits { min: Some(5.0), max: None }.is_empty());
     }
 
-    #[test]
-    fn a_side_without_a_bound_takes_every_amount() {
-        let at_least = Limits { min: Some(10.0), max: None };
-        assert!(!at_least.contains(9.0));
-        assert!(at_least.contains(10.0));
-        assert!(at_least.contains(f64::MAX));
-    }
-
-    #[test]
-    fn both_bounds_are_included() {
-        let limits = Limits::between(-5, 5);
-        assert!(limits.contains(-5.0) && limits.contains(5.0));
-        assert!(!limits.contains(-6.0) && !limits.contains(6.0));
-    }
-
-    #[test]
-    fn an_amount_is_held_to_limits_with_its_decimals_and_one_that_is_no_number_to_none() {
-        assert!(Limits::between(0, 37.5).contains(37.5));
-        assert!(!Limits::between(0, 37.5).contains(37.6));
-        let limits = Limits::between(0, 100);
-        assert!(limits.contains(99.9));
-        assert!(!limits.contains(100.4));
-        assert!(!limits.contains(-0.1));
-        assert!(!limits.contains(f64::NAN));
-        assert!(!Limits::UNBOUNDED.contains(f64::NAN));
-        assert!(!limits.contains(f64::INFINITY));
+    #[rstest]
+    #[case::open_above(Limits { min: Some(10.0), max: None }, &[10.0, f64::MAX], &[9.9, f64::NAN])]
+    #[case::open_below(Limits { min: None, max: Some(10.0) }, &[f64::MIN, 10.0], &[10.1, f64::NAN])]
+    #[case::both_bounds(Limits::between(-5, 37.5), &[-5.0, 0.0, 37.5], &[-5.1, 37.6, f64::INFINITY, f64::NAN])]
+    #[case::none(Limits::UNBOUNDED, &[f64::MIN, f64::MAX], &[f64::NAN])]
+    fn limits_hold_every_number_from_the_one_bound_to_the_other(
+        #[case] limits: Limits,
+        #[case] held: &[f64],
+        #[case] not_held: &[f64],
+    ) {
+        assert!(held.iter().all(|amount| limits.contains(*amount)));
+        assert!(!not_held.iter().any(|amount| limits.contains(*amount)));
     }
 
     #[test]

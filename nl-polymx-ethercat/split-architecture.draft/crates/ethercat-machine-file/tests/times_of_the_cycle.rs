@@ -78,8 +78,6 @@ fn micros() -> impl Strategy<Value = u64> {
 }
 
 proptest! {
-    #![proptest_config(ProptestConfig { failure_persistence: None, ..ProptestConfig::default() })]
-
     /// Per period how late it starts, and how long its exchange and its functions take.
     #[test]
     fn each_time_is_told_for_its_period_and_the_longest_of_the_last_second_beside_it(

@@ -77,88 +77,17 @@ impl Conversion<f64> for Points {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-    use crate::conversion::{device_limits, shown_limits, whole_for_device};
-    use ethercat_port::Limits;
-    use proptest::prelude::*;
+    use super::Points;
+    use rstest::rstest;
 
-    /// Falls slowly first and fast after that.
-    fn falling() -> Points {
-        Points::new(&[[0.0, 100.0], [1000.0, 90.0], [2000.0, 40.0]], "%").unwrap()
-    }
-
-    #[test]
-    fn a_number_between_two_points_is_on_the_straight_line_between_them() {
-        assert_eq!(falling().from_device(500.0), 95.0);
-        assert_eq!(falling().from_device(1500.0), 65.0);
-        assert_eq!(whole_for_device(&falling(), 65.0), 1500.0);
-    }
-
-    #[test]
-    fn beyond_the_points_the_two_nearest_go_on() {
-        assert_eq!(falling().from_device(-100.0), 101.0);
-        assert_eq!(whole_for_device(&falling(), 35.0), 2100.0);
-    }
-
-    #[test]
-    fn where_the_values_fall_the_lowest_limit_is_the_highest_of_the_other_side() {
-        assert_eq!(shown_limits(&falling(), Limits::between(0, 2000)), Limits::between(40, 100));
-        assert_eq!(device_limits(&falling(), Limits::between(40, 90)), Limits::between(1000, 2000));
-        let from_90 = Limits { min: Some(90.0), max: None };
-        assert_eq!(device_limits(&falling(), from_90), Limits { min: None, max: Some(1000.0) });
-    }
-
-    #[test]
-    fn points_that_give_no_one_value_for_every_number_and_back_are_refused() {
-        let refused: [&[[f64; 2]]; 6] = [
-            &[],
-            &[[0.0, 1.0]],
-            &[[0.0, 1.0], [0.0, 2.0]],
-            &[[0.0, 1.0], [1.0, 1.0]],
-            &[[0.0, 1.0], [1.0, 2.0], [2.0, 1.0]],
-            &[[0.0, 1.0], [f64::NAN, 2.0]],
-        ];
-        for points in refused {
-            assert!(Points::new(points, "%").is_err(), "{points:?}");
-        }
-    }
-
-    /// Two to five points over the numbers of a 16-bit output, rising or falling.
-    fn curves() -> impl Strategy<Value = Points> {
-        let steps = prop::collection::vec((1u16..8000, 0.01f64..50.0), 1..5);
-        (-100.0f64..100.0, any::<bool>(), steps).prop_map(|(first, falls, steps)| {
-            let mut points = vec![[0.0, first]];
-            for (device, value) in steps {
-                let [last_device, last_value] = points[points.len() - 1];
-                let value = if falls { last_value - value } else { last_value + value };
-                points.push([last_device + f64::from(device), value]);
-            }
-            Points::new(&points, "%").unwrap()
-        })
-    }
-
-    proptest! {
-        #[test]
-        fn every_number_of_the_device_reads_as_a_value_that_sets_the_same_number(
-            curve in curves(),
-            device in 0i32..=32767,
-        ) {
-            let device = f64::from(device);
-            prop_assert_eq!(whole_for_device(&curve, curve.from_device(device)), device);
-        }
-
-        #[test]
-        fn every_value_within_the_shown_limits_reaches_the_device_within_the_devices_limits(
-            curve in curves(),
-            (low, more) in (0i32..=16000, 0i32..=16000),
-            part in 0.0f64..=1.0,
-        ) {
-            let device = Limits::between(low, low + more);
-            let shown = shown_limits(&curve, device);
-            let (min, max) = (shown.min.unwrap(), shown.max.unwrap());
-            // To the highest itself, where the last step of the sum may round past it.
-            let sent = whole_for_device(&curve, (min + (max - min) * part).min(max));
-            prop_assert!(device.contains(sent), "{sent}");
-        }
+    #[rstest]
+    #[case::none(&[])]
+    #[case::one(&[[0.0, 1.0]])]
+    #[case::two_values_of_one_number(&[[0.0, 1.0], [0.0, 2.0]])]
+    #[case::one_value_of_two_numbers(&[[0.0, 1.0], [1.0, 1.0]])]
+    #[case::values_that_turn_back(&[[0.0, 1.0], [1.0, 2.0], [2.0, 1.0]])]
+    #[case::no_number(&[[0.0, 1.0], [f64::NAN, 2.0]])]
+    fn points_that_give_no_one_value_for_every_number_and_back_are_refused(#[case] points: &[[f64; 2]]) {
+        assert!(Points::new(points, "%").is_err());
     }
 }

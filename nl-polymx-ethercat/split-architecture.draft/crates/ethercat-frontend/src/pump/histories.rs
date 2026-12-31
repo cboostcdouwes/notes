@@ -204,7 +204,7 @@ fn reading_of(target: TargetId, readings: &[Reading]) -> Reading {
 }
 
 proptest! {
-    #![proptest_config(ProptestConfig { failure_persistence: None, cases: 1000, ..ProptestConfig::default() })]
+    #![proptest_config(ProptestConfig { cases: 1000, ..ProptestConfig::default() })]
 
     /// Every client is told the present reading of each target it asked for, and from then on:
     /// - of every change where it asked for no time between readings, each reported change, one

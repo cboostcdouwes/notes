@@ -6,10 +6,17 @@
 //!   the axis;
 //! - [`whatever_happens_the_axis_is_as_expected`] tries sequences nobody thought of.
 
+mod accepted_amounts;
 mod drives;
+mod lost_exchanges;
 mod machine;
+mod moves_and_stops;
+mod quiet_clients;
 mod rates_and_homing;
+mod readings;
 mod refused_at_the_start;
+mod set_up_at_the_start;
+mod speed_changes;
 
 use Command::*;
 use Step::*;
@@ -18,11 +25,14 @@ use ethercat_port::AxisRefusal::{self, *};
 use ethercat_port::{AxisCommand, AxisFeature, AxisState, Outcome, Reason, Value, axis_condition};
 use ethercat_realtime::DisableWhileMoving::{self, AtOnce, Refuse, StopFirst};
 use ethercat_realtime::OUTPUTS_LET_GO_AFTER;
-use ethercat_testkit::{Rig, ring};
-use machine::{AT, AXIS, Machine};
+use ethercat_testkit::{CountingAllocator, Rig};
+use machine::{AT, AXIS, Machine, controlword};
 use proptest::prelude::*;
 use rstest::rstest;
 use std::marker::PhantomData;
+
+#[global_allocator]
+static ALLOCATOR: CountingAllocator = CountingAllocator;
 
 // -- what can happen to an axis --
 
@@ -46,7 +56,7 @@ const COMMANDS: [Command; 10] = [Enable, Disable, Home, Move, Speed, Torque, Hol
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Step {
     Commanded(Command),
-    /// Commanded to a standing axis, whose drive does not act on it for longer than it may take.
+    /// Commanded to an axis that stands, whose drive does not act on it for longer than it may take.
     DriveIgnores(Command),
     /// The homing ends at the reference, or the move at its target.
     Arrives,
@@ -71,6 +81,15 @@ struct Behaviour {
     late: usize,
     /// The degree of [`DriveUnderTest::behave`].
     of_its_own: u32,
+}
+
+/// When the next step comes.
+#[derive(Debug, Clone, Copy)]
+enum Next {
+    /// So many periods after the axis has come to what the step makes of it.
+    Settled(usize),
+    /// So many periods after the step, whatever the axis has made of it by then.
+    AtOnce(usize),
 }
 
 /// What the machine states of the axis.
@@ -140,11 +159,11 @@ fn every_command_is_answered<D: DriveUnderTest>(
         let answered = || -> Result<(), TestCaseError> {
             let mut history = started();
             for step in from {
-                history.goes_on(*step, UNDER_WAY_AFTER)?;
+                history.goes_on(*step, Next::Settled(UNDER_WAY_AFTER))?;
             }
             let mut before = history.now();
             match step {
-                Some(step) if lasts => history.goes_on(step, UNDER_WAY_AFTER)?,
+                Some(step) if lasts => history.goes_on(step, Next::Settled(UNDER_WAY_AFTER))?,
                 Some(step) => {
                     history.happens(step);
                 },
@@ -203,7 +222,8 @@ impl Expected {
     };
 
     /// After a step that happened, which for a command is one that was accepted. A move goes to `end`.
-    fn after(self, step: Step, stated: Stated, end: i32) -> Expected {
+    /// The axis can still be `braking` for a step before.
+    fn after(self, step: Step, stated: Stated, end: i32, braking: bool) -> Expected {
         let stopped = Expected {
             doing: Doing::Standing,
             move_end: None,
@@ -212,7 +232,7 @@ impl Expected {
         };
         let off = Expected { on: false, referenced: stopped.referenced && stated.keeps_reference, ..stopped };
         // Off without having stopped: where the axis ends up is not known.
-        let cut_off = Expected { referenced: off.referenced && self.stands(), ..off };
+        let cut_off = Expected { referenced: off.referenced && self.stands() && !braking, ..off };
         match step {
             Commanded(Enable) => Expected { on: true, power_lost: false, drive_ignored: self.given_up, ..self },
             Commanded(Disable) if stated.disable == AtOnce => cut_off,
@@ -231,6 +251,7 @@ impl Expected {
             Commanded(Stop) | DriveBrakes => stopped,
             Commanded(Reset) => Expected { fault: false, power_lost: false, drive_ignored: self.given_up, ..self },
             DriveIgnores(Enable) => Expected { drive_ignored: true, ..off },
+            DriveIgnores(Reset) => Expected { fault: true, drive_ignored: true, ..self },
             DriveIgnores(_) => Expected { drive_ignored: true, given_up: true, ..stopped },
             Arrives => Expected { doing: Doing::Standing, referenced: true, ..self },
             HomingFails => Expected { homing_failed: true, ..stopped },
@@ -250,6 +271,7 @@ impl Expected {
         match step {
             // A drive that still shows the error of the homing before makes this one a failed one.
             DriveIgnores(Home) if self.homing_failed => false,
+            DriveIgnores(Reset) => self.fault,
             DriveIgnores(command) => self.doing == Doing::Standing && self.on == (command != Enable),
             Arrives => matches!(self.doing, Doing::Homing | Doing::Moving),
             HomingFails => self.doing == Doing::Homing,
@@ -281,7 +303,7 @@ fn any_step() -> impl Strategy<Value = Step> {
         5 => prop::sample::select(&COMMANDS[..]).prop_map(Commanded),
         3 => prop::sample::select(vec![Enable, Home, Move, Hold, Resume]).prop_map(Commanded),
         3 => Just(Arrives),
-        1 => prop::sample::select(vec![Enable, Home, Move, Speed]).prop_map(DriveIgnores),
+        1 => prop::sample::select(vec![Enable, Home, Move, Speed, Reset]).prop_map(DriveIgnores),
         2 => prop::sample::select(vec![HomingFails, DriveBrakes, Fault, PowerLost, ControlLost]),
         2 => prop::sample::select(vec![CircuitOpens, CircuitCloses, CircuitCloses]),
         1 => prop_oneof![(1usize..4).prop_map(ExchangesFail), Just(StatusBitsMissing)],
@@ -301,22 +323,95 @@ prop_compose! {
     }
 }
 
-/// Steps up to eight periods apart, on an axis that is off, homed or moving at first. A step that cannot happen
-/// is left out.
+fn any_next() -> impl Strategy<Value = Next> {
+    prop_oneof![3 => (0usize..8).prop_map(Next::Settled), 1 => (0usize..8).prop_map(Next::AtOnce)]
+}
+
+/// On an axis that is off, homed or moving at first. A step that cannot happen is left out.
 #[rstest]
 fn whatever_happens_the_axis_is_as_expected<D: DriveUnderTest>(#[values(Ix7nh, Ecomodul)] _drive: D) {
-    let config = ProptestConfig { cases: 200, failure_persistence: None, ..ProptestConfig::default() };
+    let config = ProptestConfig { cases: 200, ..ProptestConfig::default() };
     proptest!(config, |(
         stated in any_statement(),
         behaviour in any_behaviour(),
         first in prop::sample::select(vec![&[], HOMED, MOVING]),
-        then in prop::collection::vec((any_step(), 0usize..8), 0..=24),
+        then in prop::collection::vec((any_step(), any_next()), 0..=24),
     )| {
         let mut history = History::<D>::started(stated, behaviour);
-        for (step, stays) in first.iter().map(|step| (*step, 0)).chain(then) {
-            history.goes_on(step, stays)?;
+        for (step, next) in first.iter().map(|step| (*step, Next::Settled(0))).chain(then) {
+            history.goes_on(step, next)?;
         }
+        history.comes_to_rest()?;
     });
+}
+
+const SOON: Next = Next::AtOnce(0);
+const THEN: Next = Next::Settled(5);
+
+/// What drives of the machines went through, in the order it happened.
+#[rstest]
+// It showed the homing as attained for some periods more, in which a move would have read as taken.
+#[case::moved_right_after_its_homing(
+    Behaviour { late: 0, of_its_own: 1 },
+    &[(Commanded(Enable), THEN), (Commanded(Home), THEN), (Arrives, Next::Settled(0)), (Commanded(Move), THEN), (Arrives, THEN)]
+)]
+#[case::its_circuit_opened_after_a_stop_of_its_homing(
+    Behaviour::default(),
+    &[
+        (Commanded(Enable), THEN), (Commanded(Home), THEN), (Commanded(Stop), THEN),
+        (CircuitOpens, THEN), (CircuitCloses, THEN),
+        (Commanded(Enable), THEN), (Commanded(Home), THEN), (Arrives, THEN),
+    ]
+)]
+#[case::its_circuit_opened_after_a_stop_of_a_move(
+    Behaviour::default(),
+    &[
+        (Commanded(Enable), THEN), (Commanded(Home), THEN), (Arrives, THEN), (Commanded(Move), THEN), (Commanded(Stop), THEN),
+        (CircuitOpens, THEN), (CircuitCloses, THEN),
+        (Commanded(Enable), THEN), (Commanded(Home), THEN), (Arrives, THEN),
+    ]
+)]
+// Where it ends up is not known: it has no reference then.
+#[case::its_circuit_opened_while_it_braked(
+    Behaviour::default(),
+    &[
+        (Commanded(Enable), THEN), (Commanded(Home), THEN), (Arrives, THEN),
+        (Commanded(Move), Next::Settled(UNDER_WAY_AFTER)), (Commanded(Stop), Next::AtOnce(2)), (CircuitOpens, THEN),
+    ]
+)]
+#[case::its_circuit_opened_before_a_late_drive_began_its_move(
+    Behaviour { late: 4, of_its_own: 0 },
+    &[
+        (Commanded(Enable), THEN), (Commanded(Home), THEN), (Arrives, THEN),
+        (Commanded(Move), Next::AtOnce(1)), (CircuitOpens, THEN),
+    ]
+)]
+#[case::its_circuit_opened_after_a_fault(
+    Behaviour::default(),
+    &[
+        (Fault, THEN), (Commanded(Reset), THEN), (Commanded(Enable), THEN),
+        (CircuitOpens, THEN), (CircuitCloses, THEN),
+        (Commanded(Enable), THEN), (Commanded(Home), THEN), (Arrives, THEN),
+    ]
+)]
+#[case::switched_off_while_its_answers_were_late(
+    Behaviour { late: 1, of_its_own: 0 }, &[(Commanded(Enable), THEN), (Commanded(Disable), THEN)]
+)]
+#[case::a_fault_while_it_came_on(
+    Behaviour::default(), &[(Commanded(Enable), SOON), (Fault, THEN), (Commanded(Reset), Next::Settled(50))]
+)]
+#[case::the_reset_was_lost(Behaviour::default(), &[(Fault, THEN), (Commanded(Reset), SOON), (ExchangesFail(3), THEN)])]
+fn an_axis_comes_through<D: DriveUnderTest>(
+    #[values(Ix7nh, Ecomodul)] _drive: D,
+    #[case] behaviour: Behaviour,
+    #[case] steps: &[(Step, Next)],
+) {
+    let mut history = History::<D>::started(KEEPS_ITS_REFERENCE, behaviour);
+    let mut comes_through = || {
+        steps.iter().try_for_each(|(step, next)| history.goes_on(*step, *next))?;
+        history.comes_to_rest()
+    };
+    comes_through().unwrap_or_else(|broken| panic!("{broken}"));
 }
 
 /// What the machine states of a disable in motion: its answer, and whether the axis brakes under power
@@ -333,7 +428,7 @@ fn a_disable_in_motion_does_what_the_machine_states<D: DriveUnderTest>(
 ) {
     let mut history = History::<D>::started(Stated { disable, ..KEEPS_ITS_REFERENCE }, Behaviour::default());
     for step in MOVING {
-        history.goes_on(*step, UNDER_WAY_AFTER).unwrap();
+        history.goes_on(*step, Next::Settled(UNDER_WAY_AFTER)).unwrap();
     }
     assert_eq!(history.command(Disable), answer);
     history.rig.steps(2);
@@ -366,6 +461,8 @@ struct History<D> {
     stated: Stated,
     behaviour: Behaviour,
     expected: Expected,
+    /// The last step, where the axis has not come to what it makes of it yet.
+    under_way: Option<Step>,
     told: Vec<String>,
 }
 
@@ -377,9 +474,17 @@ impl<D: DriveUnderTest> History<D> {
         let machine = Machine::of::<D>()
             .stating("signal.Axis.keeps_reference", stated.keeps_reference)
             .disabling_in_motion(stated.disable);
-        let rig = machine.started::<D>(ring![simulated]).expect("the machine starts");
+        let rig = machine.started::<D>(simulated).expect("the machine starts");
         rig.sim.set_late(AT, behaviour.late);
-        History { drive: PhantomData, rig, stated, behaviour, expected: Expected::AT_THE_START, told: Vec::new() }
+        History {
+            drive: PhantomData,
+            rig,
+            stated,
+            behaviour,
+            expected: Expected::AT_THE_START,
+            under_way: None,
+            told: Vec::new(),
+        }
     }
 
     fn simulated<R>(&self, does: impl FnOnce(&mut D::Simulated) -> R) -> R {
@@ -433,6 +538,11 @@ impl<D: DriveUnderTest> History<D> {
         (shown, axis.state)
     }
 
+    /// Whether the axis tells that it moves.
+    fn moves(&self) -> bool {
+        matches!(self.shows().1, AxisState::Moving | AxisState::Homing)
+    }
+
     fn as_expected(&self) -> bool {
         self.shows() == (self.expected, self.expected.state())
     }
@@ -462,7 +572,7 @@ impl<D: DriveUnderTest> History<D> {
 
     /// Commands the axis, and expects of it what the command makes of it where it is accepted.
     fn command(&mut self, command: Command) -> Answer {
-        let end = self.far_end();
+        let (end, braking) = (self.far_end(), self.moves());
         let sent = match command {
             Enable => AxisCommand::Enable,
             Disable => AxisCommand::Disable,
@@ -482,7 +592,7 @@ impl<D: DriveUnderTest> History<D> {
         };
         self.told.push(format!("{command:?}: {answer:?}"));
         if answer == ACCEPTED {
-            self.expected = self.expected.after(Commanded(command), self.stated, end);
+            self.expected = self.expected.after(Commanded(command), self.stated, end, braking);
         }
         answer
     }
@@ -492,6 +602,7 @@ impl<D: DriveUnderTest> History<D> {
         if !self.expected.can_happen(step) || !self.can(step) {
             return false;
         }
+        let braking = self.moves();
         match step {
             Commanded(command) => {
                 self.command(command).ok();
@@ -530,7 +641,7 @@ impl<D: DriveUnderTest> History<D> {
             _ => self.drive_does(step),
         }
         self.told.push(format!("{step:?}"));
-        self.expected = self.expected.after(step, self.stated, 0);
+        self.expected = self.expected.after(step, self.stated, 0, braking);
         true
     }
 
@@ -555,6 +666,34 @@ impl<D: DriveUnderTest> History<D> {
         self.rig.step();
     }
 
+    /// One period, and what holds in every one of a drive that is not late.
+    fn step(&mut self) -> Result<(), TestCaseError> {
+        const SHUTDOWN: u16 = 0x06;
+        const DISABLE_VOLTAGE: u16 = 0x00;
+        const FAULT_RESET: u16 = 0x80;
+        let ((before, _), reset_before) = (self.shows(), controlword(&self.rig.sim.outputs(AT)) & FAULT_RESET != 0);
+        let allocations = self.rig.step_counting_allocations();
+        if self.behaviour.late > 0 {
+            return Ok(());
+        }
+        if allocations != 0 {
+            return Err(self.broken("a period allocates"));
+        }
+        let (word, (shown, state)) = (controlword(&self.rig.sim.outputs(AT)), self.shows());
+        if before.circuit_open && ![SHUTDOWN, DISABLE_VOLTAGE].contains(&word) {
+            return Err(self.broken(&format!("is sent {word:#06x} under an open circuit")));
+        }
+        let reset = word & FAULT_RESET != 0;
+        if reset && !before.fault || reset_before && !reset && before.fault && !shown.drive_ignored {
+            return Err(self.broken("is not sent the reset for as long as the fault lasts, and no longer"));
+        }
+        match state {
+            AxisState::Disabled if shown.on && self.expected.on => Err(self.broken("shows off and is on")),
+            AxisState::NotHomed | AxisState::Idle if !shown.on => Err(self.broken("shows on and is off")),
+            _ => Ok(()),
+        }
+    }
+
     /// The axis comes to what is expected of it after a step. `before` is what it was, and where.
     fn settles(&mut self, step: Step, before: (Expected, i32)) -> Result<(), TestCaseError> {
         // A late drive may begin a motion while the axis is switched off, as it stood until then.
@@ -563,6 +702,10 @@ impl<D: DriveUnderTest> History<D> {
         // What was on its way to the drive still shows for as long as the drive is late.
         let late = self.behaviour.late;
         let (mut periods, mut settled, mut untold) = (0, 0, 0);
+        let moves = matches!(step, Commanded(_)) && self.under_way.is_none() && !self.expected.stands();
+        if moves && self.shows().1 != self.expected.state() {
+            return Err(self.broken("does not tell of the motion at once"));
+        }
         loop {
             let is_so = self.as_expected() && !(self.expected.stands() && self.speed() != 0);
             settled = if is_so { settled + 1 } else { 0 };
@@ -574,12 +717,11 @@ impl<D: DriveUnderTest> History<D> {
                 return Err(self.broken("does not come to what is expected"));
             }
             let (was_on, speed) = (self.powered(), self.speed());
-            self.rig.step();
+            self.step()?;
             if brakes_first && speed != 0 && was_on && !self.powered() {
                 return Err(self.broken("is switched off in motion"));
             }
-            let tells = matches!(self.shows().1, AxisState::Moving | AxisState::Homing);
-            untold = if self.speed() == 0 || tells { 0 } else { untold + 1 };
+            untold = if self.speed() == 0 || self.moves() { 0 } else { untold + 1 };
             if untold > 2 * late {
                 return Err(self.broken("moves and does not tell"));
             }
@@ -589,26 +731,52 @@ impl<D: DriveUnderTest> History<D> {
         if step == Arrives && position != self.expected.move_end.unwrap_or(0) {
             return Err(self.broken(&format!("arrived at {position}")));
         }
-        if late == 0 && before.0.stands() && self.expected.stands() && position != before.1 {
+        let stood = self.under_way.take().is_none() && before.0.stands();
+        if late == 0 && stood && self.expected.stands() && position != before.1 {
             return Err(self.broken(&format!("stood at {} and went to {position}", before.1)));
         }
         Ok(())
     }
 
-    /// A step that can happen, and what it makes of the axis, which stays so for some periods.
-    fn goes_on(&mut self, step: Step, stays: usize) -> Result<(), TestCaseError> {
+    /// A step that can happen, and what it makes of the axis.
+    fn goes_on(&mut self, step: Step, next: Next) -> Result<(), TestCaseError> {
+        let (shown, state) = self.shows();
+        let overtakes = match step {
+            // A drive that is in its fault already shows nothing of another one.
+            Fault => !shown.fault,
+            // The power stage comes on by itself once the circuit closes, up to 10 s after the enable.
+            CircuitOpens if self.expected.on => !matches!(state, AxisState::Disabled | AxisState::Error),
+            // One that still brakes to go off loses its power, and tells.
+            CircuitOpens => !shown.on || self.stated.disable != StopFirst,
+            _ => matches!(step, Commanded(_) | ExchangesFail(_)),
+        };
+        if !overtakes {
+            self.comes_to_rest()?;
+        }
         let before = self.now();
         if !self.happens(step) {
             return Ok(());
         }
-        self.settles(step, before)?;
-        self.stays(stays)
+        match next {
+            Next::AtOnce(periods) if matches!(step, Commanded(_)) => {
+                self.under_way = Some(step);
+                (0..periods).try_for_each(|_| self.step())
+            }
+            Next::AtOnce(periods) | Next::Settled(periods) => {
+                self.settles(step, before)?;
+                self.stays(periods)
+            }
+        }
+    }
+
+    fn comes_to_rest(&mut self) -> Result<(), TestCaseError> {
+        self.under_way.map_or(Ok(()), |step| self.settles(step, self.now()))
     }
 
     fn stays(&mut self, periods: usize) -> Result<(), TestCaseError> {
         let position = self.position();
         for _ in 0..periods {
-            self.rig.step();
+            self.step()?;
             if !self.as_expected() || self.expected.stands() && self.position() != position {
                 return Err(self.broken("does not stay so"));
             }

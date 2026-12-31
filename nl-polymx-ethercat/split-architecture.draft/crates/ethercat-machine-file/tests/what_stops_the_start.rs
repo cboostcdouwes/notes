@@ -3,26 +3,86 @@
 
 mod common;
 
-use common::{CLAMP, Rig, clamp_ring, families};
+use common::{Rig, assert_each_is_named, clamp_ring, clamp_stating, families};
 use ethercat_machine_file::{FunctionBlockTypes, LoadError, Machine};
-use ethercat_port::{Limits, Quantity};
-use ethercat_realtime::{Config, Conversion, Inverted, RealtimeConfig, Scale, StartError};
+use ethercat_port::axis_part::MOVE_SPEED;
+use ethercat_port::{AxisFeature, AxisState, Limits, Quantity, TargetId, Value};
+use ethercat_realtime::{
+    AxisSetup, AxisTargetSetup, Binder, Capabilities, Config, Conversion, Device, DeviceIo, Factory, Inverted, Local,
+    RealtimeConfig, Scale, Signal, SimDevice, SimulatedFamily, StartError, TargetSetup, described,
+};
 use rstest::rstest;
+use serde::Deserialize;
 use std::num::NonZeroI32;
+use std::time::Duration;
 
-/// The clamp's file with `stated` stated as well, or in place of what the file has there.
-fn clamp_stating(stated: &str) -> String {
-    fn state(table: &mut toml::Table, stated: toml::Table) {
-        for (key, value) in stated {
-            match (table.get_mut(&key), value) {
-                (Some(toml::Value::Table(table)), toml::Value::Table(stated)) => state(table, stated),
-                (_, value) => drop(table.insert(key, value)),
+/// Drivers that do something with their signals that no terminal of the clamp does, each named
+/// after it.
+#[derive(Clone)]
+struct Drivers;
+
+const IGNORES: &str = "IGNORES";
+const DECLARES_TWICE: &str = "DECLARES_TWICE";
+const REFUSES: &str = "REFUSES";
+const MEASURES: &str = "MEASURES";
+const MOVES_AN_AXIS: &str = "MOVES_AN_AXIS";
+
+#[derive(Clone, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct NoKeys {}
+
+/// The driver of one of those models.
+#[derive(Clone)]
+struct Driver(String);
+
+impl Factory for Drivers {
+    type Config = NoKeys;
+    type Wiring = NoKeys;
+
+    fn models(&self) -> Vec<&'static str> {
+        vec![IGNORES, DECLARES_TWICE, REFUSES, MEASURES, MOVES_AN_AXIS]
+    }
+
+    fn bind(&self, model: &str, _: NoKeys, binder: &mut Binder<NoKeys>) -> Result<Box<dyn Device>, String> {
+        let off = Value::Boolean(false);
+        for entry in binder.entries() {
+            match model {
+                IGNORES => {}
+                DECLARES_TWICE => _ = (binder.output(entry, off)?, binder.output(entry, off)?),
+                MEASURES => _ = binder.input(entry, Value::Integer(0))?,
+                MOVES_AN_AXIS => _ = binder.output(entry, Value::Axis(AxisState::NotHomed))?,
+                _ => _ = binder.output(entry, off)?,
             }
         }
+        Ok(Box::new(Driver(model.to_owned())))
     }
-    let mut file: toml::Table = CLAMP.parse().unwrap();
-    state(&mut file, stated.parse().expect("a row states TOML"));
-    file.to_string()
+}
+
+impl Device for Driver {
+    fn configure(&mut self, _: Local, _: &TargetSetup) -> Result<(), String> {
+        if self.0 == REFUSES { Err("refused".to_owned()) } else { Ok(()) }
+    }
+
+    fn configure_axis(&mut self, _: Local, _: &AxisTargetSetup) -> Result<Capabilities, String> {
+        let mut capabilities = Capabilities::default();
+        capabilities.features = &[AxisFeature::Positioning];
+        Ok(capabilities)
+    }
+
+    fn decode(&mut self, _: &[u8], _: &mut DeviceIo) {}
+}
+
+/// No start of these tests gets as far as a ring with one of them.
+impl SimulatedFamily for Drivers {
+    fn simulated(&self, model: &str, _: &NoKeys) -> Result<Box<dyn SimDevice>, String> {
+        Err(format!("{model} is not simulated"))
+    }
+}
+
+/// Adds a device behind those of the clamp, with one signal, `Added`.
+fn add(config: &mut Config, model: &str) -> TargetId {
+    config.device(4, model, Drivers, NoKeys {}, vec![Signal::new("Added", NoKeys {})]);
+    config.target("Added")
 }
 
 /// The problems the clamp has with `stated` in its file and `code` in its code; none where it
@@ -32,23 +92,23 @@ fn problems(stated: &str, code: fn(&mut Config)) -> Vec<String> {
         Ok(machine) => machine,
         Err(LoadError(problems)) => return problems,
     };
-    let mut config = machine.config(&families());
-    machine.function_blocks(&mut config, &FunctionBlockTypes::every_machines());
-    code(&mut config);
-    match Rig::start(config, clamp_ring(), &RealtimeConfig::default()) {
+    let configuration = || {
+        let mut config = machine.config(&families().family(Drivers));
+        machine.function_blocks(&mut config, &FunctionBlockTypes::every_machines());
+        code(&mut config);
+        config
+    };
+    let problems = match Rig::start(configuration(), clamp_ring(), &RealtimeConfig::default()) {
         Ok(_) => Vec::new(),
         Err(StartError::Config(problems)) => problems,
         Err(other) => panic!("the start got as far as the ring: {other}"),
-    }
-}
-
-/// Each of `named` holds the words that one of the problems names, and there is no other one.
-fn assert_each_is_named(problems: &[String], named: &[&str]) {
-    assert_eq!(problems.len(), named.len(), "{problems:#?}");
-    for words in named {
-        let names_them = |problem: &&String| words.split(' ').all(|word| problem.contains(word));
-        assert!(problems.iter().any(|problem| names_them(&problem)), "{words}: {problems:#?}");
-    }
+    };
+    assert_eq!(
+        described(configuration()).is_err(),
+        !problems.is_empty(),
+        "a machine with a problem has no description"
+    );
+    problems
 }
 
 /// Each row adds to the clamp's file, or changes what it states.
@@ -61,6 +121,9 @@ fn assert_each_is_named(problems: &[String], named: &[&str]) {
 #[case::unknown_realtime_key(   "realtime.priority = 80",                                                &["priority"])]
 #[case::unknown_clients_key(    "clients.queue_wait = 250",                                              &["queue_wait"])]
 #[case::unknown_model(          "device = [{ position = 0, model = 'EK1100' }, { position = 1, model = 'EL1009' }, { position = 2, model = 'EL2008' }, { position = 3, model = 'EL4002' }]", &["EL1009"])]
+#[case::position_left_out(      "device = [{ position = 1, model = 'EL1008' }, { position = 2, model = 'EL2008' }, { position = 3, model = 'EL4002' }]", &["positions"])]
+#[case::position_twice(         "device = [{ position = 0, model = 'EK1100' }, { position = 1, model = 'EL1008' }, { position = 2, model = 'EL2008' }, { position = 3, model = 'EL4002' }, { position = 3, model = 'EL4002' }]", &["position 3 once", "positions count"])]
+#[case::device_unknown_key(     "device = [{ position = 0, model = 'EK1100', length = 2 }, { position = 1, model = 'EL1008' }, { position = 2, model = 'EL2008' }, { position = 3, model = 'EL4002' }]", &["EK1100 length"])]
 // What a signal is wired to.
 #[case::signal_unknown_key(     "signal.Lamp.fallback = false",                                          &["Lamp fallback"])]
 #[case::name_of_another(        "signal.'bus.exchange_failed' = { device = 1, channel = 3 }",            &["bus.exchange_failed"])]
@@ -90,6 +153,9 @@ fn assert_each_is_named(problems: &[String], named: &[&str]) {
 #[case::scale_units_and_points( "signal.Light.scale = { unit = '%', units = 2, points = [[0, 0], [1, 1]] }", &["Light scale"])]
 #[case::scale_one_point(        "signal.Light.scale = { unit = '%', points = [[0, 0]] }",                &["Light points"])]
 #[case::scale_points_turn_back( "signal.Light.scale = { unit = '%', points = [[0, 0], [1, 1], [2, 0]] }", &["Light points"])]
+#[case::scale_point_infinite(   "signal.Light.scale = { unit = '%', points = [[0, 0], [1, inf]] }",      &["Light points"])]
+#[case::scale_points_of_an_axis("device = [{ position = 0, model = 'MOVES_AN_AXIS' }, { position = 1, model = 'EL1008' }, { position = 2, model = 'EL2008' }, { position = 3, model = 'EL4002' }]\nsignal.Sled = { device = 0, scale = { unit = 'mm', points = [[0, 0], [1, 1]] } }", &["Sled scale"])]
+#[case::setup_of_a_level(       "signal.Lamp.position_window = 5",                                       &["Lamp setup"])]
 #[case::limits_unknown_key(     "signal.Light.limits.value = { most = 5 }",                              &["Light most"])]
 #[case::limits_of_no_quantity(  "signal.Light.limits.brightness = { max = 5 }",                          &["Light brightness"])]
 #[case::limits_of_an_axis(      "signal.Light.limits.position = { max = 5 }",                            &["Light Position"])]
@@ -101,6 +167,7 @@ fn assert_each_is_named(problems: &[String], named: &[&str]) {
 #[case::block_without_type(     "function.Valves.members = ['Close', 'Open']",                           &["Valves type"])]
 #[case::block_of_unknown_type(  "function.LampLatch = { type = 'latch', output = 'Lamp' }",              &["LampLatch latch"])]
 #[case::block_unknown_key(      "function.Valves = { type = 'mutually_exclusive', members = ['Close', 'Open'], sticky = true }", &["Valves sticky"])]
+#[case::block_of_one_member(    "function.Valves = { type = 'mutually_exclusive', members = ['Close'] }",   &["Valves"])]
 #[case::block_unknown_signal(   "function.Valves = { type = 'mutually_exclusive', members = ['Close', 'Opne'] }", &["Valves Opne"])]
 #[case::fallback_level_number(  "function.Quiet = { type = 'fallback', quiet_ms = 5, set.Close = 5 }",   &["Quiet Close"])]
 #[case::fallback_level_word(    "function.Quiet = { type = 'fallback', quiet_ms = 5, set.Close = 'release' }", &["Quiet"])]
@@ -161,6 +228,38 @@ fn convert_the_light(config: &mut Config) {
     },
     &["Nope", "Closed", "Lamp"],
 )]
+#[case::reading_handle_of_an_output("", |config: &mut Config| _ = config.input("Lamp"), &["Lamp"])]
+#[case::no_period("", |config: &mut Config| *config = Config::new("clamp", Duration::ZERO), &["period"])]
+#[case::device_out_of_ring_order(
+    "",
+    |config: &mut Config| config.device(1, IGNORES, Drivers, NoKeys {}, Vec::new()),
+    &["IGNORES 1"],
+)]
+#[case::model_of_another_factory(
+    "",
+    |config: &mut Config| config.device(4, "EL1008", Drivers, NoKeys {}, Vec::new()),
+    &["EL1008 4"],
+)]
+#[case::signal_without_use(
+    "",
+    |config: &mut Config| config.device(4, IGNORES, Drivers, NoKeys {}, vec![Signal::new("Added", NoKeys {})]),
+    &["IGNORES Added"],
+)]
+#[case::signal_declared_twice(
+    "",
+    |config: &mut Config| config.device(4, DECLARES_TWICE, Drivers, NoKeys {}, vec![Signal::new("Added", NoKeys {})]),
+    &["DECLARES_TWICE Added"],
+)]
+#[case::signal_its_driver_refuses("", |config: &mut Config| _ = add(config, REFUSES), &["Added refused"])]
+#[case::setup_of_no_axis(
+    "",
+    |config: &mut Config| {
+        let lamp = config.axis("Lamp");
+        config.configure(lamp, AxisSetup::default());
+    },
+    // The handle is of another kind too.
+    &["Lamp", "Lamp"],
+)]
 #[case::float_handle_of_counts("", |config: &mut Config| _ = config.float_output("Light"), &["Light"])]
 #[case::integer_handle_before_a_conversion(
     "",
@@ -217,6 +316,32 @@ fn convert_the_light(config: &mut Config) {
     |config: &mut Config| limit_the_light(config, Limits::between(0, 4)),
     &["Light"],
 )]
+#[case::limits_of_a_measurement(
+    "",
+    |config: &mut Config| {
+        let measured = add(config, MEASURES);
+        config.limit(measured, Quantity::Value, Limits::between(0, 5));
+    },
+    &["Added"],
+)]
+#[case::limits_of_a_move_setting_beyond_the_axis(
+    "",
+    |config: &mut Config| {
+        add(config, MOVES_AN_AXIS);
+        let (axis, setting) = (config.axis("Added"), config.float_output(&format!("Added.{MOVE_SPEED}")));
+        config.limit(axis, Quantity::Speed, Limits::between(1, 10));
+        config.limit(setting, Quantity::Value, Limits::between(20, 30));
+    },
+    &["Added.move_speed"],
+)]
+#[case::limits_that_leave_no_number(
+    "",
+    |config: &mut Config| {
+        let number = config.virtual_signal("Number", 0).read_only();
+        config.limit(number, Quantity::Value, Limits::between(10, 0));
+    },
+    &["Number"],
+)]
 #[case::limits_beyond_the_devices(
     "",
     |config: &mut Config| limit_the_light(config, Limits { min: Some(f64::from(i16::MAX) + 1.0), max: None }),
@@ -237,6 +362,14 @@ fn convert_the_light(config: &mut Config) {
         config.limit(number, Quantity::Speed, Limits::between(0, 10));
     },
     &["Number Speed"],
+)]
+#[case::limit_without_end(
+    "",
+    |config: &mut Config| {
+        let number = config.virtual_signal("Number", 0.0).client_writable();
+        config.limit(number, Quantity::Value, Limits::between(0, f64::INFINITY));
+    },
+    &["Number"],
 )]
 #[case::limit_that_is_no_number(
     "",

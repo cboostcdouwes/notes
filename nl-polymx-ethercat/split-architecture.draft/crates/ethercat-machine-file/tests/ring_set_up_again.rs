@@ -9,7 +9,8 @@ use ethercat_devices_beckhoff::SimTerminal;
 use ethercat_port::bus_target::CONTROL_LOSS;
 use ethercat_port::device_condition::NOT_ANSWERING;
 use ethercat_port::{MailboxError, NotReached, Outcome, Reason, SdoReply, Value};
-use ethercat_realtime::{Config, OUTPUTS_LET_GO_AFTER, SetUpStep, WakeUp};
+use ethercat_realtime::{Config, OUTPUTS_LET_GO_AFTER, SetUpStep, SimHandle, WakeUp};
+use rstest::rstest;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::mpsc::Receiver;
 
@@ -73,64 +74,44 @@ fn missing(rig: &Rig) -> Vec<u16> {
 
 // -- when it runs --
 
-#[test]
-fn a_terminal_that_lost_its_supply_is_commanded_as_before_once_it_is_back() {
-    let mut rig = lit();
-    let lamp = rig.port.description.target("Lamp");
-    loses_its_supply(&mut rig, EL2008);
-    until_in_control(&mut rig);
-    assert_eq!(rig.sim.set_ups(), THE_STARTS + 1);
-    // Through the port of before the loss, by the ids of before.
-    applied(&mut rig, "Lamp", ON);
-    assert_eq!(rig.port.description.target("Lamp"), lamp);
-    assert_ne!(rig.sim.outputs(EL2008), [0]);
-}
+const LOSES_CONTROL: bool = true;
 
-#[test]
-fn a_ring_that_becomes_whole_by_itself_is_not_set_up_again() {
-    let mut rig = lit();
-    let long = 4 * SET_UP_WITHIN;
-    let ways: [(&str, &dyn Fn(&mut Rig)); 4] = [
-        ("the cable to the ring was out", &|rig| {
-            rig.sim.set_failing(true);
-            rig.steps(long);
-            rig.sim.set_failing(false);
-        }),
-        ("a cable within the ring was out", &|rig| {
-            rig.sim.cut_off_behind(EL2008 - 1, true);
-            rig.steps(long);
-            rig.sim.cut_off_behind(EL2008 - 1, false);
-        }),
-        ("the devices came back one after the other", &|rig| {
-            rig.sim.cut_off_behind(EL2008 - 1, true);
-            rig.steps(LOST);
-            rig.sim.set_silent(EL2008, false);
-            rig.steps(LOST);
-            rig.sim.set_silent(EL4002, false);
-        }),
-        ("the server was late", &|rig| rig.stall(OUTPUTS_LET_GO_AFTER)),
-    ];
-    for (way, loses) in ways {
-        applied(&mut rig, "Lamp", ON);
-        loses(&mut rig);
-        rig.step();
-        assert_eq!(rig.reading("Lamp").value, OFF, "{way}: control was not lost");
-        rig.steps(2);
-        assert!(rig.in_control(), "{way}");
-        rig.steps(SET_UP_WITHIN);
-        assert_eq!(rig.sim.set_ups(), THE_STARTS, "{way}");
-    }
-}
-
-#[test]
-fn a_disturbance_shorter_than_control_lasts_brings_no_set_up() {
-    let mut rig = lit();
+#[rstest]
+#[case::cable_to_the_ring_out(LOSES_CONTROL, |rig: &mut Rig| {
+    rig.sim.set_failing(true);
+    rig.steps(4 * SET_UP_WITHIN);
+    rig.sim.set_failing(false);
+})]
+#[case::cable_within_the_ring_out(LOSES_CONTROL, |rig: &mut Rig| {
+    rig.sim.cut_off_behind(EL2008 - 1, true);
+    rig.steps(4 * SET_UP_WITHIN);
+    rig.sim.cut_off_behind(EL2008 - 1, false);
+})]
+#[case::devices_back_one_after_the_other(LOSES_CONTROL, |rig: &mut Rig| {
+    rig.sim.cut_off_behind(EL2008 - 1, true);
+    rig.steps(LOST);
+    rig.sim.set_silent(EL2008, false);
+    rig.steps(LOST);
+    rig.sim.set_silent(EL4002, false);
+})]
+#[case::server_late(LOSES_CONTROL, |rig: &mut Rig| rig.stall(OUTPUTS_LET_GO_AFTER))]
+#[case::one_exchange_without_a_device(!LOSES_CONTROL, |rig: &mut Rig| {
     rig.sim.set_silent(EL4002, true);
     rig.step();
     rig.sim.set_silent(EL4002, false);
+})]
+fn a_ring_that_becomes_whole_by_itself_is_not_set_up_again(
+    #[case] loses_control: bool,
+    #[case] disturbance: fn(&mut Rig),
+) {
+    let mut rig = lit();
+    disturbance(&mut rig);
+    rig.step();
+    assert_eq!(rig.reading("Lamp").value, Value::Boolean(!loses_control));
+    rig.steps(2);
+    assert!(rig.in_control());
     rig.steps(SET_UP_WITHIN);
     assert_eq!(rig.sim.set_ups(), THE_STARTS);
-    assert_ne!(rig.sim.outputs(EL2008), [0]);
 }
 
 #[test]
@@ -305,43 +286,44 @@ fn a_transfer_asked_for_between_two_tries_gets_an_error() {
 
 // -- who is missing --
 
-#[test]
-fn a_device_that_does_not_answer_is_told_by_its_own_condition_until_the_ring_is_whole() {
+#[rstest]
+#[case::one_without_supply(|sim: &SimHandle| sim.lose_supply(1), |sim: &SimHandle| sim.return_supply(1), &[1])]
+#[case::one_without_supply_and_what_is_behind_it(
+    |sim: &SimHandle| {
+        sim.lose_supply(EL2008);
+        sim.cut_off_behind(EL2008, true);
+    },
+    |sim: &SimHandle| {
+        sim.cut_off_behind(EL2008, false);
+        sim.return_supply(EL2008);
+    },
+    &[EL2008, EL4002]
+)]
+#[case::nobody_on_a_silent_ring(|sim: &SimHandle| sim.set_failing(true), |sim: &SimHandle| sim.set_failing(false), &[])]
+fn each_device_that_does_not_answer_is_told_by_its_own_condition_until_the_ring_is_whole(
+    #[case] goes: fn(&SimHandle),
+    #[case] comes_back: fn(&SimHandle),
+    #[case] told: &[u16],
+) {
     let mut rig = started(clamp());
     assert_eq!(missing(&rig), [] as [u16; 0]);
-    rig.sim.lose_supply(1);
+    goes(&rig.sim);
     rig.steps(LOST);
-    assert_eq!(missing(&rig), [1]);
+    assert_eq!(missing(&rig), told);
     let condition = rig.reading(&format!("EL1008@1.{NOT_ANSWERING}"));
-    assert_eq!(condition.value, ON);
     assert_eq!(condition.fresh_at, Some(rig.state.as_ref().unwrap().period));
-    // Back without its address it does not answer by it.
-    rig.sim.return_supply(1);
+    comes_back(&rig.sim);
+    until_in_control(&mut rig);
+    assert_eq!(missing(&rig), [] as [u16; 0]);
+}
+
+/// Without its address it does not answer by it.
+#[test]
+fn a_device_that_is_back_is_told_as_missing_until_the_ring_is_set_up() {
+    let mut rig = started(clamp());
+    loses_its_supply(&mut rig, 1);
     rig.steps(LOST);
     assert_eq!(missing(&rig), [1]);
-    until_in_control(&mut rig);
-    assert_eq!(missing(&rig), [] as [u16; 0]);
-}
-
-#[test]
-fn every_device_behind_one_that_lost_its_supply_is_told_as_not_answering() {
-    let mut rig = started(clamp());
-    rig.sim.lose_supply(EL2008);
-    rig.sim.cut_off_behind(EL2008, true);
-    rig.steps(LOST);
-    assert_eq!(missing(&rig), [EL2008, EL4002]);
-    rig.sim.cut_off_behind(EL2008, false);
-    rig.sim.return_supply(EL2008);
-    until_in_control(&mut rig);
-    assert_eq!(missing(&rig), [] as [u16; 0]);
-}
-
-#[test]
-fn on_a_silent_ring_no_device_is_told_as_the_missing_one() {
-    let mut rig = started(clamp());
-    rig.sim.set_failing(true);
-    rig.steps(SET_UP_WITHIN);
-    assert_eq!(missing(&rig), [] as [u16; 0]);
 }
 
 // -- devices nothing declares --

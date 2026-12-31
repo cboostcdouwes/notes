@@ -145,3 +145,20 @@ impl Decoder for Replies {
         reply.map(Some).map_err(|error| Status::internal(error.to_string()))
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use prost_reflect::Value as Field;
+    use serde_json::json;
+
+    /// The page reads and writes base64 of the usual alphabet only, which has `+` and `/`.
+    #[tokio::test]
+    async fn bytes_are_base64_in_a_message_as_in_a_reply() {
+        let call = Machine::at("a.machine:1").unwrap().call("WriteObject").unwrap();
+        let message = call.message(json!({ "data": "QOL7/w==" })).unwrap();
+        let data = message.get_field_by_name("data").unwrap().into_owned();
+        assert_eq!(data, Field::Bytes(vec![0x40, 0xE2, 0xFB, 0xFF].into()));
+        assert_eq!(as_json(&message)["data"], "QOL7/w==");
+    }
+}

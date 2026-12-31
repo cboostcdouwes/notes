@@ -7,11 +7,11 @@ use ethercat_port::{
 };
 use ethercat_realtime::{
     ABORT_NO_OBJECT, AxisMode, AxisSetup, AxisTargetSetup, Binder, Capabilities, Config, Device, DeviceIo, Factory,
-    Identity, Local, RealtimeConfig, Signal, SimBus, SimDevice, StartError, described,
+    Homing, HomingMethod, Identity, Local, RealtimeConfig, Signal, SimBus, SimDevice, StartError, check,
 };
 use ethercat_testkit::{Rig, ring};
+use rstest::rstest;
 use std::num::NonZeroU32;
-use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 const MODEL: &str = "PLAIN";
@@ -103,46 +103,44 @@ fn start(had: &'static [AxisFeature], stated: &[AxisSetup]) -> Result<Rig, Start
     start_stating(had, stated, &HIGHEST)
 }
 
-/// The configuration's problems that name the axis.
-fn problems(start: Result<Rig, StartError>) -> usize {
-    match start.err() {
-        Some(StartError::Config(errors)) => errors.iter().filter(|error| error.contains(AXIS)).count(),
-        Some(other) => panic!("the start fails with {other}"),
-        None => 0,
-    }
-}
-
-fn used_for(features: &'static [AxisFeature]) -> AxisSetup {
-    AxisSetup::default().features(features)
-}
-
 fn outcome(rig: &mut Rig, command: AxisCommand) -> Option<Outcome> {
     rig.command(AXIS, Value::AxisCommand(command))
 }
 
 const MOVE_TO: AxisCommand = AxisCommand::MoveTo { position: 10.0, direction: None };
-const MOVE_BY: AxisCommand = AxisCommand::MoveBy { distance: 10.0 };
-const LACKED: Option<Outcome> = Some(Outcome::Rejected(Reason::NoSuchCommand));
 
-use AxisFeature::{Positioning, Speed, Torque};
+use AxisFeature::{Positioning, RelativePositioning, Speed, Torque};
 
-// -- a kept reference --
+// -- what the machine states --
 
-#[test]
-fn a_kept_reference_stated_for_an_axis_whose_driver_keeps_none_stops_the_start() {
-    let kept = AxisSetup::default().keeps_reference(true);
-    assert_eq!(problems(start(&[], &[kept])), 1);
+fn used_for(features: &'static [AxisFeature]) -> AxisSetup {
+    AxisSetup::default().features(features)
 }
 
-#[test]
-fn a_setup_at_its_defaults_starts_with_a_driver_that_takes_none() {
-    assert_eq!(problems(start(&[], &[AxisSetup::default()])), 0);
-}
-
-#[test]
-fn an_axis_configured_twice_is_a_configuration_problem() {
-    let unstated = AxisSetup::default();
-    assert_eq!(problems(start(&[], &[unstated.clone(), unstated])), 1);
+/// How many problems the machine has with an axis of which this is stated.
+#[rstest]
+#[case::nothing(&[], &[], 0)]
+#[case::the_defaults(&[], &[AxisSetup::default()], 0)]
+#[case::twice(&[], &[AxisSetup::default(), AxisSetup::default()], 1)]
+#[case::kept_reference_of_a_driver_that_keeps_none(&[], &[AxisSetup::default().keeps_reference(true)], 1)]
+#[case::homing_backwards(&[], &[AxisSetup::default().homing(Homing::new(HomingMethod::Here, -1.0))], 1)]
+#[case::position_window_below_zero(&[], &[AxisSetup::default().position_window(-1.0)], 1)]
+#[case::a_feature_the_driver_has(&[Positioning, Speed], &[used_for(&[Speed])], 0)]
+#[case::two_features_the_driver_lacks(&[Positioning], &[used_for(&[Positioning, Speed, Torque])], 2)]
+#[case::no_feature(&[Positioning], &[used_for(&[])], 1)]
+fn a_machine_starts_only_where_the_axis_driver_has_what_is_stated_of_it(
+    #[case] had: &'static [AxisFeature],
+    #[case] stated: &[AxisSetup],
+    #[case] problems: usize,
+) {
+    match start(had, stated) {
+        Ok(_) => assert_eq!(problems, 0),
+        Err(StartError::Config(told)) => {
+            assert_eq!(told.len(), problems, "{told:?}");
+            assert!(told.iter().all(|problem| problem.contains(AXIS)), "{told:?}");
+        }
+        Err(other) => panic!("the start fails with {other}"),
+    }
 }
 
 // -- a rotary axis --
@@ -169,78 +167,45 @@ fn a_move_with_a_direction_is_rejected_on_an_axis_that_is_not_rotary() {
 
 // -- what an axis is used for --
 
-#[test]
-fn each_feature_the_machine_uses_and_the_driver_lacks_is_a_problem_that_stops_the_start() {
-    let lacked = [used_for(&[Positioning, Speed, Torque])];
-    assert_eq!(problems(start(&[Positioning], &lacked)), 2);
-}
-
-#[test]
-fn stated_features_that_name_none_stop_the_start() {
-    assert_eq!(problems(start(&[Positioning], &[used_for(&[])])), 1);
-}
-
-#[test]
-fn the_machine_starts_where_the_driver_has_every_feature_it_uses() {
-    assert_eq!(problems(start(&[Positioning, Speed], &[used_for(&[Speed])])), 0);
-}
-
-#[test]
-fn a_command_of_a_feature_the_machine_did_not_state_is_rejected_though_the_driver_has_it() {
-    let mut rig = start(&[Positioning, Speed], &[used_for(&[Speed])]).unwrap();
-    assert_eq!(outcome(&mut rig, AxisCommand::Speed { speed: 1.0 }), Some(Outcome::Applied));
-    assert_eq!(outcome(&mut rig, MOVE_TO), LACKED);
-}
-
-#[test]
-fn a_function_blocks_command_of_a_feature_the_axis_does_not_offer_is_rejected() {
-    let answers = Arc::new(Mutex::new(Vec::new()));
-    let told = answers.clone();
-    let mut config = stating(&[Positioning, Speed], &[used_for(&[Speed])], &HIGHEST);
-    let axis = config.axis(AXIS);
-    config.on_cycle("Mover", move |io| {
-        let given = [MOVE_TO, AxisCommand::Speed { speed: 1.0 }].map(|command| io.set(axis, command));
-        *told.lock().unwrap() = given.to_vec();
-    });
-    let mut rig = Rig::start(config, ring![SimPlain]).unwrap();
-    rig.steps(2);
-    assert_eq!(*answers.lock().unwrap(), [Err(Reason::NoSuchCommand), Ok(())]);
-}
-
-#[test]
-fn without_stated_features_an_axis_has_what_its_driver_has_and_nothing_else() {
-    let mut rig = start(&[Positioning], &[]).unwrap();
-    assert_eq!(outcome(&mut rig, MOVE_TO), Some(Outcome::Applied));
-    assert_eq!(outcome(&mut rig, AxisCommand::Speed { speed: 1.0 }), LACKED);
-}
-
-#[test]
-fn every_axis_can_be_switched_on_and_off_homed_stopped_and_reset_whatever_it_is_used_for() {
-    let mut rig = start(&[Speed], &[used_for(&[Speed])]).unwrap();
-    let always =
-        [AxisCommand::Enable, AxisCommand::Disable, AxisCommand::Home, AxisCommand::Stop, AxisCommand::ResetFault];
-    for command in always {
-        assert_eq!(outcome(&mut rig, command), Some(Outcome::Applied), "{command:?}");
-    }
-}
-
-#[test]
-fn a_move_by_a_distance_is_rejected_on_an_axis_whose_driver_only_moves_to_positions() {
-    let mut rig = start(&[Positioning], &[]).unwrap();
-    assert_eq!(outcome(&mut rig, MOVE_BY), LACKED);
-    assert_eq!(outcome(&mut rig, MOVE_TO), Some(Outcome::Applied));
-}
-
-#[test]
-fn the_description_shows_the_features_an_axis_is_used_for() {
-    let shown = |stated: &[AxisSetup]| {
-        let rig = start(&[Positioning, Speed], stated).unwrap();
+/// Each row is what the driver has, what the machine states and what the axis then offers.
+#[rstest]
+#[case::nothing(&[], None, &[])]
+#[case::what_the_driver_has(&[Positioning, Speed], None, &[Positioning, Speed])]
+#[case::what_the_machine_states(&[Positioning, Speed], Some(&[Speed][..]), &[Speed])]
+#[case::moves_to_positions(&[Positioning], None, &[Positioning])]
+#[case::moves_by_distances(&[RelativePositioning], None, &[RelativePositioning])]
+#[case::torque(&[Positioning, RelativePositioning, Speed, Torque], Some(&[Torque][..]), &[Torque])]
+fn an_axis_accepts_the_commands_of_the_features_it_offers_and_those_that_need_none(
+    #[case] had: &'static [AxisFeature],
+    #[case] stated: Option<&'static [AxisFeature]>,
+    #[case] offered: &[AxisFeature],
+) {
+    let stated: Vec<AxisSetup> = stated.map(used_for).into_iter().collect();
+    let mut rig = start(had, &stated).unwrap();
+    let described = |rig: &Rig, name: &str| {
         let description = &rig.port.description;
-        let axis = description.target(AXIS).unwrap();
-        description.targets[usize::from(axis)].features.clone()
+        description.targets[usize::from(description.target(name).expect("described"))].clone()
     };
-    assert_eq!(shown(&[]), [Positioning, Speed]);
-    assert_eq!(shown(&[used_for(&[Speed])]), [Speed]);
+    assert_eq!(described(&rig, AXIS).features, offered);
+
+    for command in AxisCommand::ONE_OF_EACH {
+        // No axis here is rotary.
+        let command = match command {
+            AxisCommand::MoveTo { .. } => MOVE_TO,
+            other => other,
+        };
+        let is_offered = command.feature().is_none_or(|feature| offered.contains(&feature));
+        let expected = if is_offered { Outcome::Applied } else { Outcome::Rejected(Reason::NoSuchCommand) };
+        assert_eq!(outcome(&mut rig, command), Some(expected), "{command:?}");
+    }
+
+    let moves = offered.iter().any(|feature| [Positioning, RelativePositioning].contains(feature));
+    for part in [MOVE_SPEED, MOVE_ACCELERATION] {
+        assert_eq!(described(&rig, &setting(part)).writable, moves, "{part}");
+        let written = rig.command(&setting(part), Value::Float(Some(5.0)));
+        let expected = if moves { Outcome::Applied } else { Outcome::Rejected(Reason::ReadOnly) };
+        assert_eq!(written, Some(expected), "{part}");
+    }
 }
 
 // -- the speed and the acceleration of an axis's moves --
@@ -264,56 +229,44 @@ fn a_move_is_refused_while_a_setting_holds_none_and_made_once_both_are_written()
     }
 }
 
-#[test]
-fn an_axis_that_accepts_no_moves_has_its_two_settings_read_only() {
-    let mut rig = start(&[Speed], &[]).unwrap();
-    for part in [MOVE_SPEED, MOVE_ACCELERATION] {
-        let description = &rig.port.description;
-        let target = description.target(&setting(part)).expect("named after the axis");
-        assert!(!description.targets[usize::from(target)].writable, "{part}");
-        let written = rig.command(&setting(part), Value::Float(Some(5.0)));
-        assert_eq!(written, Some(Outcome::Rejected(Reason::ReadOnly)), "{part}");
-    }
-}
-
-#[test]
-fn a_number_held_to_a_quantity_of_an_axis_has_the_limits_the_axis_has_for_it() {
+#[rstest]
+#[case::of_one_axis(&[(1, 100)], (1, 100))]
+#[case::of_two_axes(&[(1, 100), (5, 200)], (5, 100))]
+fn a_number_held_to_a_quantity_of_axes_has_the_limits_all_of_them_have_for_it(
+    #[case] axes: &[(i32, i32)],
+    #[case] (lowest, highest): (i32, i32),
+) {
+    const NAME: &str = "WantedSpeed";
     let mut config = Config::new("plain", Duration::from_millis(1));
-    config.device(0, MODEL, Having(&[Positioning]), (), vec![Signal::new(AXIS, ())]);
-    let axis = config.axis(AXIS);
-    let wanted = config.virtual_signal("WantedSpeed", 5).client_writable();
-    config.limit(wanted, Quantity::Value, axis.limits_of(Quantity::Speed));
-    config.limit(axis, Quantity::Speed, Limits::between(1, 100));
-    let mut rig = Rig::start(config, ring![SimPlain]).unwrap();
-    let description = &rig.port.description;
-    let held = &description.targets[usize::from(description.target("WantedSpeed").unwrap())];
-    assert_eq!(held.limits_of(Quantity::Value), Some(Limits::between(1, 100)));
-    let beyond = rig.command("WantedSpeed", Value::Integer(101));
-    assert_eq!(beyond, Some(Outcome::Rejected(Reason::OutOfRange)));
-    assert_eq!(rig.command("WantedSpeed", Value::Integer(100)), Some(Outcome::Applied));
-}
-
-#[test]
-fn a_number_held_to_a_quantity_of_two_axes_has_the_limits_both_have_for_it() {
-    let mut config = Config::new("plain", Duration::from_millis(1));
-    config.device(0, MODEL, Having(&[Positioning]), (), [AXIS, "Second"].map(|axis| Signal::new(axis, ())).into());
-    let wanted = config.virtual_signal("WantedSpeed", 5).client_writable();
-    for (axis, limits) in [(AXIS, Limits::between(1, 100)), ("Second", Limits::between(5, 200))] {
-        let axis = config.axis(axis);
-        config.limit(axis, Quantity::Speed, limits);
+    let names: Vec<String> = (0..axes.len()).map(|axis| format!("{AXIS}{axis}")).collect();
+    let signals = names.iter().map(|name| Signal::new(name, ())).collect();
+    config.device(0, MODEL, Having(&[Positioning]), (), signals);
+    let wanted = config.virtual_signal(NAME, 5).client_writable();
+    for (name, (min, max)) in names.iter().zip(axes) {
+        let axis = config.axis(name);
         config.limit(wanted, Quantity::Value, axis.limits_of(Quantity::Speed));
+        config.limit(axis, Quantity::Speed, Limits::between(*min, *max));
     }
-    let description = described(config).unwrap();
-    let held = &description.targets[usize::from(wanted.id())];
-    assert_eq!(held.limits_of(Quantity::Value), Some(Limits::between(5, 100)));
+    let mut rig = Rig::start(config, ring![SimPlain]).unwrap();
+    let held = &rig.port.description.targets[usize::from(wanted.id())];
+    assert_eq!(held.limits_of(Quantity::Value), Some(Limits::between(lowest, highest)));
+    for (value, expected) in [
+        (lowest - 1, Outcome::Rejected(Reason::OutOfRange)),
+        (lowest, Outcome::Applied),
+        (highest, Outcome::Applied),
+        (highest + 1, Outcome::Rejected(Reason::OutOfRange)),
+    ] {
+        assert_eq!(rig.command(NAME, Value::Integer(value.into())), Some(expected), "{value}");
+    }
 }
 
+/// Only a virtual signal is held to the limits of an axis.
 #[test]
-fn a_devices_signal_held_to_the_limits_of_an_axis_is_a_configuration_problem() {
+fn a_devices_signal_held_to_the_limits_of_an_axis_stops_the_start() {
     let mut config = stating(&[Positioning], &[], &HIGHEST);
     let axis = config.axis(AXIS);
     config.limit(axis, Quantity::Position, axis.limits_of(Quantity::Speed));
-    assert!(matches!(described(config), Err(StartError::Config(problems)) if problems.len() == 1));
+    assert!(matches!(check(config), Err(StartError::Config(problems)) if problems.len() == 1));
 }
 
 #[test]
@@ -326,15 +279,4 @@ fn limits_stated_for_a_setting_of_an_axis_narrow_those_of_the_axis() {
     assert_eq!(rig.reading(&setting(MOVE_SPEED)).value, Value::Float(Some(50.0)));
     let beyond = rig.command(&setting(MOVE_SPEED), Value::Float(Some(51.0)));
     assert_eq!(beyond, Some(Outcome::Rejected(Reason::OutOfRange)));
-}
-
-#[test]
-fn a_function_reads_the_move_settings_of_an_axis_that_accepts_no_moves() {
-    let mut config = stating(&[Speed], &[], &HIGHEST);
-    let speed = config.float_output(&setting(MOVE_SPEED));
-    let seen = config.virtual_signal("SpeedSeen", -1.0).read_only();
-    config.on_cycle("Reads", move |io| io.set(seen, io.read(speed)).unwrap());
-    let mut rig = Rig::start(config, ring![SimPlain]).unwrap();
-    rig.step();
-    assert_eq!(rig.reading("SpeedSeen").value, Value::Float(Some(0.0)));
 }

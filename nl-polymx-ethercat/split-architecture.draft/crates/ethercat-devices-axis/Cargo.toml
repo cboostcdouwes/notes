@@ -30,13 +30,5 @@ proptest.workspace = true
 rstest = { version = "0.29.1", default-features = false }
 
 [[test]]
-name = "ix7nh"
-required-features = ["machine-file"]
-
-[[test]]
-name = "ecomodul"
-required-features = ["machine-file"]
-
-[[test]]
 name = "every_drive"
 required-features = ["machine-file"]

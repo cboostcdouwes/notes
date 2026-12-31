@@ -30,6 +30,7 @@ use polymx_interface_0_0_5::{LIGHTS, SLED, at_stop, distance};
 use polymx_machine::{
     MACHINE_FILE_OF_THE_FIRST_STEP, add_function_blocks, families, second_light_higher_by, services_of_0_0_5,
 };
+use rstest::rstest;
 use std::collections::BTreeSet;
 use std::future::Future;
 use std::net::TcpListener;
@@ -308,20 +309,24 @@ async fn the_log_names_the_session_that_gave_a_command_and_every_call_that_is_re
     assert_eq!(clients.len(), 1);
 }
 
+/// What the request carries of the client's version and session.
+#[rstest]
+#[case::without_a_session(|request, _: &Session| Request::new(request))]
+#[case::from_a_client_of_another_version(|request, session: &Session| {
+    let mut request = session.request(request);
+    request.metadata_mut().insert("x-api-semver", "0.0.4".parse().unwrap());
+    request
+})]
+#[case::in_a_session_of_another_run_of_the_server(|request, session: &Session| {
+    Session { boot_id: "another run".to_owned(), ..session.clone() }.request(request)
+})]
 #[tokio::test(flavor = "multi_thread")]
-async fn a_command_without_a_session_is_refused_and_switches_nothing() {
-    let served = served().await;
-    let request = io::SetOutputRequest { output: io::Output::Green.into(), state: true };
-    assert_eq!(code(served.io().set_output(request).await), Code::FailedPrecondition);
-    assert_eq!(served.reads("Green"), Value::Boolean(false));
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn a_command_from_a_client_of_another_version_is_refused() {
+async fn a_command_a_client_may_not_give_is_refused_and_switches_nothing(
+    #[case] asked: fn(io::SetOutputRequest, &Session) -> Request<io::SetOutputRequest>,
+) {
     let served = served().await;
     let session = Session::quiet(&served).await;
-    let mut request = session.request(io::SetOutputRequest { output: io::Output::Green.into(), state: true });
-    request.metadata_mut().insert("x-api-semver", "0.0.4".parse().unwrap());
+    let request = asked(io::SetOutputRequest { output: io::Output::Green.into(), state: true }, &session);
     assert_eq!(code(served.io().set_output(request).await), Code::FailedPrecondition);
     assert_eq!(served.reads("Green"), Value::Boolean(false));
 }
@@ -405,15 +410,16 @@ async fn every_session_ends_when_control_is_lost_and_a_new_one_commands_once_it_
     assert!(owned(&on).contains(&served.place("SledVacuum")));
 }
 
+#[rstest]
+#[case::a_position_no_ring_has(u32::from(u16::MAX) + 1, 0)]
+#[case::a_channel_no_terminal_has(0, 32)]
 #[tokio::test(flavor = "multi_thread")]
-async fn a_heartbeat_that_names_an_output_no_device_can_have_is_refused() {
+async fn a_heartbeat_that_names_an_output_no_device_can_have_is_refused(#[case] device: u32, #[case] channel: u32) {
     let served = served().await;
     let session = Session::kept(&served).await;
-    for (device, channel) in [(u32::from(u16::MAX) + 1, 0), (0, 32)] {
-        let holding = vec![bus::OwnedOutput { device, channel }];
-        let answer = served.bus().heartbeat(session.request(bus::HeartbeatRequest { holding })).await;
-        assert_eq!(code(answer), Code::InvalidArgument);
-    }
+    let holding = vec![bus::OwnedOutput { device, channel }];
+    let answer = served.bus().heartbeat(session.request(bus::HeartbeatRequest { holding })).await;
+    assert_eq!(code(answer), Code::InvalidArgument);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -527,23 +533,30 @@ async fn the_signals_described_are_those_a_terminal_carries_with_their_kind_and_
     assert_eq!(of("SledVacuum").interlocked_with, ["SledRelease"]);
 }
 
+const ON: Option<SignalLevel> = Some(SignalLevel::State(true));
+
+#[rstest]
+#[case::a_signal_the_machine_lacks("NoSuchSignal", ON, Code::NotFound)]
+#[case::an_axis_which_is_no_signal_of_0_0_5(SLED, ON, Code::NotFound)]
+#[case::an_input("Start", ON, Code::InvalidArgument)]
+#[case::a_level_as_a_brightness("Green", Some(SignalLevel::PerMille(500)), Code::InvalidArgument)]
+#[case::no_value("Green", None, Code::InvalidArgument)]
+#[case::a_brightness_as_a_level("VisionLightTop", ON, Code::InvalidArgument)]
 #[tokio::test(flavor = "multi_thread")]
-async fn a_signal_is_refused_by_name_where_it_is_not_there_or_does_not_accept_the_value() {
+async fn a_signal_is_refused_by_name_where_it_is_not_there_or_does_not_accept_the_value(
+    #[case] name: &str,
+    #[case] value: Option<SignalLevel>,
+    #[case] refused: Code,
+) {
     let served = served().await;
     let session = Session::kept(&served).await;
-    let (on, half) = (Some(SignalLevel::State(true)), Some(SignalLevel::PerMille(500)));
-    for (name, value, refused) in [
-        ("NoSuchSignal", on, Code::NotFound),
-        ("Start", on, Code::InvalidArgument),
-        ("Green", half, Code::InvalidArgument),
-        ("Green", None, Code::InvalidArgument),
-        ("VisionLightTop", on, Code::InvalidArgument),
-        // An axis is no signal of 0.0.5.
-        (SLED, on, Code::NotFound),
-    ] {
-        let set = signal::Value { name: name.to_owned(), value };
-        assert_eq!(code(served.signal().set(session.request(set)).await), refused, "{name} {value:?}");
-    }
+    let set = signal::Value { name: name.to_owned(), value };
+    assert_eq!(code(served.signal().set(session.request(set)).await), refused);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_output_is_not_followed_by_name() {
+    let served = served().await;
     let watched = served.signal().watch(signal::Selector { name: "Green".to_owned() }).await;
     assert_eq!(watched.err().unwrap().code(), Code::Unimplemented);
 }
@@ -965,33 +978,20 @@ fn sections(of: diagnostics::Snapshot) -> Vec<(String, diagnostics::Status)> {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn every_device_of_the_ring_is_listed_and_the_sleds_drive_has_its_objects_to_read() {
+async fn every_device_of_the_simulated_ring_is_listed_with_what_it_can_do_and_the_sections_it_has() {
     let served = served().await;
     let devices = served.diagnostics().list_devices(diagnostics::Empty {}).await.unwrap().into_inner().devices;
     assert_eq!(devices.len(), served.file.devices.len());
-    let drive = &devices[usize::from(device_of(&served.file, SLED))];
-    assert_eq!(drive.capabilities, ["axis_motion"]);
+    let [drive, master] = [SLED, &distance(0)].map(|signal| u32::from(device_of(&served.file, signal)));
     for device in &devices {
-        let has_objects = device.sections.iter().any(|section| section.starts_with("cia402."));
-        assert_eq!(has_objects, device.position == drive.position, "{}", device.name);
-        assert!(device.sections.iter().any(|section| section == "ethercat.al"), "{}", device.name);
+        assert!(device.simulated, "{}", device.name);
+        let can = |what: &str| device.capabilities.iter().any(|has| has == what);
+        let has = |what: &str| device.sections.iter().any(|section| section.starts_with(what));
+        assert_eq!(can("distance_measurement"), device.position == master, "{}", device.name);
+        assert_eq!(has("cia402."), device.position == drive, "{}", device.name);
+        assert!(has("ethercat.al"), "{}", device.name);
     }
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn only_the_device_the_distance_sensors_are_on_is_listed_as_measuring_a_distance() {
-    let served = served().await;
-    let devices = served.diagnostics().list_devices(diagnostics::Empty {}).await.unwrap().into_inner().devices;
-    let measures = |device: &&diagnostics::Device| device.capabilities.iter().any(|has| has == "distance_measurement");
-    let measuring: Vec<u32> = devices.iter().filter(measures).map(|device| device.position).collect();
-    assert_eq!(measuring, [u32::from(device_of(&served.file, &distance(0)))]);
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn the_devices_of_a_simulated_ring_are_listed_as_simulated() {
-    let served = served().await;
-    let devices = served.diagnostics().list_devices(diagnostics::Empty {}).await.unwrap().into_inner().devices;
-    assert!(devices.iter().all(|device| device.simulated));
+    assert_eq!(devices[drive as usize].capabilities, ["axis_motion"]);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -1044,16 +1044,25 @@ async fn a_read_that_takes_too_long_is_given_up_and_one_during_another_is_refuse
     assert_eq!(code(served.diagnostics().read(request(50)).await), Code::DeadlineExceeded);
 }
 
+/// The most sections and milliseconds a request can ask for.
+const MOST_SECTIONS: usize = 28;
+const LONGEST_TIMEOUT_MS: u32 = 1000;
+
+#[rstest]
+#[case::a_device_the_ring_lacks(99, vec![], 0, Code::NotFound)]
+#[case::a_longer_timeout(0, vec![], LONGEST_TIMEOUT_MS + 1, Code::InvalidArgument)]
+#[case::a_section_without_a_name(0, vec![String::new()], 0, Code::InvalidArgument)]
+#[case::more_sections(0, vec!["ethercat.al".to_owned(); MOST_SECTIONS + 1], 0, Code::InvalidArgument)]
 #[tokio::test(flavor = "multi_thread")]
-async fn a_read_of_no_device_or_beyond_the_requests_bounds_is_refused() {
+async fn a_read_of_no_device_or_beyond_the_requests_bounds_is_refused(
+    #[case] device: u32,
+    #[case] sections: Vec<String>,
+    #[case] timeout_ms: u32,
+    #[case] refused: Code,
+) {
     let served = served().await;
-    let read = async |device: u32, sections: Vec<String>, timeout_ms: u32| {
-        code(served.diagnostics().read(diagnostics::ReadRequest { device, sections, timeout_ms }).await)
-    };
-    assert_eq!(read(99, vec![], 0).await, Code::NotFound);
-    assert_eq!(read(0, vec![], 1001).await, Code::InvalidArgument);
-    assert_eq!(read(0, vec![String::new()], 0).await, Code::InvalidArgument);
-    assert_eq!(read(0, vec!["ethercat.al".to_owned(); 29], 0).await, Code::InvalidArgument);
+    let read = diagnostics::ReadRequest { device, sections, timeout_ms };
+    assert_eq!(code(served.diagnostics().read(read).await), refused);
 }
 
 #[tokio::test(flavor = "multi_thread")]

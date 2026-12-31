@@ -9,6 +9,7 @@ use ethercat_realtime::{
     SdoRefused, SetUpStep, Signal, SimBus, SimDevice, start,
 };
 use ethercat_testkit::{CountingAllocator, Rig, ring, wait_until_in_control};
+use proptest::prelude::*;
 use std::time::{Duration, Instant};
 
 #[global_allocator]
@@ -158,68 +159,78 @@ fn stored(rig: &Rig) -> i16 {
     rig.sim.with_device::<SimAsker, _>(0, |device| device.stored)
 }
 
-#[test]
-fn a_device_reads_an_object_of_its_own_and_gets_the_answer_in_a_later_period() {
-    let mut rig = started(1234);
-    rig.send("Read", Value::Integer(0));
-    rig.step();
-    assert_eq!(rig.reading("Value").value, Value::Integer(0));
-    let asked_in = rig.state.as_ref().unwrap().period;
-    rig.step();
-    assert_eq!(rig.reading("Value").value, Value::Integer(1234));
-    assert_eq!(rig.reading("Value").fresh_at, Some(asked_in + 1));
+/// What the device asks for.
+#[derive(Debug, Clone, Copy)]
+enum Asks {
+    /// The object of this index.
+    Read(u16),
+    Write(i16),
+    WriteTooMuch,
 }
 
-#[test]
-fn a_device_writes_an_object_of_its_own() {
-    let mut rig = started(0);
-    rig.send("Write", Value::Integer(77));
-    rig.steps(2);
-    assert_eq!(stored(&rig), 77);
-    assert_eq!(rig.reading("Written").value, Value::Boolean(true));
+fn asks() -> impl Strategy<Value = Asks> {
+    prop_oneof![
+        3 => prop::sample::select(vec![STORED, MISSING, LONG]).prop_map(Asks::Read),
+        3 => (0..i16::MAX).prop_map(Asks::Write),
+        1 => Just(Asks::WriteTooMuch),
+    ]
 }
 
-#[test]
-fn a_transfer_asked_for_before_the_last_ones_answer_is_not_taken() {
-    let mut rig = started(5);
-    rig.send("Read", Value::Integer(0));
-    let second = rig.send("Write", Value::Integer(9));
-    rig.steps(2);
-    assert_eq!(rig.outcome(second), Some(Outcome::Rejected(refused(SdoRefused::Pending))));
-    assert_eq!(stored(&rig), 5);
-}
-
-#[test]
-fn after_an_answer_the_device_can_ask_again() {
-    let mut rig = started(5);
-    rig.send("Read", Value::Integer(0));
-    rig.steps(2);
-    assert_eq!(rig.command("Write", Value::Integer(9)), Some(Outcome::Applied));
-    rig.step();
-    assert_eq!(stored(&rig), 9);
-}
-
-#[test]
-fn an_object_the_device_lacks_answers_with_its_abort_code() {
-    let mut rig = started(0);
-    rig.send("Read", Value::Integer((MISSING - STORED).into()));
-    rig.steps(2);
-    assert_eq!(rig.reading("Error").value, Value::Integer(ABORT_NO_OBJECT.into()));
-}
-
-#[test]
-fn an_object_longer_than_a_transfer_carries_answers_as_too_long() {
-    let mut rig = started(0);
-    rig.send("Read", Value::Integer((LONG - STORED).into()));
-    rig.steps(2);
-    assert_eq!(rig.reading("Error").value, Value::Integer(TOO_LONG));
-}
-
-#[test]
-fn more_bytes_than_a_transfer_carries_are_not_taken() {
-    let mut rig = started(3);
-    assert_eq!(rig.command("Flood", Value::Boolean(true)), Some(Outcome::Rejected(refused(SdoRefused::TooLong))));
-    assert_eq!(rig.command("Write", Value::Integer(4)), Some(Outcome::Applied));
+proptest! {
+    /// Per period what the device asks for.
+    #[test]
+    fn a_device_has_one_transfer_at_a_time_and_gets_its_answer_in_the_next_period(
+        history in prop::collection::vec(prop::collection::vec(asks(), 0..3), 1..30)
+    ) {
+        let mut rig = started(5);
+        let mut held = 5;
+        // Of the readings: the value, the error, whether something was written.
+        let mut shown = [Value::Integer(0), Value::Integer(0), Value::Boolean(false)];
+        for asked in history {
+            let mut accepted = None;
+            let mut answers = Vec::new();
+            for asks in asked {
+                let id = match asks {
+                    Asks::Read(index) => rig.send("Read", Value::Integer((index - STORED).into())),
+                    Asks::Write(number) => rig.send("Write", Value::Integer(number.into())),
+                    Asks::WriteTooMuch => rig.send("Flood", Value::Boolean(true)),
+                };
+                let refusal = match (accepted, asks) {
+                    (Some(_), _) => Some(SdoRefused::Pending),
+                    (None, Asks::WriteTooMuch) => Some(SdoRefused::TooLong),
+                    (None, _) => None,
+                };
+                accepted = accepted.or(Some(asks).filter(|_| refusal.is_none()));
+                answers.push((id, refusal));
+            }
+            rig.step();
+            prop_assert_eq!(["Value", "Error", "Written"].map(|name| rig.reading(name).value), shown, "too early");
+            rig.step();
+            for (id, refusal) in answers {
+                let expected = refusal.map_or(Outcome::Applied, |refusal| Outcome::Rejected(refused(refusal)));
+                prop_assert_eq!(rig.outcome(id), Some(expected));
+            }
+            match accepted {
+                Some(Asks::Read(STORED)) => shown[0] = Value::Integer(held.into()),
+                Some(Asks::Read(LONG)) => shown[1] = Value::Integer(TOO_LONG),
+                Some(Asks::Read(_)) => shown[1] = Value::Integer(ABORT_NO_OBJECT.into()),
+                Some(Asks::Write(number)) => (held, shown[2]) = (number, Value::Boolean(true)),
+                Some(Asks::WriteTooMuch) | None => {}
+            }
+            prop_assert_eq!(["Value", "Error", "Written"].map(|name| rig.reading(name).value), shown);
+            let answered = match accepted {
+                Some(Asks::Read(STORED)) => Some("Value"),
+                Some(Asks::Read(_)) => Some("Error"),
+                Some(_) => Some("Written"),
+                None => None,
+            };
+            let period = rig.state.as_ref().map(|state| state.period);
+            if let Some(answered) = answered {
+                prop_assert_eq!(rig.reading(answered).fresh_at, period, "an answer is as fresh as an exchange");
+            }
+            prop_assert_eq!(stored(&rig), held);
+        }
+    }
 }
 
 #[test]

@@ -295,7 +295,7 @@ pub mod axis_rules {
     pub fn moves_sent_at_any_time_during_a_move(homed: &dyn Fn() -> Rig, axis: &MovedAxis) {
         let a_move = (0usize..80, axis.positions.clone(), axis.speeds.clone());
         let moves = prop::collection::vec(a_move, 1..=4);
-        let config = Config { cases: SEQUENCES, failure_persistence: None, ..Config::default() };
+        let config = Config { cases: SEQUENCES, ..Config::default() };
         let held = TestRunner::new(config).run(&moves, |moves| {
             let mut rig = homed();
             sequence_holds(&mut rig, axis, &moves)

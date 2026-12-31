@@ -470,17 +470,17 @@ mod tests {
     use super::run_at_priority;
     use super::{MailboxError, group_index, mailbox_error};
     use ethercrab::error::{Error, MailboxError as OfTheMailbox, TimeoutError};
+    use rstest::rstest;
 
-    #[test]
-    fn a_declared_device_s_group_index_counts_the_declared_devices_before_it() {
-        let declared = [3, 8];
-        assert_eq!(group_index(&declared, 3), Some(0));
-        assert_eq!(group_index(&declared, 8), Some(1));
-    }
-
-    #[test]
-    fn an_undeclared_device_has_no_group_index() {
-        assert_eq!(group_index(&[3, 8], 5), None);
+    #[rstest]
+    #[case::first(3, Some(0))]
+    #[case::second(8, Some(1))]
+    #[case::undeclared(5, None)]
+    fn a_devices_group_index_counts_the_declared_devices_before_it(
+        #[case] position: u16,
+        #[case] index: Option<usize>,
+    ) {
+        assert_eq!(group_index(&[3, 8], position), index);
     }
 
     #[test]

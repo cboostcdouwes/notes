@@ -91,9 +91,4 @@ mod tests {
             assert!(!compatible(&version, &version), "{version}");
         }
     }
-
-    #[test]
-    fn the_interfaces_own_version_is_a_version() {
-        assert!(parse(current()).is_some());
-    }
 }

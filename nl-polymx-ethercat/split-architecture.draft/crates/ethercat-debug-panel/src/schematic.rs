@@ -125,17 +125,17 @@ impl Schematic {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn refused(svg: &str) -> Refused {
-        Schematic::read(svg).expect_err("the file is refused")
-    }
+    use rstest::rstest;
 
     #[test]
     fn a_plain_drawing_is_taken_as_it_is() {
         let svg = r##"<?xml version="1.0"?><!-- a rail --><svg xmlns="http://www.w3.org/2000/svg">
             <defs><g id="lamp"><circle r="4"/></g></defs>
             <use href="#lamp" data-target="Green"/><text data-target="A.position">a > b</text></svg>"##;
-        assert_eq!(Schematic::read(svg).unwrap().svg(), svg);
+        let with_an_image = r#"<svg><image href="data:image/png;base64,AAAA"/></svg>"#;
+        for drawing in [svg, with_an_image] {
+            assert_eq!(Schematic::read(drawing).unwrap().svg(), drawing);
+        }
     }
 
     #[test]
@@ -163,58 +163,53 @@ mod tests {
         assert_eq!(read.targets(), ["Lamp"]);
     }
 
-    #[test]
-    fn a_file_whose_first_element_is_not_a_drawing_is_refused() {
-        assert_eq!(refused("<html><svg/></html>"), Refused::NotADrawing);
-        assert!(matches!(refused("no drawing at all"), Refused::NotXml(_)));
+    fn element(name: &str) -> Refused {
+        Refused::Element(name.to_owned())
+    }
+
+    fn event(attribute: &str) -> Refused {
+        Refused::EventAttribute(attribute.to_owned())
+    }
+
+    fn outside(reference: &str) -> Refused {
+        Refused::OutsideReference(reference.to_owned())
+    }
+
+    #[rstest]
+    #[case::another_first_element("<html><svg/></html>", Refused::NotADrawing)]
+    #[case::a_script("<svg><script>alert(1)</script></svg>", element("script"))]
+    #[case::a_script_in_capitals("<svg><SCRIPT/></svg>", element("script"))]
+    #[case::a_script_with_a_prefix(
+        "<svg><s:script xmlns:s='http://www.w3.org/2000/svg' href='#a'/></svg>",
+        element("script")
+    )]
+    #[case::html_inside("<svg><foreignObject/></svg>", element("foreignobject"))]
+    #[case::another_document("<svg><iframe/></svg>", element("iframe"))]
+    #[case::an_embedded_file("<svg><embed/></svg>", element("embed"))]
+    #[case::an_object("<svg><object/></svg>", element("object"))]
+    #[case::an_event_attribute(r#"<svg><rect width="1" OnClick="x()"/></svg>"#, event("OnClick"))]
+    #[case::an_event_attribute_of_the_drawing("<svg onload='x()'/>", event("onload"))]
+    #[case::an_event_attribute_behind_a_bracket(
+        r#"<svg><text data-note="a > b" onclick="x()"/></svg>"#,
+        event("onclick")
+    )]
+    #[case::a_script_as_a_reference(r#"<svg><a href="javascript:alert(1)"/></svg>"#, outside("javascript:alert(1)"))]
+    #[case::another_page_as_a_reference(r#"<svg><a href="data:text/html,x"/></svg>"#, outside("data:text/html,x"))]
+    #[case::a_reference_to_a_file(r#"<svg><use href=" other.svg"/></svg>"#, outside(" other.svg"))]
+    #[case::a_reference_with_a_prefix(
+        r#"<svg xmlns:x="http://www.w3.org/1999/xlink"><a x:href="https://example.org/a.svg#b"/></svg>"#,
+        outside("https://example.org/a.svg#b")
+    )]
+    #[case::a_source_elsewhere(r#"<svg><image src="//example.org/a"/></svg>"#, outside("//example.org/a"))]
+    #[case::an_entity(r#"<!DOCTYPE svg [ <!ENTITY x "<script/>"> ]><svg>&x;</svg>"#, Refused::Declaration)]
+    fn a_file_that_could_run_script_or_bring_in_another_is_refused(#[case] svg: &str, #[case] why: Refused) {
+        assert_eq!(Schematic::read(svg), Err(why));
     }
 
     #[test]
-    fn a_drawing_with_a_script_element_is_refused_whatever_its_case_or_prefix() {
-        for script in
-            ["<script>alert(1)</script>", "<SCRIPT/>", "<s:script xmlns:s='http://www.w3.org/2000/svg' href='#a'/>"]
-        {
-            let svg = format!("<svg>{script}</svg>");
-            assert_eq!(refused(&svg), Refused::Element("script".into()), "{script}");
+    fn a_file_that_is_not_well_formed_is_refused() {
+        for text in ["no drawing at all", "<svg><rect width='1"] {
+            assert!(matches!(Schematic::read(text), Err(Refused::NotXml(_))), "{text}");
         }
-    }
-
-    #[test]
-    fn a_drawing_that_brings_in_another_document_is_refused() {
-        assert_eq!(refused("<svg><foreignObject/></svg>"), Refused::Element("foreignobject".into()));
-        assert_eq!(refused("<svg><iframe/></svg>"), Refused::Element("iframe".into()));
-    }
-
-    #[test]
-    fn a_drawing_with_an_event_attribute_is_refused() {
-        let svg = r#"<svg><rect width="1" OnClick="alert(1)"/></svg>"#;
-        assert_eq!(refused(svg), Refused::EventAttribute("OnClick".into()));
-        assert_eq!(refused("<svg onload='x()'/>"), Refused::EventAttribute("onload".into()));
-    }
-
-    #[test]
-    fn a_reference_to_something_outside_the_file_is_refused() {
-        for outside in ["javascript:alert(1)", "https://example.org/a.svg#b", " other.svg"] {
-            let svg = format!(r#"<svg xmlns:xlink="http://www.w3.org/1999/xlink"><a xlink:href="{outside}"/></svg>"#);
-            assert_eq!(refused(&svg), Refused::OutsideReference(outside.into()), "{outside}");
-        }
-        assert!(Schematic::read(r#"<svg><image href="data:image/png;base64,AAAA"/></svg>"#).is_ok());
-    }
-
-    #[test]
-    fn a_document_type_or_an_entity_declaration_is_refused() {
-        let hidden = r#"<!DOCTYPE svg [ <!ENTITY x "<script/>"> ]><svg>&x;</svg>"#;
-        assert_eq!(refused(hidden), Refused::Declaration);
-    }
-
-    #[test]
-    fn a_closing_bracket_inside_a_quoted_value_does_not_end_its_tag() {
-        let svg = r#"<svg><text data-note="a > b" onclick="x()">t</text></svg>"#;
-        assert_eq!(refused(svg), Refused::EventAttribute("onclick".into()));
-    }
-
-    #[test]
-    fn a_tag_that_does_not_end_is_refused() {
-        assert!(matches!(refused("<svg><rect width='1"), Refused::NotXml(_)));
     }
 }

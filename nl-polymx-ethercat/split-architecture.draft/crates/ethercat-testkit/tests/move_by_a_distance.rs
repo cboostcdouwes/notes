@@ -7,7 +7,7 @@ use ethercat_port::axis_part::{MOVE_ACCELERATION, MOVE_SPEED};
 use ethercat_port::{AxisCommand, AxisFeature, AxisRefusal, AxisState, Limits, Outcome, Quantity, Reason, Value};
 use ethercat_realtime::{
     ABORT_NO_OBJECT, AxisReading, AxisTargetSetup, Binder, Capabilities, Config, Device, DeviceIo, Factory, Identity,
-    Local, MoveRates, Refusal, Scale, Signal, SimDevice,
+    Local, MoveRates, Scale, Signal, SimDevice,
 };
 use ethercat_testkit::{Rig, ring};
 use std::num::NonZeroI32;
@@ -24,16 +24,13 @@ type Accepted = Arc<Mutex<Option<(AxisCommand, Option<MoveRates>)>>>;
 /// `stands_at`, in the drive's units, whatever it is commanded.
 #[derive(Clone)]
 struct MovingByItself {
-    features: &'static [AxisFeature],
     stands_at: i32,
     accepted: Accepted,
 }
 
-const BOTH_MOVES: &[AxisFeature] = &[AxisFeature::Positioning, AxisFeature::RelativePositioning];
-
 impl MovingByItself {
     fn standing_at(stands_at: i32) -> MovingByItself {
-        MovingByItself { features: BOTH_MOVES, stands_at, accepted: Accepted::default() }
+        MovingByItself { stands_at, accepted: Accepted::default() }
     }
 }
 
@@ -59,7 +56,7 @@ const THE_AXIS: Local = 0;
 impl Device for MovingByItself {
     fn configure_axis(&mut self, _axis: Local, _setup: &AxisTargetSetup) -> Result<Capabilities, String> {
         let mut capabilities = Capabilities::default();
-        capabilities.features = self.features;
+        capabilities.features = &[AxisFeature::Positioning, AxisFeature::RelativePositioning];
         Ok(capabilities)
     }
 
@@ -164,26 +161,6 @@ fn the_move_is_made_with_the_axis_two_settings_and_refused_while_one_holds_none(
 }
 
 #[test]
-fn the_move_ends_that_far_from_where_the_last_move_ends_and_from_where_the_axis_stands_after_a_stop() {
-    const STANDS_AT: i32 = 4;
-    let mut rig = started(with(&MovingByItself::standing_at(STANDS_AT)));
-    let ends_at = |rig: &mut Rig| {
-        rig.step();
-        rig.axis(AXIS).target
-    };
-    assert_eq!(outcome(&mut rig, by(3)), Some(Outcome::Applied));
-    assert_eq!(ends_at(&mut rig), Some(STANDS_AT + 3));
-    // The axis has not moved: the next distance counts from the end, not from where it stands.
-    assert_eq!(outcome(&mut rig, by(2)), Some(Outcome::Applied));
-    assert_eq!(ends_at(&mut rig), Some(STANDS_AT + 3 + 2));
-
-    assert_eq!(outcome(&mut rig, AxisCommand::Stop), Some(Outcome::Applied));
-    assert_eq!(ends_at(&mut rig), None);
-    assert_eq!(outcome(&mut rig, by(2)), Some(Outcome::Applied));
-    assert_eq!(ends_at(&mut rig), Some(STANDS_AT + 2));
-}
-
-#[test]
 fn a_move_that_ends_outside_the_axis_positions_is_rejected_and_does_not_reach_the_driver() {
     const STANDS_AT: i32 = 4;
     let travel = Limits::between(0, 12);
@@ -203,40 +180,4 @@ fn a_move_that_ends_outside_the_axis_positions_is_rejected_and_does_not_reach_th
     assert_eq!(outcome(&mut rig, by(1)), OUT_OF_RANGE);
     assert_eq!(outcome(&mut rig, by(i32::MAX)), OUT_OF_RANGE);
     assert_eq!(driver.accepted.lock().unwrap().map(|(command, _)| command), Some(by(left)));
-}
-
-#[test]
-fn a_guard_sees_where_the_move_ends_and_the_axis_accepts_what_the_guard_lets_through() {
-    const STANDS_AT: i32 = 4;
-    const REACH: i32 = 9;
-    let driver = MovingByItself::standing_at(STANDS_AT);
-    let mut config = with(&driver);
-    let axis = config.axis(AXIS);
-    config.on_command("Reach", move |io, command| {
-        let Value::AxisCommand(sent) = command.value else {
-            return Ok(());
-        };
-        match io.move_end(axis, sent) {
-            Some(end) if end > REACH.into() => Err(Refusal("beyond the reach")),
-            _ => Ok(()),
-        }
-    });
-    let mut rig = started(config);
-    let beyond = outcome(&mut rig, by(REACH - STANDS_AT + 1));
-    assert!(matches!(beyond, Some(Outcome::Rejected(Reason::Refused { .. }))), "{beyond:?}");
-    assert_eq!(outcome(&mut rig, by(REACH - STANDS_AT)), Some(Outcome::Applied));
-    assert_eq!(driver.accepted.lock().unwrap().map(|(command, _)| command), Some(by(REACH - STANDS_AT)));
-}
-
-#[test]
-fn an_axis_that_accepts_no_other_move_than_by_a_distance_has_its_two_settings_to_write() {
-    let only = MovingByItself { features: &[AxisFeature::RelativePositioning], ..MovingByItself::standing_at(0) };
-    let mut rig = started(with(&only));
-    for part in [MOVE_SPEED, MOVE_ACCELERATION] {
-        let setting = format!("{AXIS}.{part}");
-        assert_eq!(rig.command(&setting, Value::Float(Some(5.0))), Some(Outcome::Applied), "{part}");
-    }
-    let to = AxisCommand::MoveTo { position: 1.0, direction: None };
-    assert_eq!(outcome(&mut rig, to), Some(Outcome::Rejected(Reason::NoSuchCommand)));
-    assert_eq!(outcome(&mut rig, by(1)), Some(Outcome::Applied));
 }

@@ -5,32 +5,36 @@
 mod common;
 
 use common::{CLAMP, EL2008, Rig, families};
-use ethercat_machine_file::Machine;
+use ethercat_machine_file::{Machine, StatedClientLimits};
 use ethercat_realtime::{RealtimeConfig, check};
+use rstest::rstest;
 use std::time::Duration;
 
 fn clamp_with(tables: &str) -> String {
     format!("{CLAMP}\n{tables}")
 }
 
-#[test]
-fn a_queue_size_the_file_states_replaces_the_given_one_and_the_others_stay() {
-    let machine = Machine::parse(&clamp_with("[realtime]\nmax_commands_per_period = 40\n")).unwrap();
-    let given = RealtimeConfig { priority: Some(7), ..RealtimeConfig::default() };
-    let realtime = machine.realtime(given.clone());
-    assert_eq!(realtime.max_commands_per_period, 40);
-    assert_eq!(realtime.max_unprocessed_periods, given.max_unprocessed_periods);
-    assert_eq!(realtime.mailbox_requests, given.mailbox_requests);
-    assert_eq!(realtime.priority, given.priority);
+#[rstest]
+#[case::none("", |_: &mut RealtimeConfig| ())]
+#[case::commands("max_commands_per_period = 40", |of: &mut RealtimeConfig| of.max_commands_per_period = 40)]
+#[case::periods("max_unprocessed_periods = 40", |of: &mut RealtimeConfig| of.max_unprocessed_periods = 40)]
+#[case::requests("mailbox_requests = 40", |of: &mut RealtimeConfig| of.mailbox_requests = 40)]
+fn a_queue_size_the_file_states_replaces_the_given_one_and_everything_else_stays(
+    #[case] stated: &str,
+    #[case] replaces: fn(&mut RealtimeConfig),
+) {
+    let mut given = RealtimeConfig { priority: Some(7), ..RealtimeConfig::default() };
+    let realtime = Machine::parse(&clamp_with(&format!("[realtime]\n{stated}"))).unwrap().realtime(given.clone());
+    replaces(&mut given);
+    assert_eq!(format!("{realtime:?}"), format!("{given:?}"));
 }
 
-#[test]
-fn a_file_without_the_two_tables_states_no_size_and_no_limit() {
-    let machine = Machine::parse(CLAMP).unwrap();
-    let given = RealtimeConfig::default();
-    let realtime = machine.realtime(given.clone());
-    assert_eq!(realtime.max_commands_per_period, given.max_commands_per_period);
-    assert_eq!((machine.client_limits.unread, machine.client_limits.queue_wait_ms), (None, None));
+#[rstest]
+#[case::none("", StatedClientLimits::default())]
+#[case::unread("unread = 40", StatedClientLimits { unread: Some(40), ..Default::default() })]
+#[case::wait("queue_wait_ms = 250", StatedClientLimits { queue_wait_ms: Some(250), ..Default::default() })]
+fn the_clients_limits_are_those_the_file_states(#[case] stated: &str, #[case] limits: StatedClientLimits) {
+    assert_eq!(Machine::parse(&clamp_with(&format!("[clients]\n{stated}"))).unwrap().client_limits, limits);
 }
 
 #[test]
@@ -47,13 +51,6 @@ fn the_time_after_which_control_is_lost_is_the_files_where_it_states_one() {
     assert!(in_control_after_a_stall(CLAMP));
     let stating = format!("[realtime]\ncontrol_lost_after_ms = {}\n", stated.as_millis());
     assert!(!in_control_after_a_stall(&clamp_with(&stating)));
-}
-
-#[test]
-fn the_clients_limits_are_read_where_the_file_states_them() {
-    let machine = Machine::parse(&clamp_with("[clients]\nqueue_wait_ms = 250\n")).unwrap();
-    assert_eq!(machine.client_limits.queue_wait_ms, Some(250));
-    assert_eq!(machine.client_limits.unread, None);
 }
 
 #[test]

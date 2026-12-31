@@ -36,3 +36,4 @@ nix = { version = "0.31", default-features = false, features = ["mman", "sched"]
 
 [dev-dependencies]
 proptest.workspace = true
+rstest = { version = "0.29.1", default-features = false }

@@ -127,176 +127,118 @@ impl AxisScale {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use proptest::prelude::*;
-    use std::num::NonZeroI32;
+    use rstest::rstest;
 
-    fn per_unit(device: i32) -> Scale {
-        Scale::new(NonZeroI32::new(device).unwrap(), "mm")
+    /// An axis whose drive counts so many units to the millimetre.
+    fn counting(device_per_unit: i32) -> AxisScale {
+        AxisScale::counting(Scale::new(NonZeroI32::new(device_per_unit).unwrap(), "mm"))
     }
 
-    fn counting(device_per_unit: i32) -> AxisScale {
-        AxisScale::counting(per_unit(device_per_unit))
+    fn geared() -> AxisScale {
+        AxisScale::counting(Scale::ratio(NonZeroI32::new(7).unwrap(), NonZeroU32::new(3).unwrap(), "deg"))
+    }
+
+    fn unscaled() -> AxisScale {
+        AxisScale::in_the_drives_units()
     }
 
     fn move_to(position: f64) -> AxisCommand {
         AxisCommand::MoveTo { position, direction: None }
     }
 
-    /// The position a move reaches the drive with, in the drive's units.
-    fn position_of(command: Result<AxisCommand, Reason>) -> f64 {
-        match command {
-            Ok(AxisCommand::MoveTo { position, .. }) => position,
-            other => panic!("not a move to a position: {other:?}"),
-        }
+    fn move_by(distance: f64) -> AxisCommand {
+        AxisCommand::MoveBy { distance }
     }
 
-    #[test]
-    fn a_move_reaches_the_drive_multiplied_and_rounded_to_a_whole_number_of_its_units() {
-        assert_eq!(counting(1000).command(move_to(-3.0)), Ok(move_to(-3000.0)));
-        assert_eq!(counting(1000).command(move_to(0.0304)), Ok(move_to(30.0)));
-        assert_eq!(counting(1000).command(move_to(-0.0305)), Ok(move_to(-31.0)));
+    fn follow(speed: f64) -> AxisCommand {
+        AxisCommand::Speed { speed }
     }
 
-    #[test]
-    fn a_move_the_drives_numbers_cannot_hold_is_out_of_range() {
-        let beyond = move_to(f64::from(i32::MAX) / 1000.0 + 1.0);
-        assert_eq!(counting(1000).command(beyond), Err(Reason::OutOfRange));
+    fn push(torque: f64) -> AxisCommand {
+        AxisCommand::Torque { torque }
     }
 
-    #[test]
-    fn a_speed_to_follow_reaches_the_drive_scaled_with_its_sign() {
-        let geared = Scale::ratio(NonZeroI32::new(7).unwrap(), NonZeroU32::new(3).unwrap(), "deg");
-        let follow = |speed| AxisCommand::Speed { speed };
-        assert_eq!(AxisScale::counting(geared).command(follow(-30.0)), Ok(follow(-70.0)));
-        let beyond = counting(1000).command(follow(f64::from(i32::MIN) / 1000.0 - 1.0));
-        assert_eq!(beyond, Err(Reason::OutOfRange));
+    const HIGHEST: f64 = i32::MAX as f64;
+    const LOWEST: f64 = i32::MIN as f64;
+
+    /// Each row is an axis, a command in its unit and the command its drive gets, in the drive's
+    /// whole units, or none where the drive's numbers do not hold it. A torque is in percent on
+    /// every axis, and in tenths of a percent to the drive.
+    #[rstest]
+    #[case::position(counting(1000), move_to(-3.0), Some(move_to(-3000.0)))]
+    #[case::position_rounded(counting(1000), move_to(0.0304), Some(move_to(30.0)))]
+    #[case::position_rounded_below_zero(counting(1000), move_to(-0.0305), Some(move_to(-31.0)))]
+    #[case::position_reversed(counting(-8), move_to(5.0), Some(move_to(-40.0)))]
+    #[case::position_unscaled(unscaled(), move_to(-3.0), Some(move_to(-3.0)))]
+    #[case::position_unscaled_rounded(unscaled(), move_to(2.4), Some(move_to(2.0)))]
+    #[case::position_too_large(counting(1000), move_to(HIGHEST / 1000.0 + 1.0), None)]
+    #[case::distance(counting(1000), move_by(-3.0), Some(move_by(-3000.0)))]
+    #[case::distance_reversed(counting(-8), move_by(5.0), Some(move_by(-40.0)))]
+    #[case::distance_too_large(counting(1000), move_by(HIGHEST / 1000.0 + 1.0), None)]
+    #[case::speed_geared(geared(), follow(-30.0), Some(follow(-70.0)))]
+    #[case::speed_reversed(counting(-8), follow(5.0), Some(follow(-40.0)))]
+    #[case::speed_unscaled(unscaled(), follow(7.0), Some(follow(7.0)))]
+    #[case::speed_too_low(counting(1000), follow(LOWEST / 1000.0 - 1.0), None)]
+    #[case::torque(counting(1000), push(30.0), Some(push(300.0)))]
+    #[case::torque_rounded(counting(1000), push(12.34), Some(push(123.0)))]
+    #[case::torque_unscaled(unscaled(), push(30.0), Some(push(300.0)))]
+    #[case::torque_reversed(counting(-8), push(30.0), Some(push(-300.0)))]
+    #[case::torque_too_large(counting(1000), push(HIGHEST / 10.0 + 1.0), None)]
+    #[case::stop(counting(1000), AxisCommand::Stop, Some(AxisCommand::Stop))]
+    #[case::home(counting(1000), AxisCommand::Home, Some(AxisCommand::Home))]
+    #[case::enable(counting(1000), AxisCommand::Enable, Some(AxisCommand::Enable))]
+    fn a_command_reaches_the_drive_with_its_amount_in_the_drives_whole_units(
+        #[case] axis: AxisScale,
+        #[case] command: AxisCommand,
+        #[case] to_the_drive: Option<AxisCommand>,
+    ) {
+        assert_eq!(axis.command(command), to_the_drive.ok_or(Reason::OutOfRange));
     }
 
-    #[test]
-    fn a_torque_and_its_limits_are_in_percent_whatever_the_scale_of_the_axis() {
-        let steps = [(Quantity::Torque, Limits::between(-3000, 5000))];
-        let percent = [(Quantity::Torque, Limits::between(-300, 500))];
-        for axis in [counting(1000), AxisScale::in_the_drives_units()] {
-            assert_eq!(axis.shown_limits(&steps), percent);
-            assert_eq!(axis.device_limits(&percent), steps);
-            let push = axis.command(AxisCommand::Torque { torque: 30.0 });
-            assert_eq!(push, Ok(AxisCommand::Torque { torque: 300.0 }));
-            // As fine as the drive resolves a torque.
-            let push = axis.command(AxisCommand::Torque { torque: 12.34 });
-            assert_eq!(push, Ok(AxisCommand::Torque { torque: 123.0 }));
-            let device = AxisReading { torque: Some(-126), ..AxisReading::INITIAL };
-            assert_eq!(axis.reading(device).torque, Some(-12.6));
-        }
+    /// Each row is an axis, and a position, speed, target and torque of its drive and as shown.
+    #[rstest]
+    #[case::unscaled(unscaled(), (41, -9, 5, -126), (41.0, -9.0, 5.0, -12.6))]
+    #[case::with_decimals(counting(1000), (-1499, 1500, 1, -126), (-1.499, 1.5, 0.001, -12.6))]
+    #[case::reversed(counting(-8), (-40, -16, -80, -300), (5.0, 2.0, 10.0, 30.0))]
+    fn an_axis_is_read_with_the_decimals_of_its_unit(
+        #[case] axis: AxisScale,
+        #[case] (position, speed, target, torque): (i32, i32, i32, i32),
+        #[case] shown: (f64, f64, f64, f64),
+    ) {
+        let drive = AxisReading {
+            position,
+            speed,
+            target: Some(target),
+            torque: Some(torque.try_into().unwrap()),
+            ..AxisReading::INITIAL
+        };
+        let read = axis.reading(drive);
+        assert_eq!((read.position, read.speed, read.target.unwrap(), read.torque.unwrap()), shown);
     }
 
-    #[test]
-    fn a_torque_the_drives_number_cannot_hold_is_out_of_range() {
-        let beyond = AxisCommand::Torque { torque: f64::from(i32::MAX) / 10.0 + 1.0 };
-        assert_eq!(counting(1000).command(beyond), Err(Reason::OutOfRange));
-    }
-
-    #[test]
-    fn an_axis_in_its_drives_units_accepts_whole_positions_and_speeds_and_reads_them_as_they_are() {
-        let axis = AxisScale::in_the_drives_units();
-        assert_eq!(axis.command(move_to(-3.0)), Ok(move_to(-3.0)));
-        assert_eq!(axis.command(move_to(2.4)), Ok(move_to(2.0)));
-        let follow = AxisCommand::Speed { speed: 7.0 };
-        assert_eq!(axis.command(follow), Ok(follow));
-        let device = AxisReading { position: 41, speed: -9, target: Some(5), ..AxisReading::INITIAL };
-        let shown = axis.reading(device);
-        assert_eq!((shown.position, shown.speed, shown.target), (41.0, -9.0, Some(5.0)));
-    }
-
-    #[test]
-    fn a_distance_to_move_by_reaches_the_drive_scaled_with_its_sign_and_no_position_is_made_of_it() {
-        let by = |distance| AxisCommand::MoveBy { distance };
-        assert_eq!(counting(1000).command(by(-3.0)), Ok(by(-3000.0)));
-        assert_eq!(AxisScale::counting(per_unit(-8)).command(by(5.0)), Ok(by(-40.0)));
-        let beyond = counting(1000).command(by(f64::from(i32::MAX) / 1000.0 + 1.0));
-        assert_eq!(beyond, Err(Reason::OutOfRange));
-    }
-
-    #[test]
-    fn a_command_without_an_amount_stays_as_it_is() {
-        for command in [AxisCommand::Stop, AxisCommand::Home, AxisCommand::Enable] {
-            assert_eq!(counting(1000).command(command), Ok(command));
-        }
-    }
-
-    #[test]
-    fn a_reversed_axis_turns_positions_speeds_and_torques_round_and_no_rate_of_a_move() {
-        let reversed = AxisScale::counting(per_unit(-8));
-        assert_eq!(reversed.command(move_to(5.0)), Ok(move_to(-40.0)));
-        let follow = reversed.command(AxisCommand::Speed { speed: 5.0 });
-        assert_eq!(follow, Ok(AxisCommand::Speed { speed: -40.0 }));
-        let push = reversed.command(AxisCommand::Torque { torque: 30.0 });
-        assert_eq!(push, Ok(AxisCommand::Torque { torque: -300.0 }));
-
-        let device =
-            AxisReading { position: -40, speed: -16, target: Some(-80), torque: Some(-300), ..AxisReading::INITIAL };
-        let shown = reversed.reading(device);
-        assert_eq!((shown.position, shown.speed, shown.target, shown.torque), (5.0, 2.0, Some(10.0), Some(30.0)));
-
-        let stated = [
-            (Quantity::Position, Limits::between(0, 78_000)),
-            (Quantity::Speed, Limits { min: None, max: Some(5000.0) }),
-            (Quantity::Torque, Limits::between(-10, 30)),
-        ];
-        assert_eq!(
-            reversed.device_limits(&stated),
-            [
-                (Quantity::Position, Limits::between(-624_000, 0)),
-                (Quantity::Speed, Limits { min: None, max: Some(40_000.0) }),
-                (Quantity::Torque, Limits::between(-300, 100)),
-            ]
-        );
-    }
-
-    #[test]
-    fn a_function_block_reads_an_axis_with_the_decimals_of_its_unit() {
-        let device = AxisReading { position: -1499, speed: 1500, ..AxisReading::INITIAL };
-        let shown = counting(1000).reading(device);
-        assert_eq!((shown.position, shown.speed), (-1.499, 1.5));
-    }
-
-    #[test]
-    fn the_limits_of_an_axis_are_scaled_per_quantity_and_an_open_side_stays_open() {
-        let device = [
-            (Quantity::Position, Limits::between(-1500, 2500)),
-            (Quantity::Speed, Limits { min: Some(1.0), max: None }),
-        ];
-        assert_eq!(
-            counting(1000).shown_limits(&device),
-            [
-                (Quantity::Position, Limits::between(-1.5, 2.5)),
-                (Quantity::Speed, Limits { min: Some(0.001), max: None }),
-            ]
-        );
-    }
-
-    /// So many of the drive's units per so many units, at least one per unit, with how much of
-    /// a unit half of one of the drive's is.
-    fn ratios() -> impl Strategy<Value = (AxisScale, f64)> {
-        (1u32..=1000, 1i32..=1000).prop_map(|(units, more)| {
-            let device = units as i32 * more / 7 + units as i32;
-            let half_a_device_unit = f64::from(units) / f64::from(device) / 2.0;
-            let device = NonZeroI32::new(device).unwrap();
-            let scale = Scale::ratio(device, NonZeroU32::new(units).unwrap(), "deg");
-            (AxisScale::counting(scale), half_a_device_unit)
-        })
-    }
-
-    proptest! {
-        #[test]
-        fn a_position_set_through_a_ratio_reads_back_within_what_the_drive_resolves(
-            (scale, half_a_device_unit) in ratios(),
-            set in -100_000.0f64..=100_000.0,
-        ) {
-            let device = position_of(scale.command(move_to(set)));
-            prop_assert_eq!(device.fract(), 0.0);
-            let standing_there = AxisReading { position: device as i32, ..AxisReading::INITIAL };
-            let read_back = scale.reading(standing_there).position;
-            prop_assert!((read_back - set).abs() <= half_a_device_unit * 1.000_001, "{set} reads back as {read_back}");
-        }
+    /// Each row is an axis, and limits of one of its quantities in the drive's units and as shown.
+    /// A speed has no direction, so its limits keep their sides on a reversed axis.
+    #[rstest]
+    #[case::position(counting(1000), Quantity::Position, Limits::between(-1500, 2500), Limits::between(-1.5, 2.5))]
+    #[case::position_reversed(
+        counting(-8),
+        Quantity::Position,
+        Limits::between(-624_000, 0),
+        Limits::between(0, 78_000)
+    )]
+    #[case::speed(counting(1000), Quantity::Speed, Limits::between(1, 2000), Limits::between(0.001, 2))]
+    #[case::speed_reversed(counting(-8), Quantity::Speed, Limits::between(8, 40_000), Limits::between(1, 5000))]
+    #[case::acceleration_reversed(counting(-8), Quantity::Acceleration, Limits::between(8, 80), Limits::between(1, 10))]
+    #[case::torque(counting(1000), Quantity::Torque, Limits::between(-3000, 5000), Limits::between(-300, 500))]
+    #[case::torque_unscaled(unscaled(), Quantity::Torque, Limits::between(-3000, 5000), Limits::between(-300, 500))]
+    #[case::torque_reversed(counting(-8), Quantity::Torque, Limits::between(-300, 100), Limits::between(-10, 30))]
+    fn each_quantity_has_its_limits_in_the_axis_unit(
+        #[case] axis: AxisScale,
+        #[case] quantity: Quantity,
+        #[case] drive: Limits,
+        #[case] shown: Limits,
+    ) {
+        assert_eq!(axis.shown_limits(&[(quantity, drive)]), [(quantity, shown)]);
+        assert_eq!(axis.device_limits(&[(quantity, shown)]), [(quantity, drive)]);
     }
 }

@@ -179,7 +179,7 @@ impl Target {
         let value = match (&self.axis, &self.conversion, value) {
             (Some(axis), _, Value::AxisCommand(command)) => {
                 if let AxisCommand::MoveBy { .. } = command {
-                    let position = axis.move_end(command).ok_or(Reason::OutOfRange)?;
+                    let position = axis.shown().move_end(command).ok_or(Reason::OutOfRange)?;
                     let to_its_end = AxisCommand::MoveTo { position, direction: None };
                     within(&self.info.limits, &Value::AxisCommand(to_its_end))?;
                 }
@@ -279,20 +279,6 @@ impl AxisRecord {
     /// Forgets where its last move ends.
     pub fn drop_move_end(&mut self) {
         self.reading.target = None;
-    }
-
-    /// Where a command would have its move end, in the axis's unit: the position of a
-    /// move to one, and for a move by a distance that far from where the axis's last move
-    /// ends, or from where the axis stands where it has no such end, which is where the port
-    /// says such a move starts whichever drive makes it. `None` for a command that is no such
-    /// move, and for an end that is no finite number.
-    pub fn move_end(&self, command: AxisCommand) -> Option<f64> {
-        let end = match command {
-            AxisCommand::MoveTo { position, .. } => position,
-            AxisCommand::MoveBy { distance } => self.shown().move_by_starts_at() + distance,
-            _ => return None,
-        };
-        Some(end).filter(|end| end.is_finite())
     }
 
     /// Where a move by a distance starts now, in the drive's values.
@@ -489,6 +475,7 @@ pub(crate) const MOVE_SETTINGS: [MoveSetting; 2] = [
 mod tests {
     use super::*;
     use crate::Scale;
+    use rstest::rstest;
     use std::num::NonZeroI32;
 
     /// A device's count that is written.
@@ -507,27 +494,28 @@ mod tests {
         assert_eq!(valve.to_device(Value::Float(Some(4.06))), Err(Reason::OutOfRange));
     }
 
-    #[test]
-    fn an_integer_is_held_to_limits_exactly_also_where_a_float_no_longer_tells_it_from_the_next() {
-        let up_to = |max: f64| [(Quantity::Value, Limits { min: None, max: Some(max) })];
-        let from = |min: f64| [(Quantity::Value, Limits { min: Some(min), max: None })];
-        // The highest `f64` below 2^63, 1023 below the highest `i64`.
-        let highest = 9_223_372_036_854_774_784.0;
-        assert_eq!(within(&up_to(highest), &Value::Integer(i64::MAX)), Err(Reason::OutOfRange));
-        assert_eq!(within(&up_to(highest), &Value::Integer(i64::MAX - 1022)), Err(Reason::OutOfRange));
-        assert_eq!(within(&up_to(highest), &Value::Integer(i64::MAX - 1023)), Ok(()));
-        assert_eq!(within(&from(highest), &Value::Integer(i64::MAX - 1023)), Ok(()));
-        assert_eq!(within(&from(highest), &Value::Integer(i64::MAX - 1024)), Err(Reason::OutOfRange));
-        assert_eq!(within(&up_to(1e300), &Value::Integer(i64::MAX)), Ok(()));
-        assert_eq!(within(&from(1e300), &Value::Integer(i64::MAX)), Err(Reason::OutOfRange));
-        assert_eq!(within(&from(-1e300), &Value::Integer(i64::MIN)), Ok(()));
-    }
+    /// The highest `f64` below 2^63, 1023 below the highest `i64`.
+    const HIGHEST: f64 = 9_223_372_036_854_774_784.0;
 
-    #[test]
-    fn an_integer_is_held_to_limits_with_decimals() {
-        let limits = [(Quantity::Value, Limits { min: Some(-1.5), max: Some(2.5) })];
-        for (number, held) in [(-2, false), (-1, true), (2, true), (3, false)] {
-            assert_eq!(within(&limits, &Value::Integer(number)).is_ok(), held, "{number}");
+    /// Each row is limits, integers within them and integers beyond them.
+    #[rstest]
+    #[case::with_decimals(Some(-1.5), Some(2.5), &[-1, 2], &[-2, 3])]
+    // Where an `f64` no longer tells an integer from the next.
+    #[case::up_to_the_highest(None, Some(HIGHEST), &[i64::MAX - 1023], &[i64::MAX - 1022, i64::MAX])]
+    #[case::from_the_highest(Some(HIGHEST), None, &[i64::MAX - 1023], &[i64::MAX - 1024])]
+    #[case::beyond_every_integer(Some(-1e300), Some(1e300), &[i64::MIN, i64::MAX], &[])]
+    #[case::from_beyond_every_integer(Some(1e300), None, &[], &[i64::MAX])]
+    fn an_integer_is_held_to_limits_exactly(
+        #[case] min: Option<f64>,
+        #[case] max: Option<f64>,
+        #[case] held: &[i64],
+        #[case] beyond: &[i64],
+    ) {
+        let limits = [(Quantity::Value, Limits { min, max })];
+        for (numbers, expected) in [(held, Ok(())), (beyond, Err(Reason::OutOfRange))] {
+            for number in numbers {
+                assert_eq!(within(&limits, &Value::Integer(*number)), expected, "{number}");
+            }
         }
     }
 

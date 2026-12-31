@@ -255,7 +255,9 @@ impl Convertible<Scale> for Axis {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::num::NonZeroI32;
+    use proptest::prelude::*;
+    use rstest::rstest;
+    use std::num::{NonZeroI32, NonZeroU32};
 
     fn per_unit(device: i32) -> Scale {
         Scale::new(NonZeroI32::new(device).unwrap(), "mm")
@@ -276,11 +278,161 @@ mod tests {
         assert_eq!(measured(1000).from_device(Value::Float(None)), Value::Float(None));
     }
 
-    #[test]
-    fn a_float_written_through_a_scale_reaches_an_integer_as_the_nearest_one_and_a_float_unrounded() {
-        assert_eq!(counts(1000).to_device(Value::Float(Some(-0.0304))), Ok(Value::Integer(-30)));
-        assert_eq!(counts(1000).to_device(Value::Float(Some(0.0305))), Ok(Value::Integer(31)));
-        assert_eq!(measured(1000).to_device(Value::Float(Some(0.0305))), Ok(Value::Float(Some(30.5))));
+    /// Falls slowly first and fast after that.
+    fn falling() -> Points {
+        Points::new(&[[0.0, 100.0], [1000.0, 90.0], [2000.0, 40.0]], "%").unwrap()
+    }
+
+    /// 7 of the device's units per 3 units: no whole number either way.
+    fn geared() -> Scale {
+        Scale::ratio(NonZeroI32::new(7).unwrap(), NonZeroU32::new(3).unwrap(), "deg")
+    }
+
+    /// A scale of 10 to the percent, counted the way round `scale` counts.
+    fn percent_of(scale: Scale) -> Scale {
+        scale.the_same_way_round(NonZeroU32::new(10).unwrap(), "%")
+    }
+
+    /// Each row is a number of the device and the value it stands for.
+    #[rstest]
+    #[case::scale(per_unit(10), 1234.0, 123.4)]
+    #[case::ratio(geared(), 7.0, 3.0)]
+    #[case::reversed(per_unit(-8), -40.0, 5.0)]
+    #[case::reversed_below_one(per_unit(-8), -4.0, 0.5)]
+    #[case::without_its_direction(per_unit(-8).magnitude(), 40.0, 5.0)]
+    #[case::same_way_round(percent_of(per_unit(8)), 300.0, 30.0)]
+    #[case::same_way_round_reversed(percent_of(per_unit(-8)), -305.0, 30.5)]
+    #[case::between_the_first_points(falling(), 500.0, 95.0)]
+    #[case::between_the_last_points(falling(), 1500.0, 65.0)]
+    #[case::before_the_first_point(falling(), -100.0, 101.0)]
+    #[case::behind_the_last_point(falling(), 2100.0, 35.0)]
+    fn a_number_of_the_device_reads_as_its_value_and_the_value_sets_that_number(
+        #[case] conversion: impl Conversion<f64>,
+        #[case] device: f64,
+        #[case] value: f64,
+    ) {
+        assert_eq!(conversion.from_device(device), value);
+        assert_eq!(whole_for_device(&conversion, value), device);
+    }
+
+    #[rstest]
+    #[case::down(1000, 0.0304, 30)]
+    #[case::up_at_a_half(1000, 0.0305, 31)]
+    #[case::down_below_zero_at_a_half(1000, -0.0305, -31)]
+    #[case::reversed(-10, 12.34, -123)]
+    fn a_value_reaches_an_integer_as_the_nearest_one_and_a_float_unrounded(
+        #[case] scale: i32,
+        #[case] value: f64,
+        #[case] nearest: i64,
+    ) {
+        let value = Value::Float(Some(value));
+        assert_eq!(counts(scale).to_device(value), Ok(Value::Integer(nearest)));
+        let Ok(Value::Float(Some(unrounded))) = measured(scale).to_device(value) else {
+            panic!("no float");
+        };
+        assert!(unrounded.fract() != 0.0 && (unrounded - nearest as f64).abs() < 0.500_001, "{unrounded}");
+    }
+
+    const fn from(min: f64) -> Limits {
+        Limits { min: Some(min), max: None }
+    }
+
+    const fn up_to(max: f64) -> Limits {
+        Limits { min: None, max: Some(max) }
+    }
+
+    /// Each row is limits in the device's numbers and the same limits as they are shown.
+    #[rstest]
+    #[case::scale(per_unit(1000), Limits::between(-1500, 2500), Limits::between(-1.5, 2.5))]
+    #[case::scale_with_an_open_side(per_unit(1000), from(-2000.0), from(-2.0))]
+    #[case::reversed(per_unit(-8), Limits::between(-624_000, 0), Limits::between(0, 78_000))]
+    #[case::reversed_with_an_open_side(per_unit(-8), from(-80.0), up_to(10.0))]
+    #[case::falling_points(falling(), Limits::between(0, 2000), Limits::between(40, 100))]
+    #[case::falling_points_with_an_open_side(falling(), up_to(1000.0), from(90.0))]
+    fn limits_are_converted_as_values_are_and_change_sides_where_the_conversion_falls(
+        #[case] conversion: impl Conversion<f64>,
+        #[case] device: Limits,
+        #[case] shown: Limits,
+    ) {
+        assert_eq!(shown_limits(&conversion, device), shown);
+        assert_eq!(device_limits(&conversion, shown), device);
+    }
+
+    #[derive(Debug, Clone)]
+    enum OfANumber {
+        Scale(Scale),
+        Points(Points),
+    }
+
+    impl OfANumber {
+        fn conversion(&self) -> &dyn Conversion<f64> {
+            match self {
+                OfANumber::Scale(scale) => scale,
+                OfANumber::Points(points) => points,
+            }
+        }
+    }
+
+    /// Rising or falling: a scale of at least one of the device's units per unit, or two to five
+    /// points over the numbers of a 16-bit output.
+    fn conversions() -> impl Strategy<Value = OfANumber> {
+        let scales = (1u32..=1000, 1i32..=1000, any::<bool>()).prop_map(|(units, more, falls)| {
+            let size = units as i32 * more / 7 + units as i32;
+            let device = NonZeroI32::new(if falls { -size } else { size }).unwrap();
+            OfANumber::Scale(Scale::ratio(device, NonZeroU32::new(units).unwrap(), "deg"))
+        });
+        let steps = prop::collection::vec((1u16..8000, 0.01f64..50.0), 1..5);
+        let curves = (-100.0f64..100.0, any::<bool>(), steps).prop_map(|(first, falls, steps)| {
+            let mut points = vec![[0.0, first]];
+            for (device, value) in steps {
+                let [last_device, last_value] = points[points.len() - 1];
+                let value = if falls { last_value - value } else { last_value + value };
+                points.push([last_device + f64::from(device), value]);
+            }
+            OfANumber::Points(Points::new(&points, "%").unwrap())
+        });
+        prop_oneof![scales, curves]
+    }
+
+    proptest! {
+        #[test]
+        fn every_number_of_the_device_reads_as_a_value_that_sets_the_same_number(
+            of_a_number in conversions(),
+            device in -1_000_000i32..=1_000_000,
+        ) {
+            let conversion = of_a_number.conversion();
+            let device = f64::from(device);
+            prop_assert_eq!(whole_for_device(conversion, conversion.from_device(device)), device);
+        }
+
+        /// So the value read back is never further off than what the device resolves.
+        #[test]
+        fn a_value_reaches_the_device_as_the_number_nearest_to_it(
+            of_a_number in conversions(),
+            place in -30_000.0f64..=30_000.0,
+        ) {
+            let conversion = of_a_number.conversion();
+            let value = conversion.from_device(place);
+            let sent = whole_for_device(conversion, value);
+            prop_assert_eq!(sent.fract(), 0.0);
+            prop_assert!((sent - place).abs() <= 0.500_001, "{value} at {place} reaches the device as {sent}");
+        }
+
+        #[test]
+        fn every_value_within_the_shown_limits_reaches_the_device_within_the_devices_limits(
+            of_a_number in conversions(),
+            (low, more) in (-1_000_000i32..=1_000_000, 0i32..=1_000_000),
+            part in 0.0f64..=1.0,
+        ) {
+            let conversion = of_a_number.conversion();
+            let device = Limits::between(low, low + more);
+            let shown = shown_limits(conversion, device);
+            let (min, max) = (shown.min.unwrap(), shown.max.unwrap());
+            // To the highest itself, where the last step of the sum may round past it.
+            let value = (min + (max - min) * part).min(max);
+            let sent = whole_for_device(conversion, value);
+            prop_assert!(device.contains(sent), "{value} reaches the device as {sent}");
+        }
     }
 
     #[test]
