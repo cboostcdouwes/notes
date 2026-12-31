@@ -38,8 +38,8 @@ makes one more party to the locks.
 - **The port** sits between them. Commands go down, and state and events come up. Nothing the cycle does
   on the port waits for the front end.
 
-**Generic server, machine crate.** The generic server knows no machine. A machine has a small crate of its
-own. That crate holds its `main`, its machine file, its abstractions, and the function blocks (Rust closures
+**Generic server, machine crate.** The generic server knows no machine. A machine with code of its own has a
+small crate. That crate holds its `main`, its machine file, its abstractions, and the function blocks (Rust closures
 that run in the cycle) that the generic server does not have. `main` builds the server from the generic crates
 and starts it.
 
@@ -351,13 +351,15 @@ move, all in one group. The block reacts as early as the driver did, no driver c
 without such a move does not add the block. A change the axis cannot follow stops it, and the block refuses
 moves until it is homed.
 
-**A second case: the sled and the flipper.** They can hit each other, and 0.0.5 has no rule against it. A
-`collision_protection` block keeps an axis and an actuator that lowers into its path apart:
+**A second case: the sled and the flipper.** They can hit each other, and 0.0.5 has no rule against it. PolyMX's crate
+has a function block type of its own for it, `collision_protection` (`polymx-machine/src/collision_protection.rs`),
+which keeps an axis and an actuator that lowers into its path apart:
 
 - A guard refuses to lower the actuator while the axis stands in a stated stretch, moves, or has no known
   position. With its power stage off, the position is known only on an axis that keeps its reference then.
-- The guard refuses to move the axis unless an input confirms that the actuator is clear.
-- A cycle function stops the axis when it moves without that confirmation, whoever started the move.
+- The guard refuses to move the axis unless an input confirms that the actuator is clear and the output that lowers
+  it is off.
+- A cycle function stops the axis when it moves without both, whoever started the move.
 
 A client can lift all three with `<block>.bypass`, for a machine whose input cannot confirm. While it is on, the
 axis shows the condition `protection_bypassed`. It stays on when clients go quiet. PolyMX's stretch is
@@ -473,6 +475,10 @@ change the device for good.
 
 ## 9. A machine's crate and its `main`
 
+A machine whose file says all there is to say needs no crate: `ethercat-stock-server` runs the file, with every
+driver and the function block types every machine has. The rest of this section is about a machine with code of its
+own.
+
 *The parts* lists the crates. `main` shows how the machine is built, step by step; nothing calls back into it
 (*A machine's server: `main`*):
 
@@ -480,7 +486,8 @@ change the device for good.
    interface.
 2. Load the machine file and make a configuration from it, given the device families the file may name.
 3. Add the machine's own function blocks, in code. PolyMX has none yet.
-4. Add the function blocks the file names. They come last, so that a `fallback` block has the last word.
+4. Add the function blocks the file names, of the types `main` allows: those every machine has and the machine's own,
+   such as PolyMX's `collision_protection`. They come last, so that a `fallback` block has the last word.
 5. Make the machine's abstractions.
 6. Call `run`, the same for every machine. It opens the real or the simulated ring, starts the realtime part and
    the front end, and serves gRPC, a machine's extra services included. When the process is asked to end, it takes
@@ -496,8 +503,8 @@ code states what is behaviour (*The machine file* has the format):
 |---|---|
 | `[[device]]` | One device of the ring: position, model, and what its driver needs to know |
 | `[signal.<name>]` | One signal: its device and wiring, and its mechanics: unit, conversion, limits, an axis's setup |
-| `[function.<name>]` | One function block of an existing type, with the signals it works on |
-| `[abstraction.<name>]` | What one of the machine's abstractions needs to know; only the machine's code reads it |
+| `[function.<name>]` | One function block of a type `main` allows, with the signals it works on |
+| `[abstraction.<name>]` | What one of the machine's abstractions needs to know; only the machine's code reads it. A server without abstractions refuses a file that has one |
 | `[realtime]`, `[clients]` | Queue sizes, when control is lost, and client limits, where the defaults do not suit |
 
 The realtime part depends on no file format and only sees the configuration, so a test can build one in code. The
@@ -566,4 +573,4 @@ something above. The sources stay the authority: where this guide and a source d
 right and this guide is out of date.
 
 Last checked against `server-architecture.md`, `server-architecture.unsettled.md` and `split-architecture.draft/`
-on 2026-12-31, after the call-in about booleans, integers and floats. The draft's code was not read for it.
+on 2026-12-31, after the call-in about PolyMX's own light lift and `collision_protection`. The draft's code was not read for it.

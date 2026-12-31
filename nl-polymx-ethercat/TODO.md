@@ -61,7 +61,7 @@
 - [ ] Merge the simplifications under "Take after your decision", approved by the user on 2026-12-30 (the recorder as decided there); conditions in the [report](split-architecture.simplifications.md)
 - [x] The machine file read directly into its types, in the changed format (2026-12-31)
 - [x] The five recordings of the drives also in the form of a recording of the ring (2026-12-31, [converter](drive-recordings-to-ring.py))
-- [ ] Recorder, in a third pull request of its own: it records on the bus (user, 2026-12-31), every device, while the server is in normal use, to check the simulated devices with. Built in the draft ([crate](split-architecture.draft/crates/ethercat-bus-recorder/)), not yet used on the machine. The recording of the drives' drivers and its replay go once the axis driver is reviewed and tested on the machine
+- [ ] Recorder, in a third pull request of its own: it records on the bus (user, 2026-12-31), every device, while the server is in normal use, to check the simulated devices with. Built in the draft ([crate](split-architecture.draft/crates/ethercat-recorder/)), not yet used on the machine. The recording of the drives' drivers and its replay go once the axis driver is reviewed and tested on the machine
 - [x] One `Conversion<T>` with `Points`; the light bars set as a brightness (merged 2026-12-30). With integers as a kind of their own, how it is attached to a device's number changes ([three kinds](device-support-growth.rounds.md))
 - [x] The draft formatted with `cargo fmt` (user, 2026-12-31). Before a patch or copy from before that day is merged: format its base and its patched files with the draft's `rustfmt.toml` too
 - [ ] `cargo fmt --check` in the checks of the split's pull requests (user, 2026-12-31: yes)
@@ -84,9 +84,13 @@
 - [x] The bypass of the sled and the flipper stays as it is: nothing switches the protection on by itself (user, 2026-12-31)
 - [x] From the usability test (user: yes, 2026-12-31): a complete example that a test checks, `ethercat-stock-server/complete-example.toml`, in place of `machines/demo.toml`; the misleading messages of `--check`
 - [x] The reference of the machine file, generated from the code (2026-12-31): `machine-file-reference` in the stock server's crate; [what it printed that day](split-architecture.machine-file-reference.preview.md)
-- [x] Recordings played back in the debug panel, in a crate that can be left out: `ethercat-playback` (2026-12-31)
-- [ ] User: decide whether `ethercat-playback` stays
+- [x] Recordings played back in the debug panel, (2026-12-31)
+- [x] One crate for the recording of the ring, of the interface, and their playback together: `ethercat-recorder` (user, 2026-12-31)
+- [ ] User: decide whether the playback in `ethercat-recorder` stays
 - [ ] User: decide on the section "Tests" of that report
+- [x] The drawing's format in the instructions for setting up a machine, with an example drawing (user, 2026-12-31)
+- [ ] User: nine advisories on `heapless` 0.8 (RUSTSEC-2026-0574 to 0582) make 0.0.5's release check (`server/deny.toml`, `scripts/check_release.sh`) fail, in 0.0.5 too. EtherCrab needs 0.8, so no update helps: list them as ignored with the reason, or wait for EtherCrab. `serde_json` is updated in the draft and still old in 0.0.5 (2026-12-31)
+- [ ] With the drives: the open rows of the review of 2026-12-27, listed at the end of the [rounds file](device-support-growth.rounds.md)
 - [x] The lights' moves at a lower acceleration than their homing (2026-12-30, `LIGHTS_MOVE_ACCELERATION_UM_S2`)
 - [ ] Findings of the [review of the draft](split-architecture.review.md) (2026-12-29): 13 to fix before the machine, 6 checks on the machine
 - [x] Draft's real bus: working-counter check before the rig (`TODO` in
@@ -143,7 +147,7 @@
 - [x] Display groups for parts to any depth, the cycle's own targets and abstractions; a safety block's states as a list in the interface (2026-12-28)
 - [ ] Decide whether PolyMX's file states a display group for the 49 targets without one (`Sled`, distance sensors, safety blocks, function block signals)
 - [ ] Decide: point 4 of the debug interface's list (a function block's signals and the name in a refusal); the stale reading (1) is dropped, the condition marker (2) waits
-- [x] The flipper and sled protection rule as the function block type `collision_protection`, with a bypass (2026-12-28)
+- [x] The flipper and sled protection rule as the function block type `collision_protection`, with a bypass (2026-12-28); PolyMX's own type since 2026-12-31, as the light lift is PolyMX's own code
 - [x] PolyMX's stretch for it, partly under from 506 to 1204 mm, tested by the user (2026-12-30: "The current flipper limits are good, I tested them.")
 - [x] `serve` no longer hangs at its end; a scale's direction is the sign of `device`; the fallback block checks its values at the start (2026-12-24) (function block types and the fallback block in the file; queue sizes, client limits and display groups; `clap`, `main` and `run`)
 - [x] The fallback function block's four points answered (2026-12-24); one heartbeat per block to be discussed at the design's presentation
@@ -218,7 +222,7 @@
 
 ## Single source of truth ([single-source-interdependencies.md](single-source-interdependencies.md))
 
-- [ ] Trial: act on the audit of hand-copied facts ([trial-duplication.md](single-source-audit/trial-duplication.md), 2026-12-28): 45 findings, 32 in the final code
+- [x] (2026-12-31, against the code of that day) Trial: act on the audit of hand-copied facts ([trial-duplication.md](single-source-audit/trial-duplication.md), 2026-12-28): 45 findings, 32 in the final code
 - [x] The three duplications in generic code fixed; homing methods from the CiA 402 list with a driver's overrides; the functions' time as two measurements, `bus.functions_time` and `bus.functions_longest` (2026-12-28)
 - [x] Simulated devices behind the feature `simulated-ring`, each in a file of its own, with a generic simulated ring for `--sim` (2026-12-28)
 - [x] An abstraction states what it is made of; PolyMX's light lift is in its server and shows in the debug interface with its lights folded under it (2026-12-28)
@@ -232,7 +236,7 @@
 ## Postponed
 
 - [ ] Simulation beyond the devices, Gazebo (`~/Cboost/PolyMX-QC/nl-polymx-gazebo-spike/`)
-- [x] Bus recorder ([crate](split-architecture.draft/crates/ethercat-bus-recorder/))
+- [x] Bus recorder ([crate](split-architecture.draft/crates/ethercat-recorder/))
 - [x] Calibration curve: `Points` in the machine file ([conversions](server-architecture.md#11-conversions))
 - [ ] A driver for a serial device behind a terminal (when one is needed)
 - [ ] A short process data mapping for a drive (until a machine runs into a limit)
@@ -244,7 +248,7 @@
 - [x] PolyMX's lights offer moves only too (2026-12-28)
 - [ ] Open: a followed speed or torque is held to no limit of the file where a machine's axis offers it
 - [x] The whole cycle's time, the wake-up lateness and the exchange's time as targets, and a log line for missed deadlines, at most one a second (2026-12-28)
-- [ ] `server-architecture.md` lacks what was built on 2026-12-28: debug panel, display groups, `made_of` and the light lift, `collision_protection`, `features`, a safety block's states, the feature `simulated-ring`
+- [x] (checked 2026-12-31) `server-architecture.md` lacked what was built on 2026-12-28: debug panel, display groups, `made_of` and the light lift, `collision_protection`, `features`, a safety block's states, the feature `simulated-ring`
 - [x] A machine's drawing is a file of its release, beside the machine file; not handed out through the gRPC interface (you, 2026-12-28)
 - [x] PolyMX's drawing moved to `polymx-machine/polymx-schematic.svg` (2026-12-28)
 - [ ] Where in a machine's release its drawing lies is not laid down
@@ -260,7 +264,7 @@
 - [x] The model `ILR1040-smart-sensor-profile` is in the draft (2026-12-29)
 - [x] `ILR1040-smart-sensor-profile` tried on the bytes of the machine's three sensors (2026-12-30, end of the [rounds file](device-support-growth.rounds.md))
 - [x] One ILR1040 model in millimeters, on the generic profile driver, with the `quality` added (user, 2026-12-30; built the same day)
-- [ ] Two tests wait for a distance without a time limit, so a wrong one hangs the suite in place of failing it (`polymx-interface-0-0-5/tests/calls.rs`, the loops around `distance`); before CI runs them
+- [x] Two tests waited for a distance without a time limit, so a wrong one hangs the suite in place of failing it (`polymx-interface-0-0-5/tests/calls.rs`, the loops around `distance`); before CI runs them
 - [x] The distance sensors covered while their bytes were read (2026-12-30): too near and no measurement decoded right, too far not seen
 - [ ] Review: extra gRPC services and the whole 0.0.5 layer, with the draft ([as built](first-step-call-map.proposal.md#8-as-built-2026-12-29))
 - [x] Which `io.proto` the 0.0.5 layer serves: that of `deploy/test-machine` (you, 2026-12-29)
@@ -270,7 +274,7 @@
 - [x] The walk-through's three builds are in: 1005 passed, 0 failed, 1 ignored (2026-12-29)
 - [x] Answered 2026-12-29: no poll loop; no rated-torque key; the sled without `keeps_reference` for now; the simulated server restarted on the current build
 - [x] The tests of the cycle's times take a clock they control (2026-12-29)
-- [ ] Three tests still depend on real time or a thread's speed: `ethercat-frontend/tests/abstraction.rs`, two in `ethercat-machine-file/tests/runtime.rs`
+- [x] (2026-12-31) Three tests depended on real time or a thread's speed: `ethercat-frontend/tests/abstraction.rs`, two in `ethercat-machine-file/tests/runtime.rs`
 - [x] `server-architecture.md` is up to date with the builds of 2026-12-28 and 29 (its state before is `old/server-architecture.2026-12-28.md`)
 - [x] Hold is a stated feature of an axis, left out by the lights' driver (2026-12-30); the rig test of the ECOMODUL's Quick Stop is still needed for its stop
 - [x] The fault reset is held until the drive leaves its fault, up to a time limit; the EEPROM time limit is 200 ms (2026-12-29)

@@ -481,7 +481,7 @@ while let Some(told) = every_change.next().await { /* the target, its reading an
   leaves cancels no command it gave.
 - **Abstractions live above the port:** several axes as one, for instance. An abstraction turns one command into
   the machine's commands, checks what it can from limits and readings before anything is sent, and sends what it
-  states when one part was rejected: a combined axis stops the axes that accepted.
+  states when one part was rejected: PolyMX's light lift stops the light that accepted.
   Abstractions are not realtime code: they can become complex, and nothing in them needs the cycle. A function
   block cannot use one.
 - **An abstraction is a target of the front end's own** (`FrontTarget` in `ethercat-frontend/src/targets.rs`).
@@ -489,14 +489,13 @@ while let Some(told) = every_change.next().await { /* the target, its reading an
   follows it like any other. It states which of the machine's targets it is made of: those are described as
   its parts, keep their names, and stay targets a client reads and commands on their own. A target is a part
   of one target only; an abstraction made of a target the machine lacks, or of one that is a part already,
-  stops the front end's start. One that a machine writes itself is code of its crate, given to `run`; the machine
-  file has no table for it.
-- **Several axes as one** is an abstraction every machine can have (`ethercat-frontend/src/combined_axis.rs`,
-  provisional name): a `[combined_axis.<name>]` table of the machine file names the axes and where each stands when
-  the combined one is at 0. It reads as the state of the axis that is furthest from standing ready, its position is
-  the first axis's less its offset, and its two move settings write those of every axis. The axes start together and
-  are not kept together on the way. PolyMX's light lift is one; in 0.0.5 its offset is in `light-lift.toml` and a
-  client can set it.
+  stops the front end's start. An abstraction is code of the machine's crate, given to `run`; its numbers can stand
+  in the machine file, in a table `[abstraction.<name>]` whose keys that code defines.
+- **PolyMX's light lift** is the two lights as one axis, an abstraction in PolyMX's crate
+  (`polymx-machine/src/light_lift.rs`). It reads as the state of the axis that is furthest from standing ready, its
+  position is the first light's, and its two move settings write those of both. The axes start together and are not
+  kept together on the way. How much higher the second light stands is in the machine file, in
+  `[abstraction.LightLift]`; in 0.0.5 it is in `light-lift.toml` and a client can set it.
 - **Display groups.** A target can have a group that a display shows it in. The front end keeps the groups
   and a transport passes them on; nothing below the transports reads them. A target's own group counts
   first, then that of the nearest target it is a part of, then its device's. A target's own group is a
@@ -765,7 +764,7 @@ code back.
 3. Adds the machine's own function blocks, in code.
 4. Adds the function blocks the file names, giving the types the file may use. Last, so that a block from the
    file that must have the last word, the fallback for clients that go quiet, has it.
-5. Makes the abstractions the machine has in code, where it has any. `run` adds the file's combined axes.
+5. Makes the abstractions the machine has in code, where it has any.
 6. Calls `run`, which is the same for every machine: it opens the real or the simulated bus, starts the
    realtime part and the front end, serves the gRPC interface, and when the process is asked to end takes the
    machine to its start state and stops all of it.
@@ -784,21 +783,22 @@ fn main() -> Result<(), Box<dyn Error>> {
     let mut config = file.config(&families);
 
     // The machine's own function blocks are written here, with `config.on_cycle`,
-    // `config.on_command` and `config.sequence`. PolyMX has none yet.
+    // `config.on_command` and `config.sequence`. PolyMX has none yet: its file names all it has.
 
-    // The function blocks the file names, of these types. Last, so that the fallback has the
-    // last word over every block above.
-    file.function_blocks(&mut config, &function_block_types());
+    // The function blocks the file names: of the types every machine has, and the protection of the
+    // sled and the flipper against each other. Last, so that the fallback has the last word over
+    // every block above.
+    add_function_blocks(&file, &mut config);
 
-    // Targets the machine makes of its own for clients would go to `run` here. PolyMX has none: its
-    // light lift is two axes as one, which its file states.
-    let abstractions = Vec::new();
+    // The targets the machine makes of its own for clients: the two lights as one axis.
+    let second_light_higher_by = second_light_higher_by(&file)?;
+    let abstractions = light_lift(&mut config, second_light_higher_by);
 
     // The ring, the realtime part, the front end and the gRPC interface with 0.0.5's services
     // beside it, until the process is asked to end. Where the arguments ask for simulated
     // devices in place of the ring, they are the ones the device families offer for the file.
     let simulated = SimulatedRing::of_the_file(&families);
-    let services_of_0_0_5 = |clients: &Clients| services_of_0_0_5(clients, &file);
+    let services_of_0_0_5 = |clients: &Clients| services_of_0_0_5(clients, &file, second_light_higher_by);
     Ok(run(config, &file, &arguments, abstractions, services_of_0_0_5, simulated)?)
 }
 ```
@@ -806,7 +806,7 @@ fn main() -> Result<(), Box<dyn Error>> {
 The arguments, parsed with `clap`, the same for every machine (`ethercat-server/src/arguments.rs`): the
 machine file's path; `--interface <name>` or `--sim`; `--address`; `--priority` and `--core` for the cycle
 thread; `--debug-objects` for access to the devices' objects and registers; `--record-in <directory>`, which records
-the ring in a compressed file there (`ethercat-bus-recorder`; its README has the format); `--check`, which reports
+the ring in a compressed file there (`ethercat-recorder`; its README has the format, and how a recording is played back in the debug panel); `--check`, which reports
 everything the start would report before it touches the bus, and exits; and `--describe`, which writes the
 machine's description and exits.
 
@@ -1057,8 +1057,8 @@ holds for a move to a position and for a move by a distance alike.
 
 ### Machine protection between an axis and an actuator
 
-`collision_protection` (`functions/utility.rs`) is a type the generic server has for an axis that passes
-under an actuator, as PolyMX's sled passes under its flipper. 0.0.5 has nothing for it: its interlocks are
+`collision_protection` is a function block type of PolyMX's own (`polymx-machine/src/collision_protection.rs`), for
+its sled, which passes under its flipper. A machine adds types of its own to those the file may name in the same way. 0.0.5 has nothing for it: its interlocks are
 between the outputs of one terminal.
 
 ```toml
@@ -1279,7 +1279,7 @@ pub struct Ek1960Config {
 
 - A function block of a type that exists already is named in the file, with the signals it works on: `[function.<name>]` with `type` and the type's keys. The types come from a list `main` builds, as the device families do; the generic server's own are those of `FunctionBlockTypes::every_machines` (`ethercat-machine-file/src/lib.rs`). A block the machine writes itself is code.
 - Optional tables state what is the machine's and not the computer's: `[realtime]` for the queue sizes and for when control is lost, `[clients]` for the client limits. `group` on a signal or on a device is a display group (*The front end*).
-- Several axes that clients command as one are a `[combined_axis.<name>]` table (*The front end*).
+- What an abstraction of the machine's own code needs to know is a table `[abstraction.<name>]` (*The front end*). A server without abstractions refuses a file that has one.
 
 ### The machine file's format
 
@@ -1294,7 +1294,7 @@ for every key; this section says what kinds of table there are and who defines t
 | `[[device]]` | One device of the ring: its position, its model, and what that model needs to know | Position, model and display group: the loader. The rest: the model's driver, as the fields of its configuration type |
 | `[signal.<name>]` | One signal: its device, how it is wired to it, and what the machine's mechanics make of it | The device and the display group: the loader. The wiring: the device's driver. The mechanics: the generic server, the same for every device |
 | `[function.<name>]` | One function block of a type that exists already, with the signals it works on | `type`: the loader. The rest: the function block type |
-| `[combined_axis.<name>]` | Several axes as one for clients: the axes, and where each stands when the combined axis is at 0 | The server crate's `run`, which makes a target of the front end of it |
+| `[abstraction.<name>]` | What an abstraction of the machine's code needs to know, such as how much higher PolyMX's second light stands | The abstraction, in the machine's crate |
 | `[realtime]`, `[clients]` | The queue sizes, when control is lost, and the client limits, where the machine wants others than the defaults | The generic server |
 
 **A signal's mechanics** are the keys every device's signals share:
@@ -1805,7 +1805,7 @@ lost*).
 | `server/lib` and `server/src` | Generic crates, and one server crate per machine |
 | Sessions, leases, heartbeats, outputs with a fallback, the health output | Not in the generic server. A machine that wants supervision adds it as a function block |
 | The `Diagnostics` handlers that hold the EtherCrab main device | A client reads and writes a device's objects and its controller's registers only on a server started with a debug flag; without it, as in production, none. A request goes through the port and is served by the mailbox thread off the cycle (*The gRPC interface*). 0.0.5's diagnostics as a service: TODO |
-| Machine logic in the handlers: the light lift as one axis with its offset, the analog lights in per-mille | The lift is a combined axis of the machine file, made above the port, with its offset there (*The front end*). A light bar is set as a brightness in percent, by points on its signal (*Conversions*); 0.0.5's own interface keeps the per-mille, a share of the voltage |
+| Machine logic in the handlers: the light lift as one axis with its offset, the analog lights in per-mille | The lift is an abstraction above the port, with its offset in the machine file (*The front end*). A light bar is set as a brightness in percent, by points on its signal (*Conversions*); 0.0.5's own interface keeps the per-mille, a share of the voltage |
 | The gRPC services and the Python client | First kept as they are, on the new back end; then the new gRPC interface and its Python client (*The front end*, *The gRPC interface*, *Clients that come with the server*) |
 | The light lift's handler refuses a `Disable` while a light moves | What a disable during a move does is a key of the axis's signal, carried out by the cycle (*Axes*) |
 | The debug panel written for PolyMX's services (`client/debug_panel.py`) | The debug panel, a program of its own that works on any machine from its description (*Clients that come with the server*) |

@@ -1,7 +1,7 @@
 //! What a machine brings to the generic server: which device models it composes
 //! ([`families`]), its own function block type, which protects the sled and the flipper against each
-//! other ([`add_function_blocks`]), its light lift ([`light_lift`]), 0.0.5's gRPC services for the clients that were written for them ([`services_of_0_0_5`]), and
-//! its machine file ([`MACHINE_FILE`]). The file states the ring, the signals, the axes' units,
+//! other ([`add_function_blocks`]), its light lift ([`light_lift`]), 0.0.5's gRPC services for the
+//! clients that were written for them ([`services_of_0_0_5`]), and its machine file ([`MACHINE_FILE`]). The file states the ring, the signals, the axes' units,
 //! scales, limits and setup, the function blocks and how the two lights stand, with the reasons; no
 //! number of them is in this code.
 //!

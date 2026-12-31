@@ -150,13 +150,6 @@ What the table of the drive's one signal states of the axis, beside what every a
 - `stopper.torque_percent`: `number`, required. Torque limit while driving into the stopper (0x2409), in percent of rated torque like every torque of the axis, with the decimal the drive resolves.
 - `stopper.hold_ms`: `whole number`, required. How long the torque is held (0x240A), in milliseconds.
 
-## `[combined_axis.<name>]`
-
-Several axes that clients command as one, each of which stays a signal they command on its own.
-
-- `group`: `"text"`. The group a front end shows it in, with its axes, where they have none of their own.
-- `axes`: `{ <name> = number }`, required. `{ Light1 = 0, Light2 = 2000 }`: each axis with where it stands when the combined axis stands at 0, in the unit the axes share. A move sends each as much further. The position that is read comes from the first.
-
 ## `[function.<name>]`
 
 A function block: its `type`, and the keys of that type. The blocks run in the order of the file, and the last has the last word.
@@ -176,20 +169,9 @@ A guard a client applies and releases, which refuses commands in between.
 - `require`: `{ <name> = true | false }`, {} where it is left out. `{ DoorClosed = true }`: the levels that must hold when a client applies the guard.
 - `refuse`: `["text", ...]`, required. The signals that take no command while it is applied.
 
-### `type = "collision_protection"`
-
-Keeps an axis and an actuator that comes down on its path apart. A client lifts the protection by switching `<name>.bypass` on.
-
-- `axis`: `"text"`, required. The axis that passes under the actuator.
-- `partly_under`: table, required. Where the axis is partly under it, so that the actuator would come down on its edge.
-- `partly_under.from`: `number`, required.
-- `partly_under.to`: `number`, required.
-- `lowers`: `"text"`, required. The output that lowers the actuator.
-- `confirms_clear`: `"text"`, required. The input that is on while the actuator is out of the axis's path.
-
 ### `type = "move_profile"`
 
-Moves of an axis that change speed on the way. A client sends the changes with each move. It comes before a `collision_protection` of the same axis.
+Moves of an axis that change speed on the way. A client sends the changes with each move. It comes before a block that stops the same axis.
 
 - `axis`: `"text"`, required. The axis it moves.
 
