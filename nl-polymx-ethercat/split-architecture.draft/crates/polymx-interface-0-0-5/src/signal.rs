@@ -4,7 +4,7 @@
 use super::machine::{MachineOf005, Signal, SignalUse, level, measured, whole};
 use super::on_change::{Changes, on_change};
 use super::proto::signal::signal_server::Signal as SignalService;
-use super::proto::signal::value::Value as Given;
+use super::proto::signal::value::Value as SignalLevel;
 use super::proto::signal::{Description, Direction, Empty, Kind, Selector, SignalInfo, Value as SignalValue};
 use super::session_metadata::{answered, authority};
 use super::sessions::{Authority, Place, Receipt};
@@ -75,8 +75,8 @@ impl SignalService for MachineOf005 {
         let name = request.into_inner().name;
         let signal = self.signal(&name)?;
         let value = match signal.used_as {
-            SignalUse::Input | SignalUse::Output => Given::State(self.level_of(signal)),
-            SignalUse::PerMille => Given::PerMille(self.per_mille_of(signal)),
+            SignalUse::Input | SignalUse::Output => SignalLevel::State(self.level_of(signal)),
+            SignalUse::PerMille => SignalLevel::PerMille(self.per_mille_of(signal)),
         };
         Ok(Response::new(SignalValue { name, value: Some(value) }))
     }
@@ -86,8 +86,8 @@ impl SignalService for MachineOf005 {
         let SignalValue { name, value } = request.into_inner();
         let signal = self.signal(&name)?;
         let receipt = match (signal.used_as, value) {
-            (SignalUse::Output, Some(Given::State(on))) => self.switched(&authority, signal, on).await?,
-            (SignalUse::PerMille, Some(Given::PerMille(share))) => self.dimmed(&authority, signal, share).await?,
+            (SignalUse::Output, Some(SignalLevel::State(on))) => self.switched(&authority, signal, on).await?,
+            (SignalUse::PerMille, Some(SignalLevel::PerMille(share))) => self.dimmed(&authority, signal, share).await?,
             (SignalUse::Input, _) => return Err(Status::invalid_argument(format!("{name} is an input"))),
             (_, None) => return Err(Status::invalid_argument(format!("{name}: no value was sent"))),
             (SignalUse::Output, _) => {
@@ -108,7 +108,7 @@ impl SignalService for MachineOf005 {
         if signal.used_as != SignalUse::Input {
             return Err(Status::unimplemented(format!("{name} is an output; only inputs have a change stream")));
         }
-        let message = move |state| SignalValue { name: name.clone(), value: Some(Given::State(state)) };
+        let message = move |state| SignalValue { name: name.clone(), value: Some(SignalLevel::State(state)) };
         Ok(Response::new(self.levels(signal, message)))
     }
 

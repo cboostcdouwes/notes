@@ -1,4 +1,4 @@
-//! The client latency test: how long after a client gives a command it sees what the command
+//! The client latency test: how long after a client sends a command it sees what the command
 //! did, over gRPC and the running cycle. A function block repeats the signal `Sent` in the
 //! signal `Returned` where a wire would lead from an output to an input. Both are virtual, so it
 //! runs on a ring without a single terminal.
@@ -7,7 +7,7 @@
 //! too. Its outcome comes once the terminal received the level.
 //!
 //! The server and the client are both in this process and speak over TCP on this computer. The
-//! client gives `--rounds` commands, prints the times and ends.
+//! client sends `--rounds` commands, prints the times and ends.
 
 use ethercat_frontend::{ClientLimits, Clients};
 use ethercat_grpc::proto::machine_client::MachineClient;
@@ -33,7 +33,7 @@ const SENT: &str = "Sent";
 const RETURNED: &str = "Returned";
 /// The output of a terminal that is commanded too, where the machine file has it.
 const OUTPUT: &str = "BenchOutput";
-/// Commands the client gives each signal, where the command line gives no number.
+/// Commands the client sends each signal, where the command line gives no number.
 const ROUNDS: u64 = 2000;
 /// How long the client waits for a command's outcome and effect.
 const ANSWERED_WITHIN: Duration = Duration::from_secs(5);
@@ -105,7 +105,7 @@ struct Measured {
 struct Round {
     /// How long a read took just before it.
     read: Duration,
-    /// From giving the command to its outcome, and to the change of the followed signal.
+    /// From sending the command to its outcome, and to the change of the followed signal.
     outcome: Duration,
     effect: Duration,
     /// Cycles from the one that changed the followed signal to the one that gave the outcome.
@@ -177,10 +177,10 @@ async fn give_commands(
         std::thread::sleep(period.mul_f64(place_in_cycle(round)));
         level = !level;
         let command = command(signals.commanded, level)?;
-        let given = Instant::now();
+        let sent = Instant::now();
         let answers = async {
-            tokio::join!(async { (client.command(command).await, given.elapsed()) }, async {
-                (follow.message().await, given.elapsed())
+            tokio::join!(async { (client.command(command).await, sent.elapsed()) }, async {
+                (follow.message().await, sent.elapsed())
             },)
         };
         let ((answer, outcome), (told, effect)) = tokio::time::timeout(ANSWERED_WITHIN, answers).await?;
@@ -216,7 +216,7 @@ impl BusFigures {
     }
 }
 
-/// Where in the cycle a round's command is given, from 0 to 1. Steps of the golden ratio fill
+/// Where in the cycle a round's command is sent, from 0 to 1. Steps of the golden ratio fill
 /// the cycle evenly for any number of rounds.
 fn place_in_cycle(round: u64) -> f64 {
     (round as f64 * 0.618_033_988_749_895).fract()
@@ -269,8 +269,8 @@ fn print_measured(signals: &Signals, measured: &Measured) {
     let Measured { rounds, bus } = measured;
     println!("{} commands to {}, seen on {}, in ms:", rounds.len(), signals.commanded, signals.followed);
     print_times("a read, asked to answered", rounds.iter().map(|round| round.read));
-    print_times("a command, given to outcome", rounds.iter().map(|round| round.outcome));
-    print_times("a command, given to its effect seen", rounds.iter().map(|round| round.effect));
+    print_times("a command, sent to outcome", rounds.iter().map(|round| round.outcome));
+    print_times("a command, sent to its effect seen", rounds.iter().map(|round| round.effect));
     let later = || rounds.iter().map(|round| round.outcome_later);
     println!(
         "  the outcome came {} to {} cycles after the effect",

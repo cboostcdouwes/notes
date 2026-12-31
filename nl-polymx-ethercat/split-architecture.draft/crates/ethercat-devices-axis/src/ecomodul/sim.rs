@@ -32,8 +32,9 @@
 //! - a mode is taken in the exchange that requests it, and a change of mode discards the
 //!   Profile Position setpoint. Not after a homing: the machine's module went on showing homing
 //!   mode with Homing Attained for 40 to 80 ms (2026-12-30), here for [`LEAVES_HOMING_AFTER`];
-//! - a homing run takes [`SimEcomodul::homing_periods`] exchanges at the switch speed and ends
-//!   at position 0; a failing run ends with the homing error bit after the same time;
+//! - a homing run takes [`SimEcomodul::homing_periods`] exchanges, ramps on the homing
+//!   acceleration and ends at position 0; a failing run ends with the homing error bit after the
+//!   same time;
 //! - the software position limits (0x607D) are stored but not enforced;
 //! - a fault whose cause is still there ([`SimEcomodul::keep_fault`]) outlasts every reset, and
 //!   the Fault Reset bit counts from when it is set in the fault state, not from before;
@@ -44,6 +45,7 @@
 //!   whether it covers a silent ring is not known.
 
 use super::{BUS_NAME, EcomodulConfig, EcomodulFactory};
+use crate::homing_sim::{HomingRun, Switch, switches_of};
 use ethercat_realtime::{ABORT_NO_OBJECT, ABORT_READ_ONLY, Identity, SimDevice, SimulatedFamily};
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
@@ -225,7 +227,7 @@ struct Ramp {
     velocity: f64,
     acceleration: f64,
     deceleration: f64,
-    switch_speed: f64,
+    homing: HomingRun,
     quick_stop_option: i16,
 }
 
@@ -504,8 +506,35 @@ impl SimEcomodul {
             velocity: f64::from(self.object(at(0x6081), 0)) / 64.0,
             acceleration: f64::from(self.object(at(0x6083), 0)) * 16.0,
             deceleration: f64::from(self.object(at(0x6084), 0)) * 16.0,
-            switch_speed: f64::from(self.object(at(0x6099), 1)) / 64.0,
+            homing: self.homing_run(axis),
             quick_stop_option: self.object(at(0x605A), 0) as u16 as i16,
+        }
+    }
+
+    /// The homing as the axis's objects state it. The module's numbers from 32 up are one below
+    /// CiA 402's; its own for driving into a stop need the end stop current (0x2699:01).
+    fn homing_run(&self, axis: usize) -> HomingRun {
+        let at = |index: u16| index + axis as u16 * OBJECT_STRIDE;
+        let method = self.object(at(0x6098), 0) as u8 as i8;
+        let functions = value(&self.switched[axis][&(0x2169, 1)]);
+        let assigned = |switch: &Switch| {
+            let function = match switch {
+                Switch::PositiveLimit => 3,
+                Switch::NegativeLimit => 4,
+                Switch::Home => 5,
+            };
+            (0..8).any(|input| functions >> (4 * input) & 0xF == function)
+        };
+        let finds_a_stop = value(&self.switched[axis][&(0x2699, 1)]) > 0;
+        HomingRun {
+            switch_speed: f64::from(self.object(at(0x6099), 1)) / 64.0,
+            zero_speed: f64::from(self.object(at(0x6099), 2)) / 64.0,
+            acceleration: Some(f64::from(self.object(at(0x609A), 0)) * 16.0),
+            stands: method == 34,
+            possible: match method {
+                -1 | -2 | -17 | -18 => finds_a_stop,
+                method => switches_of(method).iter().all(assigned),
+            },
         }
     }
 
@@ -674,7 +703,7 @@ fn homing(axis: &mut SimAxis, controlword: u16, rising: u16, ramp: Ramp, homing_
     } else if left == 0 {
         axis.homing_left = None;
         axis.velocity = 0.0;
-        if std::mem::take(&mut axis.fail_homing) {
+        if std::mem::take(&mut axis.fail_homing) || !ramp.homing.possible {
             axis.homing_error = true;
         } else {
             axis.position = 0.0;
@@ -682,7 +711,7 @@ fn homing(axis: &mut SimAxis, controlword: u16, rising: u16, ramp: Ramp, homing_
         }
     } else {
         axis.homing_left = Some(left - 1);
-        axis.velocity = ramp.switch_speed;
+        axis.velocity = ramp.homing.speed(axis.velocity, left, homing_periods, seconds);
         axis.position += axis.velocity * seconds;
     }
 }
@@ -690,7 +719,7 @@ fn homing(axis: &mut SimAxis, controlword: u16, rising: u16, ramp: Ramp, homing_
 fn profile_position(axis: &mut SimAxis, controlword: u16, rising: u16, ramp: Ramp, seconds: f64) {
     if rising & (1 << 4) != 0 {
         // Without Change Set Immediately a setpoint waits for the running one; this model
-        // takes it once the axis stands.
+        // acts on it once the axis stands.
         if controlword & (1 << 5) != 0 || axis.velocity == 0.0 {
             axis.trajectory = Some(Trajectory {
                 target: axis.target_position,

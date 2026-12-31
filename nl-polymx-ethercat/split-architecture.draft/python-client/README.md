@@ -25,7 +25,7 @@ with connect("127.0.0.1:50051", targets=["Sled", "Sled.move_speed", "Sled.positi
     print(machine.read("Sled")["Sled"].value)          # an axis reads as its state, a word
 
     try:
-        # One group: one cycle takes both, in this order.
+        # One group: one cycle carries out both, in this order.
         machine.command([("Sled.move_speed", 200_000), ("Sled", axis("move_to", position=600_000))])
     except Rejected as rejected:
         print(rejected)                                # which command, and why in a sentence
@@ -55,13 +55,13 @@ with connect("127.0.0.1:50051", targets=["Sled", "Sled.move_speed", "Sled.positi
 - **A code is an integer**, such as a safety block's state, a drive's fault code or the cause in
   `bus.control_loss`. What it means is in the `codes` of its target
   (`machine.targets[name].codes`); a code that is not there has no name.
-- **A move by a distance** (`axis("move_by", distance=...)`) is taken only by an axis whose
+- **A move by a distance** (`axis("move_by", distance=...)`) is accepted only by an axis whose
   description lists the feature for it. For any other axis the program reads the axis's
-  `move_end` part, or its `position` where that holds none, and gives a `move_to`.
+  `move_end` part, or its `position` where that holds none, and sends a `move_to`.
 - **A reading that never was read** has `fresh_at` `None` and must not be shown as a reading.
-- **A group stops at its first rejection.** `command` gives several commands to one cycle;
+- **A group stops at its first rejection.** `command` sends several commands to one cycle;
   `Rejected.command` and `.target` say which one was rejected, the ones before it stay applied,
-  and `.given` is false where nothing of the call reached the machine. `set` is a group of one.
+  and `.queued` is false where nothing of the call reached the machine. `set` is a group of one.
 - **Errors keep what the server said.** A `Rejected` shows the server's sentence for a person.
   A program compares its `function_block`, `reason`, `axis`, `not_reached` and `device`, since the
   sentence can change; `Rejected.rejection` is the interface's message with all of it. Any other

@@ -18,8 +18,8 @@ pub struct ClientLimits {
     /// How many readings a client may leave unread, of what it follows with one call, before
     /// it is told no more of them.
     pub unread: usize,
-    /// How long a command waits for room in the command queue before it is not given: a
-    /// command must not take effect long after it was given.
+    /// How long a command waits for room in the command queue before it is not queued: a
+    /// command must not take effect long after it was sent.
     pub queue_wait: Duration,
 }
 
@@ -36,7 +36,7 @@ impl Default for ClientLimits {
 pub struct Answer {
     pub outcome: Outcome,
     pub period: u64,
-    /// Of a rejection: the place, in the call, of the command it is for. A command given alone
+    /// Of a rejection: the place, in the call, of the command it is for. A command sent alone
     /// is at place 0, also where it is to an abstraction and one of the commands it became was
     /// rejected.
     pub rejected_command: Option<usize>,
@@ -44,14 +44,14 @@ pub struct Answer {
 
 /// The commands of one call, in the queue. Dropping this cancels none of them.
 #[derive(Debug)]
-pub struct GivenCommands {
+pub struct QueuedCommands {
     /// Of two calls, the one whose commands went into the queue later has the higher id.
     pub id: CommandId,
     answer: oneshot::Receiver<Answer>,
     line: CommandsLine,
 }
 
-impl GivenCommands {
+impl QueuedCommands {
     /// What came of them. `None` where the realtime part ended before that was known.
     pub async fn answer(self) -> Option<Answer> {
         let answer = self.answer.await.ok();
@@ -92,10 +92,10 @@ impl FollowedReadings {
     }
 }
 
-/// Why a command was not given to the machine. It did not take effect.
+/// Why a command was not queued. It did not take effect.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 #[non_exhaustive]
-pub enum NotGiven {
+pub enum NotQueued {
     /// Refused before anything was sent, by an abstraction's own check or because a group
     /// names a target that is not the machine's. `command` is the place, in the call, of the
     /// command it is for.
@@ -199,7 +199,7 @@ impl Clients {
         &self.shared.description
     }
 
-    /// The most commands one call can give together: what the command queue holds.
+    /// The most commands one call can send together: what the command queue holds.
     pub fn most_commands_together(&self) -> usize {
         self.shared.capacity
     }
@@ -244,29 +244,29 @@ impl Clients {
         self.shared.dropped_changes.load(std::sync::atomic::Ordering::Relaxed)
     }
 
-    /// Gives the commands of one call. Several are a group, to targets of the machine: one cycle
-    /// takes them together, in this order, and stops at the first it rejects, so that no later
-    /// one reaches its target. An abstraction takes a command that is given alone.
+    /// Sends the commands of one call. Several are a group, to targets of the machine: one cycle
+    /// reads them together, in this order, and stops at the first it rejects, so that no later
+    /// one reaches its target. An abstraction accepts a command that is sent alone.
     ///
     /// Submits from the caller. While the queue is full it waits, woken by the pump at each
     /// published state, when the cycle has emptied the queue. Panics outside a tokio runtime
     /// that has its timer enabled.
     ///
     /// Each call gets a line in the log, with what came of it once that is known. It is written
-    /// in the `tracing` span this is called in, which is to say who gives the commands.
-    pub async fn give(&self, commands: &[(TargetId, Value)]) -> Result<GivenCommands, NotGiven> {
+    /// in the `tracing` span this is called in, which is to say who sends the commands.
+    pub async fn send(&self, commands: &[(TargetId, Value)]) -> Result<QueuedCommands, NotQueued> {
         let line = CommandsLine::new(&self.shared, commands);
         match self.queued(commands).await {
-            Ok((id, answer)) => Ok(GivenCommands { id, answer, line }),
+            Ok((id, answer)) => Ok(QueuedCommands { id, answer, line }),
             Err(why) => {
-                line.not_given(why);
+                line.not_queued(why);
                 Err(why)
             }
         }
     }
 
     /// Puts the commands of a call in the queue once it has room.
-    async fn queued(&self, commands: &[(TargetId, Value)]) -> Result<InTheQueue, NotGiven> {
+    async fn queued(&self, commands: &[(TargetId, Value)]) -> Result<InTheQueue, NotQueued> {
         let (parts, front) = self.shared.parts(commands)?;
         let until = Instant::now() + self.shared.limits.queue_wait;
         let once_there_is_room = async {
@@ -277,12 +277,12 @@ impl Clients {
                     return Ok(queued);
                 }
                 if parts.len() > self.shared.capacity || Instant::now() >= until {
-                    return Err(NotGiven::QueueFull);
+                    return Err(NotQueued::QueueFull);
                 }
                 room.await;
             }
         };
-        timeout_at(until, once_there_is_room).await.unwrap_or(Err(NotGiven::QueueFull))
+        timeout_at(until, once_there_is_room).await.unwrap_or(Err(NotQueued::QueueFull))
     }
 
     /// Follows these targets: the reading of each comes at once, and then whenever it differs

@@ -95,15 +95,15 @@ async fn a_client_s_hello_and_its_commands_are_logged_with_its_address() {
     let on = proto::Value { is: Some(value::Is::Boolean(true)) };
     let lit = proto::TargetValue { target: LAMP.to_owned(), value: Some(on) };
     let commands = proto::Commands { commands: vec![lit] };
-    let mut given = Request::new(commands.clone());
-    given.metadata_mut().insert(VERSION_KEY, version::current().parse().unwrap());
-    client.command(given).await.unwrap();
+    let mut sent = Request::new(commands.clone());
+    sent.metadata_mut().insert(VERSION_KEY, version::current().parse().unwrap());
+    client.command(sent).await.unwrap();
     // It states no version, so it is refused.
     client.command(commands).await.unwrap_err();
 
     let clients: Vec<SocketAddr> = log.lines().iter().filter_map(|line| line.field("client")?.parse().ok()).collect();
-    let [hello, given, refused] = clients[..] else { panic!("not three lines of a client: {:?}", log.lines()) };
-    assert_eq!((hello.ip(), hello, hello), (served.address.ip(), given, refused));
+    let [hello, sent, refused] = clients[..] else { panic!("not three lines of a client: {:?}", log.lines()) };
+    assert_eq!((hello.ip(), hello, hello), (served.address.ip(), sent, refused));
     assert_eq!(log.lines_of(LAMP).len(), 2);
     end(served.cycle);
 }
@@ -205,9 +205,9 @@ async fn a_command_under_way_when_serving_is_told_to_end_is_still_answered() {
     let mut client = MachineClient::new(connected(&served).await);
     let on = proto::Value { is: Some(value::Is::Boolean(true)) };
     let lit = proto::TargetValue { target: LAMP.to_owned(), value: Some(on) };
-    let mut given = Request::new(proto::Commands { commands: vec![lit] });
-    given.metadata_mut().insert(VERSION_KEY, version::current().parse().unwrap());
-    let answer = tokio::spawn(async move { client.command(given).await });
+    let mut sent = Request::new(proto::Commands { commands: vec![lit] });
+    sent.metadata_mut().insert(VERSION_KEY, version::current().parse().unwrap());
+    let answer = tokio::spawn(async move { client.command(sent).await });
     tokio::time::sleep(SLOW / 3).await;
     assert!(!answer.is_finished(), "the command was answered before serving was told to end");
     served.stop.send(()).unwrap();

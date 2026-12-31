@@ -255,7 +255,7 @@ pub mod axis_rules {
         pub set_point_speed: &'a dyn Fn(&Rig) -> Option<i32>,
     }
 
-    /// How many sequences of moves [`moves_given_at_any_time_during_a_move`] tries.
+    /// How many sequences of moves [`moves_sent_at_any_time_during_a_move`] tries.
     pub const SEQUENCES: u32 = 48;
 
     /// More periods than any move of the property takes.
@@ -267,7 +267,7 @@ pub mod axis_rules {
         rig.axis(axis)
     }
 
-    /// Queues a move at a speed as a client gives it: the axis's speed setting, then the move.
+    /// Queues a move at a speed as a client sends it: the axis's speed setting, then the move.
     fn send_move(rig: &mut Rig, axis: &str, position: i32, speed: i32) -> CommandId {
         let setting = format!("{axis}.{}", axis_part::MOVE_SPEED);
         rig.send(&setting, Value::Float(Some(speed.into())));
@@ -285,14 +285,14 @@ pub mod axis_rules {
         rig.outcome(id)
     }
 
-    /// For moves to any positions at any speeds, given any number of periods apart, also while
-    /// the move before is under way: every one is taken or refused as busy; one refused as
+    /// For moves to any positions at any speeds, sent any number of periods apart, also while
+    /// the move before is under way: every one is accepted or refused as busy; one refused as
     /// busy leaves the axis on its way to where it was going; the drive gets the last one
-    /// taken with its speed; and the axis ends where that one ends, without a fault.
+    /// accepted with its speed; and the axis ends where that one ends, without a fault.
     ///
     /// `homed` makes a rig whose axis is homed, powered and standing. Tries [`SEQUENCES`]
     /// sequences of up to four moves.
-    pub fn moves_given_at_any_time_during_a_move(homed: &dyn Fn() -> Rig, axis: &MovedAxis) {
+    pub fn moves_sent_at_any_time_during_a_move(homed: &dyn Fn() -> Rig, axis: &MovedAxis) {
         let a_move = (0usize..80, axis.positions.clone(), axis.speeds.clone());
         let moves = prop::collection::vec(a_move, 1..=4);
         let config = Config { cases: SEQUENCES, failure_persistence: None, ..Config::default() };
@@ -307,20 +307,20 @@ pub mod axis_rules {
 
     fn sequence_holds(rig: &mut Rig, axis: &MovedAxis, moves: &[(usize, i32, i32)]) -> Result<(), TestCaseError> {
         let name = axis.name;
-        let mut taken = None;
+        let mut accepted = None;
         for (later, position, speed) in moves.iter().copied() {
             rig.steps(later);
             let going_to = reading(rig, name).target;
             let id = send_move(rig, name, position, speed);
             match outcome_of(rig, id) {
-                Some(Outcome::Applied) => taken = Some((position, speed)),
+                Some(Outcome::Applied) => accepted = Some((position, speed)),
                 Some(Outcome::Rejected(Reason::Axis(AxisRefusal::Busy))) => {
                     prop_assert_eq!(reading(rig, name).target, going_to, "after a busy move");
                 }
                 other => prop_assert!(false, "a move to {position} came out as {other:?}"),
             }
         }
-        let Some((end, speed)) = taken else {
+        let Some((end, speed)) = accepted else {
             return Ok(());
         };
         let mut drive_has_it = false;
@@ -364,7 +364,7 @@ pub mod axis_rules {
 
     /// How long an axis may go on without slowing down for a stop before it may be switched
     /// off in motion, with a few periods on top.
-    fn a_stop_is_not_taken_after(rig: &Rig) -> usize {
+    fn a_stop_is_ignored_after(rig: &Rig) -> usize {
         periods(rig, Duration::from_secs(1)) + 5
     }
 
@@ -386,7 +386,7 @@ pub mod axis_rules {
 
     /// Control of the machine lost in the middle of a move ends the move, whichever way it is
     /// lost: the axis brakes under power, is switched off once it stands, also where its
-    /// machine refuses a disable in motion, takes no move before it is enabled anew, and is
+    /// machine refuses a disable in motion, accepts no move before it is enabled anew, and is
     /// not sent the move again. That also holds where the drive went on with the move, or
     /// finished it, while it heard nothing.
     ///
@@ -411,7 +411,7 @@ pub mod axis_rules {
             ("the server is late until the drive is done", true, &|rig| rig.stall(FINISHES_WITHIN)),
             ("the drive is off the ring", false, &|rig| off_the_ring(rig, 0)),
             ("the drive is off the ring for longer than a stop gets", false, &|rig| {
-                off_the_ring(rig, a_stop_is_not_taken_after(rig));
+                off_the_ring(rig, a_stop_is_ignored_after(rig));
             }),
         ];
         for (way, finishes, loses) in ways {
@@ -437,14 +437,14 @@ pub mod axis_rules {
         let end = reading(&rig, axis).target.expect("the axis is on its way");
         rig.sim.record();
         rig.sim.set_silent(drive.another, true);
-        let limit = periods(&rig, OUTPUTS_LET_GO_AFTER) + a_stop_is_not_taken_after(&rig);
+        let limit = periods(&rig, OUTPUTS_LET_GO_AFTER) + a_stop_is_ignored_after(&rig);
         rig.step_until(way, limit, |rig| !(drive.powered)(rig));
         rig.sim.set_silent(drive.another, false);
         stays_where_it_is(&mut rig, axis, drive, way);
         assert_ne!(reading(&rig, axis).position, end, "{way}");
     }
 
-    /// The axis is switched off, takes no move, stands where it is for good, and was started
+    /// The axis is switched off, accepts no move, stands where it is for good, and was started
     /// by nothing since the rig records.
     fn stays_where_it_is(rig: &mut Rig, axis: &str, drive: &DriveSeen, way: &str) {
         rig.step_until(way, 5, Rig::in_control);
@@ -453,36 +453,36 @@ pub mod axis_rules {
         let to = AxisCommand::MoveTo { position: stands_at.into(), direction: None };
         let refused = Outcome::Rejected(Reason::Axis(AxisRefusal::NotEnabled));
         assert_eq!(rig.command(axis, Value::AxisCommand(to)), Some(refused), "{way}");
-        rig.steps(a_stop_is_not_taken_after(rig));
+        rig.steps(a_stop_is_ignored_after(rig));
         assert_eq!((reading(rig, axis).position, reading(rig, axis).speed), (stands_at, 0), "{way}");
         assert!(!rig.sim.recorded().iter().any(|images| (drive.started_by)(images)), "{way}");
     }
 
     /// An axis whose machine refuses a disable in motion refuses it also while it brakes, and
-    /// takes it once a stop did not slow it down for a second. The rig's axis is on its way,
-    /// and its drive does not take a stop.
-    pub fn an_axis_that_does_not_slow_down_for_a_stop_takes_a_disable(rig: &mut Rig, axis: &str) {
-        let given = |rig: &mut Rig, command| rig.command(axis, Value::AxisCommand(command));
+    /// accepts it once a stop did not slow it down for a second. The rig's axis is on its way,
+    /// and its drive ignores a stop.
+    pub fn an_axis_that_does_not_slow_down_for_a_stop_accepts_a_disable(rig: &mut Rig, axis: &str) {
+        let outcome_of = |rig: &mut Rig, command| rig.command(axis, Value::AxisCommand(command));
         let busy = Outcome::Rejected(Reason::Axis(AxisRefusal::Busy));
-        assert_eq!(given(rig, AxisCommand::Stop), Some(Outcome::Applied));
-        assert_eq!(given(rig, AxisCommand::Disable), Some(busy));
-        rig.steps(a_stop_is_not_taken_after(rig));
-        assert_ne!(reading(rig, axis).speed, 0, "the drive took the stop");
-        assert_eq!(given(rig, AxisCommand::Disable), Some(Outcome::Applied));
+        assert_eq!(outcome_of(rig, AxisCommand::Stop), Some(Outcome::Applied));
+        assert_eq!(outcome_of(rig, AxisCommand::Disable), Some(busy));
+        rig.steps(a_stop_is_ignored_after(rig));
+        assert_ne!(reading(rig, axis).speed, 0, "the drive acted on the stop");
+        assert_eq!(outcome_of(rig, AxisCommand::Disable), Some(Outcome::Applied));
     }
 
-    /// A move given before the drive can have taken the move before it, in the same period,
+    /// A move sent before the drive can have acted on the move before it, in the same period,
     /// is refused as busy, and the move before it is made. The axis is homed, powered and
     /// standing; `first` and `then` are positions within its travel.
-    pub fn a_move_given_before_the_drive_took_the_move_before_is_refused_as_busy(
+    pub fn a_move_sent_before_the_drive_acted_on_the_one_before_is_refused_as_busy(
         rig: &mut Rig,
         axis: &str,
         (first, then): (i32, i32),
         speed: i32,
     ) {
-        let taken = send_move(rig, axis, first, speed);
+        let accepted = send_move(rig, axis, first, speed);
         let too_early = send_move(rig, axis, then, speed);
-        assert_eq!(outcome_of(rig, taken), Some(Outcome::Applied));
+        assert_eq!(outcome_of(rig, accepted), Some(Outcome::Applied));
         let busy = Outcome::Rejected(Reason::Axis(AxisRefusal::Busy));
         assert_eq!(rig.outcome(too_early), Some(busy));
         rig.step_until("the move ends", LONGEST_MOVE, |rig| reading(rig, axis).state != AxisState::Moving);
@@ -490,7 +490,7 @@ pub mod axis_rules {
     }
 }
 
-/// Waits until a cycle that runs on its own thread, on this ring, takes commands to devices: it
+/// Waits until a cycle that runs on its own thread, on this ring, accepts commands to devices: it
 /// has control of the machine from the period after the first exchange on.
 pub fn wait_until_in_control(ring: &SimHandle) {
     while ring.exchanges() < 2 {

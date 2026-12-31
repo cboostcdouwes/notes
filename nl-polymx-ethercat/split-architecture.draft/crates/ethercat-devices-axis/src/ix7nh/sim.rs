@@ -36,11 +36,11 @@
 //! read-only, the outputs' (0x1C32:01) is not.
 //!
 //! Assumed, not read from the manual: mapping entries are writable only while the mapping's
-//! count is 0 (ETG.1000.6), a stopper homing run takes [`SimIx7nh::homing_periods`] exchanges
-//! and ends at position 0, the software position limits (0x607D), their function select
+//! count is 0 (ETG.1000.6), a homing run takes [`SimIx7nh::homing_periods`] exchanges,
+//! ramps on the homing acceleration only where that is not 0 and ends at position 0, the software position limits (0x607D), their function select
 //! (0x2400) and the Maximum Torque (0x6072) are stored but not enforced,
 //! a target velocity is reached within one exchange, a target torque accelerates the axis by
-//! [`SimIx7nh::acceleration_per_torque`], Halt stops the axis in both cyclic modes, and a
+//! [`SimIx7nh::acceleration_per_torque`], Halt brakes on the profile deceleration in every mode, and a
 //! latched Profile Position setpoint the axis has not reached outlasts everything but the next
 //! setpoint: a stay in another mode, homing among them, and a stay outside Operation Enabled,
 //! also after a fault. Back in Profile Position at Operation Enabled the axis goes on to it
@@ -51,6 +51,7 @@
 //! power state and goes on with what the last frame told it, a move to its end included.
 
 use super::{AxisConfig, BUS_NAME, Ix7nhFactory};
+use crate::homing_sim::{HomingRun, Switch, switches_of, towards};
 use ethercat_realtime::{ABORT_NO_OBJECT, ABORT_READ_ONLY, Identity, SimDevice, SimulatedFamily};
 use std::collections::BTreeMap;
 use std::time::Duration;
@@ -134,7 +135,7 @@ pub struct SimIx7nh {
     /// not left since: its next homing start takes it to Switched On.
     circuit_closed_while_enabled: bool,
     /// The drive fell to Switched On at a homing start and was not taken below it since: it
-    /// does not take Enable Operation.
+    /// ignores Enable Operation.
     held_in_switched_on: bool,
     /// How many exchanges a homing run takes.
     pub homing_periods: u32,
@@ -479,14 +480,14 @@ impl SimIx7nh {
                 self.velocity = 0.0;
                 self.homing_left = None;
             } else if self.mode_display == 6 {
-                self.homing(controlword, rising);
+                self.homing(controlword, rising, seconds);
             } else if self.mode_display == 1 {
                 self.profile_position(controlword, rising, self.setpoint, seconds);
             } else {
                 let halted = controlword & (1 << 8) != 0 && self.halt_effective();
                 self.torque = 0;
                 self.velocity = match self.mode_display {
-                    _ if halted => 0.0,
+                    _ if halted => towards(self.velocity, 0.0, self.setpoint.deceleration * seconds),
                     9 => f64::from(self.target_velocity),
                     _ => {
                         self.torque = self.target_torque;
@@ -499,7 +500,27 @@ impl SimIx7nh {
         }
     }
 
-    fn homing(&mut self, controlword: u16, rising: u16) {
+    /// The homing as the objects state it.
+    fn homing_run(&self) -> HomingRun {
+        let method = self.u32_object(0x6098, 0) as u8 as i8;
+        let assigned = |switch: &Switch| {
+            let function = match switch {
+                Switch::PositiveLimit => 1,
+                Switch::NegativeLimit => 2,
+                Switch::Home => 3,
+            };
+            (0..6).any(|input| self.u32_object(0x2200 + input, 0) & 0xFF == function)
+        };
+        HomingRun {
+            switch_speed: f64::from(self.u32_object(0x6099, 1)),
+            zero_speed: f64::from(self.u32_object(0x6099, 2)),
+            acceleration: Some(f64::from(self.u32_object(0x609A, 0))).filter(|acceleration| *acceleration > 0.0),
+            stands: method == 35,
+            possible: switches_of(method).iter().all(assigned),
+        }
+    }
+
+    fn homing(&mut self, controlword: u16, rising: u16, seconds: f64) {
         if rising & (1 << 4) != 0 && std::mem::take(&mut self.circuit_closed_while_enabled) {
             self.power = Power::SwitchedOn;
             self.held_in_switched_on = true;
@@ -512,17 +533,18 @@ impl SimIx7nh {
             self.homing_left = Some(self.homing_periods);
         }
         let Some(left) = self.homing_left else {
+            self.velocity = towards(self.velocity, 0.0, self.setpoint.deceleration * seconds);
             return;
         };
         let halted = controlword & (1 << 8) != 0 && self.halt_effective();
         if controlword & (1 << 4) == 0 || halted {
             // Interrupted: no reference.
             self.homing_left = None;
-            self.velocity = 0.0;
+            self.velocity = towards(self.velocity, 0.0, self.setpoint.deceleration * seconds);
         } else if left == 0 {
             self.homing_left = None;
             self.velocity = 0.0;
-            if std::mem::take(&mut self.fail_homing) {
+            if std::mem::take(&mut self.fail_homing) || !self.homing_run().possible {
                 self.homing_error = true;
                 return;
             }
@@ -530,14 +552,14 @@ impl SimIx7nh {
             self.homing_attained = true;
         } else {
             self.homing_left = Some(left - 1);
-            self.velocity = -f64::from(self.u32_object(0x6099, 2));
+            self.velocity = -self.homing_run().speed(-self.velocity, left, self.homing_periods, seconds);
         }
     }
 
     fn profile_position(&mut self, controlword: u16, rising: u16, setpoint: Trajectory, seconds: f64) {
         if rising & (1 << 4) != 0 {
             // Without Change Set Immediately a setpoint waits for the running one; this model
-            // takes it once the axis stands.
+            // acts on it once the axis stands.
             if controlword & (1 << 5) != 0 || self.velocity == 0.0 {
                 self.trajectory = Some(setpoint);
             }

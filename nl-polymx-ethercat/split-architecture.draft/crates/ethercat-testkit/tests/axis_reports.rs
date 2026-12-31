@@ -16,7 +16,7 @@ const AXIS: &str = "Table";
 const THE_AXIS: Local = 0;
 
 /// Its axis has its reference and goes on moving from the first move on. It reports the axis as
-/// it takes a command, a move with where it ends as reached already, and in every period after.
+/// it accepts a command, a move with where it ends as reached already, and in every period after.
 #[derive(Clone)]
 struct ReportsOnceCommanded(Option<AxisReading>);
 
@@ -116,7 +116,7 @@ fn a_measured_part_holds_no_amount_until_an_exchange_carried_one() {
 }
 
 #[test]
-fn a_move_by_a_distance_ends_that_far_from_where_the_axis_stood_when_it_was_given() {
+fn a_move_by_a_distance_ends_that_far_from_where_the_axis_stood_when_it_was_sent() {
     let mut rig = started();
     applied(&mut rig, AxisCommand::MoveBy { distance: 3.0 });
     assert_eq!(part(&rig, MOVE_END).value, Value::Float(Some(3.0)));

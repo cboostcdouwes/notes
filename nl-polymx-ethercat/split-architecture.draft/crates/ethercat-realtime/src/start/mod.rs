@@ -248,7 +248,7 @@ fn settle_of_a_device(target: &mut Target, local: Local, device: &mut dyn Device
         // What whoever builds it has to settle:
         // - Where a move around zero ends. How a drive counts turns decides from which turn
         //   it takes a target: with the wrong one a move that is resumed, that replaces
-        //   another or that is given as a distance ends up to a whole turn off.
+        //   another or that is sent as a distance ends up to a whole turn off.
         // - Who picks the way round a move goes, the drive or the server.
         // - Turning at a speed: by its manual the iX7NH's Modulo function holds in profile
         //   position mode only.
@@ -340,7 +340,7 @@ fn settle_without_a_device(target: &mut Target, of_axes: &[Limits]) -> Option<St
 
 /// Settles an axis's parts, the first of `parts`. They are in the axis's unit: its speed per
 /// second, its acceleration per second squared. The position holds the travel as what it can
-/// read. The settings of an axis that takes moves start at the highest the machine states for
+/// read. The settings of an axis that accepts moves start at the highest the machine states for
 /// the axis and are held to the axis's limits; on any other axis they are read-only and hold
 /// none. Gives what stands against them.
 fn settle_parts(axis: &Target, scale: &AxisScale, parts: &mut [Target]) -> Vec<String> {

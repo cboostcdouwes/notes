@@ -736,26 +736,8 @@ mod tests {
         Pdo { index, mapping }
     }
 
-    fn entry(index: u16, subindex: u8, bit_offset: usize, bits: usize) -> Entry {
-        Entry { index, subindex, bit_offset, bits }
-    }
-
     fn at(index: u16, subindex: u8) -> EntryAddress {
         EntryAddress { index, subindex }
-    }
-
-    #[test]
-    fn every_mapped_entry_is_listed_at_its_offset_in_image_order() {
-        assert_eq!(
-            entries(&example_tx()),
-            [entry(0xF188, 0x0E, 0, 8), entry(0xF18C, 0x0E, 8, 16), entry(0xF100, 1, 24, 8), entry(0xF100, 2, 32, 8),]
-        );
-    }
-
-    #[test]
-    fn padding_is_left_out_of_the_entries_but_still_shifts_what_follows() {
-        let rx = vec![pdo(0x17F0, vec![0x0000_0004, 0xF788_0008])];
-        assert_eq!(entries(&rx), [entry(0xF788, 0, 4, 8)]);
     }
 
     #[test]
@@ -826,11 +808,6 @@ mod tests {
     }
 
     #[test]
-    fn a_declared_block_the_project_maps_is_taken() {
-        assert!(resolve_blocks(&entries(&example_tx()), &[block("FB1", 0x0E)]).is_ok());
-    }
-
-    #[test]
     fn the_rigs_seven_blocks_are_taken() {
         let blocks: Vec<_> = (0x0E..=0x14).map(|fb| block(&format!("FB{fb}"), fb)).collect();
         assert!(resolve_blocks(&entries(&rig_tx()), &blocks).is_ok());
@@ -849,19 +826,6 @@ mod tests {
         let swapped = BlockSpec { context: "FB1".to_owned(), state: at(0xF18C, 0x0E), diag: at(0xF188, 0x0E) };
         let problem = resolve_blocks(&entries(&example_tx()), &[swapped]).unwrap_err();
         assert!(problem.contains("16 bits, where a state is 8"), "{problem}");
-    }
-
-    /// The example mapping with 8 standard inputs behind the function block's info data.
-    fn example_tx_with_standard_inputs() -> Pdos {
-        let mut tx = example_tx();
-        tx.insert(1, pdo(0x1BF0, vec![0xF688_0008]));
-        tx
-    }
-
-    #[test]
-    fn standard_inputs_are_found_behind_whatever_precedes_them() {
-        let layout = layout(&rig_rx(), &example_tx_with_standard_inputs(), 8, 8).unwrap();
-        assert_eq!(layout.inputs, Field { bit_offset: 24, bits: 8 });
     }
 
     #[test]
@@ -901,17 +865,6 @@ mod tests {
         tx.push(pdo(0x1BFE, vec![0xF688_0020]));
         let problem = layout(&rig_rx(), &tx, 32, 8).unwrap_err();
         assert!(problem.contains("0xF688 is mapped twice"), "{problem}");
-    }
-
-    #[test]
-    fn bits_at_an_unaligned_offset_round_trip_without_touching_their_neighbours() {
-        let field = Field { bit_offset: 5, bits: 9 };
-        let mut image = [0xFF_u8; 3];
-        write_bits(&mut image, field, 0);
-        // Bits 0-4 and 14-23 are outside the field and stay set.
-        assert_eq!(image, [0b0001_1111, 0b1100_0000, 0xFF]);
-        write_bits(&mut image, field, 0b1_0110_1001);
-        assert_eq!(read_bits(&image, field), 0b1_0110_1001);
     }
 
     #[test]

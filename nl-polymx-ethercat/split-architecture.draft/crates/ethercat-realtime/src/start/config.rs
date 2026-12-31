@@ -49,11 +49,11 @@ pub struct AxisSetup {
     pub homing: Option<Homing>,
     /// How close to its target the axis counts as there, in the axis's unit.
     pub position_window: Option<f64>,
-    /// What a `Disable` does that is given while the axis moves or homes.
+    /// What a `Disable` does that is sent while the axis moves or homes.
     pub disable_while_moving: DisableWhileMoving,
 }
 
-/// What a `Disable` does that is given while its axis moves or homes: a fact of how the axis is
+/// What a `Disable` does that is sent while its axis moves or homes: a fact of how the axis is
 /// built, since a power stage switched off in motion lets an axis without a brake run on and
 /// lose its reference. The cycle carries it out, whatever the axis's driver. When control of the
 /// machine is lost every axis is stopped first and then switched off, whatever is stated here.
@@ -63,11 +63,11 @@ pub struct AxisSetup {
 #[cfg_attr(feature = "machine-file", serde(rename_all = "snake_case"))]
 pub enum DisableWhileMoving {
     /// The command is rejected as [`AxisRefusal::Busy`](ethercat_port::AxisRefusal): whoever
-    /// gave it stops the axis first. An axis that has not slowed down for its stop within a
-    /// second takes it, and is switched off in motion.
+    /// sent it stops the axis first. An axis that has not slowed down for its stop within a
+    /// second accepts it, and is switched off in motion.
     Refuse,
     /// The axis is stopped, and its power stage is switched off once it no longer moves. Until
-    /// then the axis takes a `Stop` and a `Disable`, which change nothing, and rejects every
+    /// then the axis accepts a `Stop` and a `Disable`, which change nothing, and rejects every
     /// other command as busy.
     #[default]
     StopFirst,
@@ -455,7 +455,7 @@ impl Config {
     /// value ([`Quantity::Value`]); its first value has to be within them. Limits are
     /// in the signal's unit and may have decimals; a value is compared with them as it is.
     ///
-    /// A virtual signal through which a position or a speed of an axis is given takes the
+    /// A virtual signal through which a position or a speed of an axis is sent takes the
     /// limits of that axis ([`Axis::limits_of`]), of several axes too: it is held to all of
     /// them. Its first value is not, since nobody gave it.
     pub fn limit<H: Limited>(&mut self, handle: H, quantity: Quantity, limits: impl Into<StatedLimits>) {

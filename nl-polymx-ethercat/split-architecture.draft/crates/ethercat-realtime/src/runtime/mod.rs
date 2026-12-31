@@ -26,8 +26,8 @@ pub struct RealtimeConfig {
     pub core: Option<usize>,
     /// Lock all memory, current and future, so the cycle never page-faults (Linux only).
     pub lock_memory: bool,
-    /// The most commands one period takes, which bounds its work: the command queue holds that
-    /// many, and a period takes all that are queued. A front end with more to submit waits for
+    /// The most commands one period reads, which bounds its work: the command queue holds that
+    /// many, and a period reads all that are queued. A front end with more to submit waits for
     /// the next period.
     pub max_commands_per_period: usize,
     /// The most periods the front end may leave events unprocessed. The events queue holds what
@@ -41,7 +41,7 @@ pub struct RealtimeConfig {
 
 impl RealtimeConfig {
     /// The sizes of the port's queues for a machine of which `reporting` targets report their
-    /// changes: every period takes at most `max_commands_per_period` commands and brings their
+    /// changes: every period reads at most `max_commands_per_period` commands and brings their
     /// outcomes, and one change per reporting target.
     pub fn capacities(&self, reporting: usize) -> Capacities {
         Capacities {

@@ -149,6 +149,37 @@ fn refuse_unverified(method: HomingMethod) -> Result<(), String> {
     }
 }
 
+/// The switches that are wired to an axis's inputs.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Switches {
+    pub positive_limit: bool,
+    pub negative_limit: bool,
+    /// The home switch.
+    pub reference: bool,
+}
+
+impl Switches {
+    /// Refuses a homing method that uses a switch that is not there. One that searches a home
+    /// switch in the travel turns around at the limit switch on that side.
+    pub fn check(&self, method: HomingMethod) -> Result<(), String> {
+        let reference = ("reference", self.reference);
+        let limit_at = |side: Side| match side {
+            Negative => ("negative_limit", self.negative_limit),
+            Positive => ("positive_limit", self.positive_limit),
+        };
+        let used = match method {
+            HomingMethod::LimitSwitch { at, .. } => vec![limit_at(at)],
+            HomingMethod::HomeSwitchToEnd { .. } => vec![reference],
+            HomingMethod::HomeSwitchInTravel { search_towards, .. } => vec![reference, limit_at(search_towards)],
+            _ => vec![],
+        };
+        match used.iter().find(|(_, wired)| !wired) {
+            Some((switch, _)) => Err(format!("{method:?} needs a {switch} input")),
+            None => Ok(()),
+        }
+    }
+}
+
 /// The CiA-402 state an axis reports in its statusword.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum DriveState {

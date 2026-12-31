@@ -23,7 +23,7 @@ use polymx_interface_0_0_5::proto::io::io_client::IoClient;
 use polymx_interface_0_0_5::proto::light_lift::light_lift_client::LightLiftClient;
 use polymx_interface_0_0_5::proto::safety::safety_client::SafetyClient;
 use polymx_interface_0_0_5::proto::signal::signal_client::SignalClient;
-use polymx_interface_0_0_5::proto::signal::value::Value as Given;
+use polymx_interface_0_0_5::proto::signal::value::Value as SignalLevel;
 use polymx_interface_0_0_5::proto::sled::sled_client::SledClient;
 use polymx_interface_0_0_5::proto::{bus, diagnostics, distance_sensor, faults, io, light_lift, safety, signal, sled};
 use polymx_interface_0_0_5::{LIGHTS, SLED, at_stop, distance};
@@ -469,11 +469,11 @@ async fn switching_an_interlocked_output_on_switches_its_partner_off_and_off_mov
         let members = interlock.keys["members"].as_array().unwrap();
         let [first, second] = [0, 1].map(|member| members[member].as_str().unwrap());
         for (switched, other) in [(first, second), (second, first)] {
-            let set = signal::Value { name: switched.to_owned(), value: Some(Given::State(true)) };
+            let set = signal::Value { name: switched.to_owned(), value: Some(SignalLevel::State(true)) };
             served.signal().set(session.request(set)).await.unwrap();
             assert!(on(switched) && !on(other), "{switched}");
         }
-        let set = signal::Value { name: first.to_owned(), value: Some(Given::State(false)) };
+        let set = signal::Value { name: first.to_owned(), value: Some(SignalLevel::State(false)) };
         served.signal().set(session.request(set)).await.unwrap();
         assert!(on(second), "{second}");
     }
@@ -495,10 +495,10 @@ async fn the_signals_described_are_those_a_terminal_carries_with_their_kind_and_
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_signal_is_refused_by_name_where_it_is_not_there_or_does_not_take_the_value() {
+async fn a_signal_is_refused_by_name_where_it_is_not_there_or_does_not_accept_the_value() {
     let served = served().await;
     let session = Session::kept(&served).await;
-    let (on, half) = (Some(Given::State(true)), Some(Given::PerMille(500)));
+    let (on, half) = (Some(SignalLevel::State(true)), Some(SignalLevel::PerMille(500)));
     for (name, value, refused) in [
         ("NoSuchSignal", on, Code::NotFound),
         ("Start", on, Code::InvalidArgument),
@@ -526,7 +526,7 @@ async fn an_input_is_told_at_once_and_on_every_change_by_number_and_by_name() {
     for level in [false, true, false] {
         served.with::<SimTerminal, _>(&name, |terminal| terminal.set_input(channel_of(&served.file, &name), level));
         assert_eq!(by_number.message().await.unwrap().unwrap().state, level);
-        assert_eq!(by_name.message().await.unwrap().unwrap().value, Some(Given::State(level)));
+        assert_eq!(by_name.message().await.unwrap().unwrap().value, Some(SignalLevel::State(level)));
     }
 }
 
@@ -1054,7 +1054,7 @@ fn the_file_of_the_first_step_has_every_signal_0_0_5_names() {
 #[test]
 fn the_file_of_the_first_step_has_no_block_a_client_of_0_0_5_cannot_satisfy() {
     // A fallback refuses the commands of clients that don't toggle its heartbeat, and the
-    // protection of the sled refuses moves 0.0.5 takes.
+    // protection of the sled refuses moves 0.0.5 accepts.
     let types: BTreeSet<String> = file().functions.into_iter().map(|block| block.block_type).collect();
     assert_eq!(types, ["move_profile", "mutually_exclusive"].map(str::to_owned).into());
 }

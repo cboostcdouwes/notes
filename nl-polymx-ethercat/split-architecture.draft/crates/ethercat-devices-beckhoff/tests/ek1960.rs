@@ -7,6 +7,7 @@ use ethercat_machine_file::Families;
 use ethercat_port::{Outcome, Reason, Value};
 use ethercat_realtime::{Config, RealtimeConfig, SimBus, SimHandle, StartError, build};
 use ethercat_testkit::{CountingAllocator, Rig, SimDevice, ring};
+use proptest::prelude::*;
 
 #[global_allocator]
 static ALLOCATOR: CountingAllocator = CountingAllocator;
@@ -21,13 +22,12 @@ const S11: u8 = 0x0F;
 const LIGHT_CURTAIN: u8 = 0x14;
 /// The machine file's channels.
 const TRIGGER: u8 = 0;
+const DOOR_LOCKED: u8 = 29;
 const LOCK_FAULT: u8 = 32;
 const ACK: u8 = 7;
 const RESET: u8 = 0;
 
 const RUN: u8 = 1;
-const SAFE: u8 = 3;
-const START: u8 = 6;
 
 fn families() -> Families {
     Families::new().family(Terminals).family(Ek1960Factory)
@@ -94,65 +94,17 @@ fn stop_trigger_on(signal: &str) -> String {
         .replace(&format!("[signal.{signal}]\n"), &format!("[signal.{signal}]\nstop_trigger = true\n"))
 }
 
-/// A block's state and its diagnosis.
-fn block(rig: &Rig, name: &str) -> (Value, Value) {
-    (rig.reading(name).value, rig.reading(&format!("{name}.{BLOCK_DIAGNOSIS}")).value)
-}
-
-/// The same as of the last stop.
-fn block_at_stop(rig: &Rig, name: &str) -> (Value, Value) {
-    let latched = |signal: String| rig.reading(&format!("{signal}.at_stop")).value;
-    (latched(name.to_owned()), latched(format!("{name}.{BLOCK_DIAGNOSIS}")))
-}
-
-fn status(state: u8, diag: u16) -> (Value, Value) {
-    (Value::Integer(state.into()), Value::Integer(diag.into()))
-}
-
 fn digital(rig: &Rig, name: &str) -> bool {
     rig.reading(name).value == Value::Boolean(true)
-}
-
-fn period(rig: &Rig) -> u64 {
-    rig.state.as_ref().unwrap().period
-}
-
-/// A safety project that puts the standard signals and one block at offsets that are not byte
-/// aligned: 5 bits of padding before the inputs, 3 before the outputs.
-fn unaligned(sim: &mut SimEk1960) {
-    sim.set_mapping(
-        &[(0x1BF0, &[0x0000_0005, 0xF688_0028, 0xF188_0F08, 0xF18C_0F10, 0xF188_1408, 0xF18C_1410])],
-        &[(0x17F0, &[0x0000_0003, 0xF788_0008])],
-    );
 }
 
 // -- startup: the safety project's mapping against the machine file --
 
 #[test]
-fn inputs_and_outputs_at_an_unaligned_bit_offset_read_and_write_their_own_bits() {
-    let mut rig = started_on(SAFETY, |sim| {
-        unaligned(sim);
-        sim.set_input(TRIGGER, true);
-        sim.set_input(LOCK_FAULT, true);
-        sim.set_block(S11, SAFE, 0x0101);
-    });
-    rig.step();
-    assert!(digital(&rig, "SafetyActive"));
-    assert!(digital(&rig, "SafetyLockFault"));
-    assert!(!digital(&rig, "SafetyDoorLocked"));
-    assert_eq!(block(&rig, "FB_EStop_S11"), status(SAFE, 0x0101));
-
-    assert_eq!(rig.command("SafetyAck", Value::Boolean(true)), Some(Outcome::Applied));
-    // Channel 7 behind 3 bits of padding: bit 10 of the output image, nothing else.
-    assert_eq!(rig.sim.outputs(EK1960), [0x00, 0x04]);
-    assert!(ek1960(&rig, |sim| sim.output(ACK)));
-}
-
-#[test]
 fn the_rigs_v5_door_lock_fault_on_bit_32_reaches_its_channel() {
     let mut rig = started_on(SAFETY, |sim| {
         sim.set_input(TRIGGER, true);
-        sim.set_input(29, true);
+        sim.set_input(DOOR_LOCKED, true);
         sim.set_input(LOCK_FAULT, true);
     });
     rig.step();
@@ -289,182 +241,173 @@ fn two_signals_on_one_channel_of_a_direction_are_refused_before_the_bus_is_touch
     refused_before_the_bus(&SAFETY.replace("channel = 29", "channel = 0"));
 }
 
-// -- function blocks --
+// -- what the safety logic sends, and what is kept of a stop --
 
-#[test]
-fn block_state_and_diagnosis_are_read_from_their_entries() {
-    let mut rig = running();
-    ek1960(&rig, |sim| sim.set_block(LIGHT_CURTAIN, 4, 0x0001));
-    rig.step();
-    assert_eq!(block(&rig, "FB_EStop_S11"), status(RUN, 0));
-    assert_eq!(block(&rig, "FB_LightCurtain"), status(4, 0x0001));
-    assert_eq!(rig.reading("FB_LightCurtain").fresh_at, Some(period(&rig)));
+/// The machine file's standard inputs with their channels, and its blocks with the subindex of
+/// their entries.
+const INPUTS: [(&str, u8); 3] =
+    [("SafetyActive", TRIGGER), ("SafetyDoorLocked", DOOR_LOCKED), ("SafetyLockFault", LOCK_FAULT)];
+const BLOCKS: [(&str, u8); 2] = [("FB_EStop_S11", S11), ("FB_LightCurtain", LIGHT_CURTAIN)];
+
+/// Every signal of the two, the state of a block and then its diagnosis.
+fn signals() -> Vec<String> {
+    let blocks = BLOCKS.iter().flat_map(|(name, _)| [name.to_string(), format!("{name}.{BLOCK_DIAGNOSIS}")]);
+    INPUTS.iter().map(|(name, _)| name.to_string()).chain(blocks).collect()
 }
 
-#[test]
-fn every_block_reads_no_data_before_the_first_exchange() {
-    let mut rig = started_on(SAFETY, |sim| sim.set_block(S11, RUN, 0));
-    rig.sim.set_failing(true);
-    rig.step();
-    assert_eq!(block(&rig, "FB_EStop_S11"), status(0, 0));
-    assert_eq!(rig.reading("FB_EStop_S11").fresh_at, None);
+/// What the safety logic puts in one exchange: the wire of each of [`INPUTS`], each of [`BLOCKS`].
+#[derive(Clone, Copy)]
+struct Sent {
+    wires: [bool; INPUTS.len()],
+    blocks: [(u8, u16); BLOCKS.len()],
 }
 
-#[test]
-fn a_state_without_a_name_is_read_as_its_number() {
-    let mut rig = running();
-    let machine = &rig.port.description;
-    let described = &machine.targets[usize::from(machine.target("FB_LightCurtain").unwrap())];
-    let name = |state: u8| described.meaning_of(state.into());
-    assert!(name(RUN).is_some());
-    let unnamed = (0..=u8::MAX).find(|state| name(*state).is_none()).unwrap();
-    ek1960(&rig, |sim| sim.set_block(LIGHT_CURTAIN, unnamed, u16::MAX));
-    rig.step();
-    assert_eq!(block(&rig, "FB_LightCurtain"), status(unnamed, u16::MAX));
-}
-
-#[test]
-fn a_failed_exchange_leaves_inputs_and_blocks_stale() {
-    let mut rig = running();
-    let read_at = period(&rig);
-    rig.sim.set_failing(true);
-    rig.steps(3);
-    for name in ["FB_EStop_S11", "SafetyActive"] {
-        assert_eq!(rig.reading(name).fresh_at, Some(read_at), "{name}");
+/// On one line, for a failure to show a period per line.
+impl std::fmt::Debug for Sent {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "wires {:?}, blocks {:X?}", self.wires, self.blocks)
     }
-    rig.sim.set_failing(false);
-    rig.step();
-    assert_eq!(rig.reading("FB_EStop_S11").fresh_at, Some(period(&rig)));
 }
 
-// -- the stop latch --
-
-fn trip(rig: &mut Rig, light_curtain: (u8, u16)) {
-    ek1960(rig, |sim| {
-        sim.set_block(LIGHT_CURTAIN, light_curtain.0, light_curtain.1);
-        sim.set_input(TRIGGER, false);
-    });
-    rig.step();
+/// How the machine file declares the inputs: which of them is the stop trigger, and which read
+/// inverted.
+#[derive(Debug, Clone, Copy)]
+struct Declared {
+    trigger: usize,
+    active_low: [bool; INPUTS.len()],
 }
 
-#[test]
-fn a_falling_trigger_latches_the_blocks_into_the_at_stop_targets_and_raises_stop_once() {
-    let mut rig = running();
-    trip(&mut rig, (SAFE, 0x0001));
-    let stopped_at = period(&rig);
-    rig.steps(3);
-    assert_eq!(block_at_stop(&rig, "FB_LightCurtain"), status(SAFE, 0x0001));
-    assert_eq!(block_at_stop(&rig, "FB_EStop_S11"), status(RUN, 0));
-    // Fresh as of the period the trigger fell, which dates the latch.
-    assert_eq!(rig.reading("FB_LightCurtain.at_stop").fresh_at, Some(stopped_at));
-    assert_eq!(rig.edges(STOP), (1, 0));
+impl Declared {
+    fn machine(&self) -> String {
+        let mut text = stop_trigger_on(INPUTS[self.trigger].0);
+        for ((name, _), _) in INPUTS.iter().zip(self.active_low).filter(|(_, active_low)| *active_low) {
+            let table = format!("[signal.{name}]\n");
+            text = text.replace(&table, &format!("{table}active_low = true\n"));
+        }
+        text
+    }
+
+    /// What each of [`signals`] reads of an exchange.
+    fn reads(&self, sent: &Sent) -> Vec<Value> {
+        let inputs = sent.wires.iter().zip(self.active_low).map(|(wire, low)| Value::Boolean(*wire != low));
+        let blocks = sent.blocks.iter().flat_map(|(state, diagnosis)| [i64::from(*state), i64::from(*diagnosis)]);
+        inputs.chain(blocks.map(Value::Integer)).collect()
+    }
+
+    fn trigger_is_high(&self, sent: &Sent) -> bool {
+        sent.wires[self.trigger] != self.active_low[self.trigger]
+    }
 }
 
-#[test]
-fn a_falling_trigger_latches_the_inputs_as_the_machine_reads_them_until_the_next_stop() {
-    let door = "[signal.SafetyDoorLocked]\n";
-    let text = SAFETY.replace(door, &format!("{door}active_low = true\n"));
-    let mut rig = started_on(&text, |sim| sim.set_input(TRIGGER, true));
-    rig.step();
-    let latched = |rig: &Rig| {
-        ["SafetyActive", "SafetyDoorLocked", "SafetyLockFault"]
-            .map(|input| rig.reading(&format!("{input}.at_stop")).value)
-    };
-    assert_eq!(rig.reading("SafetyDoorLocked.at_stop").fresh_at, None);
-
-    ek1960(&rig, |sim| sim.set_input(LOCK_FAULT, true));
-    trip(&mut rig, (SAFE, 0));
-    let at_the_stop = [false, true, true].map(Value::Boolean);
-    assert_eq!(latched(&rig), at_the_stop);
-    assert_eq!(rig.reading("SafetyDoorLocked.at_stop").fresh_at, Some(period(&rig)));
-
-    ek1960(&rig, |sim| sim.set_input(LOCK_FAULT, false));
-    rig.steps(2);
-    assert_eq!(latched(&rig), at_the_stop);
+fn declared() -> impl Strategy<Value = Declared> {
+    (0..INPUTS.len(), any::<[bool; INPUTS.len()]>()).prop_map(|(trigger, active_low)| Declared { trigger, active_low })
 }
 
-#[test]
-fn later_block_changes_do_not_alter_the_latched_values() {
-    let mut rig = running();
-    trip(&mut rig, (SAFE, 0));
-    ek1960(&rig, |sim| sim.set_block(LIGHT_CURTAIN, START, 0x0002));
-    rig.steps(2);
-    assert_eq!(block(&rig, "FB_LightCurtain"), status(START, 0x0002));
-    assert_eq!(block_at_stop(&rig, "FB_LightCurtain"), status(SAFE, 0));
+/// The entries of the safety project this server reads: 40 standard inputs, then the state and the
+/// diagnosis of each of [`BLOCKS`].
+const ENTRIES: [u32; 5] = [0xF688_0028, 0xF188_0F08, 0xF18C_0F10, 0xF188_1408, 0xF18C_1410];
+
+/// The mapping a safety project leaves, per PDO.
+#[derive(Clone)]
+struct Project(Vec<Vec<u32>>);
+
+impl std::fmt::Debug for Project {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{:08X?}", self.0)
+    }
 }
 
-#[test]
-fn the_stop_condition_clears_when_the_trigger_is_high_again() {
-    let mut rig = running();
-    trip(&mut rig, (SAFE, 0));
-    ek1960(&rig, |sim| sim.set_input(TRIGGER, true));
-    rig.steps(2);
-    assert_eq!(rig.edges(STOP), (1, 1));
+/// The entries in any order, with any padding before each, cut into PDOs anywhere.
+fn project() -> impl Strategy<Value = Project> {
+    let entries = ENTRIES.to_vec();
+    let around = prop::collection::vec((0..=16u32, any::<bool>()), entries.len());
+    (Just(entries).prop_shuffle(), around).prop_map(|(entries, around)| {
+        let mut pdos = vec![vec![]];
+        for (entry, (padding, cut)) in entries.into_iter().zip(around) {
+            if cut {
+                pdos.push(vec![]);
+            }
+            let last = pdos.last_mut().unwrap();
+            last.extend((padding > 0).then_some(padding));
+            last.push(entry);
+        }
+        Project(pdos)
+    })
 }
 
-#[test]
-fn a_newer_stop_replaces_the_latched_values() {
-    let mut rig = running();
-    trip(&mut rig, (SAFE, 0));
-    ek1960(&rig, |sim| {
-        sim.set_block(LIGHT_CURTAIN, RUN, 0);
-        sim.set_input(TRIGGER, true);
-    });
-    rig.step();
-    trip(&mut rig, (4, 0x0003));
-    assert_eq!(block_at_stop(&rig, "FB_LightCurtain"), status(4, 0x0003));
-    assert_eq!(rig.reading("FB_LightCurtain.at_stop").fresh_at, Some(period(&rig)));
-    assert_eq!(rig.edges(STOP), (2, 1));
+/// Every period what the logic sends, or `None` for an exchange that fails.
+fn history() -> impl Strategy<Value = Vec<Option<Sent>>> {
+    let sent = (any::<[bool; INPUTS.len()]>(), any::<[(u8, u16); BLOCKS.len()]>())
+        .prop_map(|(wires, blocks)| Sent { wires, blocks });
+    prop::collection::vec(prop::option::weighted(0.8, sent), 1..40)
 }
 
-#[test]
-fn a_trigger_low_from_the_first_exchange_raises_stop_and_latches_no_block() {
-    let mut rig = started_on(SAFETY, |sim| sim.set_block(LIGHT_CURTAIN, SAFE, 0));
-    rig.steps(3);
-    assert_eq!(block_at_stop(&rig, "FB_LightCurtain"), status(0, 0));
-    assert_eq!(rig.reading("FB_LightCurtain.at_stop").fresh_at, None);
-    assert_eq!(rig.edges(STOP), (1, 0));
-}
+proptest! {
+    #![proptest_config(ProptestConfig { failure_persistence: None, ..ProptestConfig::default() })]
 
-#[test]
-fn an_active_low_trigger_stops_as_its_signal_falls_which_is_as_its_wire_rises() {
-    let trigger = "group = \"Safety\"\nstop_trigger = true\n";
-    let text = SAFETY.replace(trigger, &format!("{trigger}active_low = true\n"));
-    let mut rig = started_on(&text, |sim| sim.set_block(LIGHT_CURTAIN, SAFE, 0x0001));
-    rig.step();
-    assert!(digital(&rig, "SafetyActive"));
-    assert_eq!(rig.edges(STOP), (0, 0));
-    ek1960(&rig, |sim| sim.set_input(TRIGGER, true));
-    rig.step();
-    assert!(!digital(&rig, "SafetyActive"));
-    assert_eq!(rig.edges(STOP), (1, 0));
-    assert_eq!(block_at_stop(&rig, "FB_LightCurtain"), status(SAFE, 0x0001));
-    ek1960(&rig, |sim| sim.set_input(TRIGGER, false));
-    rig.step();
-    assert_eq!(rig.edges(STOP), (1, 1));
-}
+    /// The stop trigger falls in the exchange that carries it low after one that carried it high;
+    /// `at_stop` is what that exchange carried, and `stop` is on while the trigger is low.
+    #[test]
+    fn every_signal_reads_the_last_exchange_and_its_at_stop_part_the_last_one_the_trigger_fell_in(
+        declared in declared(),
+        project in project(),
+        history in history(),
+    ) {
+        let pdos: Vec<(u16, &[u32])> = (0x1BF0..).zip(project.0.iter().map(Vec::as_slice)).collect();
+        let mut rig = started_on(&declared.machine(), |sim| sim.set_mapping(&pdos, &[(0x17F0, &[0xF788_0008])]));
+        let mut exchanged: Vec<(u64, Sent)> = Vec::new();
+        for (period, sent) in (1..).zip(history) {
+            rig.sim.set_failing(sent.is_none());
+            if let Some(sent) = sent {
+                ek1960(&rig, |sim| {
+                    INPUTS.iter().zip(sent.wires).for_each(|((_, channel), level)| sim.set_input(*channel, level));
+                    BLOCKS.iter().zip(sent.blocks).for_each(|((_, sub), (state, diag))| sim.set_block(*sub, state, diag));
+                });
+                exchanged.push((period, sent));
+            }
+            prop_assert_eq!(rig.step_counting_allocations(), 0, "allocations in period {}", period);
 
-#[test]
-fn a_trigger_that_rises_latches_no_block_and_clears_stop() {
-    let mut rig = started_on(SAFETY, |_| ());
-    rig.step();
-    ek1960(&rig, |sim| sim.set_input(TRIGGER, true));
-    rig.steps(2);
-    assert_eq!(rig.reading("FB_LightCurtain.at_stop").fresh_at, None);
-    assert_eq!(rig.edges(STOP), (1, 1));
-}
+            let high = |exchange: &(u64, Sent)| declared.trigger_is_high(&exchange.1);
+            let last = exchanged.last();
+            let fell = exchanged.windows(2).rfind(|two| high(&two[0]) && !high(&two[1])).map(|two| &two[1]);
+            for (part, of) in [("", last), (".at_stop", fell)] {
+                for (n, name) in signals().iter().enumerate() {
+                    let read = rig.reading(&format!("{name}{part}"));
+                    prop_assert_eq!(read.fresh_at, of.map(|(at, _)| *at), "{}{} is fresh of, in period {}", name, part, period);
+                    let value = match of {
+                        Some((_, sent)) => declared.reads(sent)[n],
+                        None if n < INPUTS.len() => continue,
+                        None => Value::Integer(0),
+                    };
+                    prop_assert_eq!(read.value, value, "{}{} in period {}", name, part, period);
+                }
+            }
+            let stopped = last.is_some_and(|last| !high(last));
+            prop_assert_eq!(digital(&rig, STOP), stopped, "{} in period {}", STOP, period);
+        }
+    }
 
-#[test]
-fn the_trigger_is_read_from_its_own_channel() {
-    let text = stop_trigger_on("SafetyDoorLocked");
-    let mut rig = started_on(&text, |sim| sim.set_input(29, true));
-    rig.step();
-    ek1960(&rig, |sim| sim.set_input(TRIGGER, false));
-    rig.step();
-    assert_eq!(rig.edges(STOP), (0, 0));
-    ek1960(&rig, |sim| sim.set_input(29, false));
-    rig.step();
-    assert_eq!(rig.edges(STOP), (1, 0));
+    /// The outputs a client switches, in a project with padding before its standard signals.
+    #[test]
+    fn every_output_is_its_own_bit_of_the_image_wherever_the_project_puts_them(
+        padding in 0..=16u32,
+        commands in prop::collection::vec((prop::sample::select(vec![("SafetyReset", RESET), ("SafetyAck", ACK)]), any::<bool>()), 1..10),
+    ) {
+        let entries: Vec<u32> = (padding > 0).then_some(padding).into_iter().chain([0xF788_0008]).collect();
+        let mut rig = started_on(SAFETY, |sim| {
+            sim.set_mapping(&[(0x1BF0, &ENTRIES)], &[(0x17F0, &entries)]);
+        });
+        rig.step();
+        let mut on = 0u32;
+        for ((name, channel), level) in commands {
+            prop_assert_eq!(rig.command(name, Value::Boolean(level)), Some(Outcome::Applied));
+            let bit = 1 << (padding + u32::from(channel));
+            on = if level { on | bit } else { on & !bit };
+            let image = rig.sim.outputs(EK1960);
+            let image = image.iter().rev().fold(0, |image, byte| image << 8 | u32::from(*byte));
+            prop_assert_eq!(image, on, "the outputs, as bits {:b} for {:b}", image, on);
+        }
+    }
 }
 
 // -- commands --
@@ -480,16 +423,6 @@ fn an_output_command_is_carried_by_the_next_exchange() {
     assert_eq!(rig.outcome(id), Some(Outcome::Applied));
     assert!(ek1960(&rig, |sim| sim.output(ACK)));
     assert!(digital(&rig, "SafetyAck"));
-}
-
-#[test]
-fn an_output_switched_off_goes_off_and_leaves_the_other_outputs_on() {
-    let mut rig = running();
-    for output in ["SafetyReset", "SafetyAck"] {
-        assert_eq!(rig.command(output, Value::Boolean(true)), Some(Outcome::Applied));
-    }
-    assert_eq!(rig.command("SafetyAck", Value::Boolean(false)), Some(Outcome::Applied));
-    assert_eq!([RESET, ACK].map(|channel| ek1960(&rig, |sim| sim.output(channel))), [true, false]);
 }
 
 #[test]
@@ -530,33 +463,4 @@ fn a_function_sets_a_terminal_output_off_in_the_period_an_ek1960_input_reads_low
     assert_eq!(rig.command("Lamp", Value::Boolean(true)), Some(Outcome::Applied));
     rig.step();
     assert_eq!(rig.sim.outputs(LAMPS), [0x00]);
-}
-
-// -- invariant, not a behaviour: the device's period code doesn't allocate --
-
-#[test]
-fn periods_with_a_stop_latch_commands_and_a_bus_failure_dont_allocate() {
-    let mut rig = running();
-    let mut allocations = 0;
-    for period in 0..300_u32 {
-        match period {
-            50 => {
-                rig.send("SafetyAck", Value::Boolean(true));
-            }
-            100 => ek1960(&rig, |sim| {
-                sim.set_block(LIGHT_CURTAIN, SAFE, 1);
-                sim.set_input(TRIGGER, false);
-            }),
-            150 => ek1960(&rig, |sim| {
-                sim.set_block(LIGHT_CURTAIN, RUN, 0);
-                sim.set_input(TRIGGER, true);
-            }),
-            200 => ek1960(&rig, |sim| sim.set_input(TRIGGER, false)),
-            _ => {}
-        }
-        rig.sim.set_failing(period % 97 == 96);
-        allocations += rig.step_counting_allocations();
-    }
-    assert_eq!(allocations, 0);
-    assert_eq!(rig.edges(STOP), (2, 1));
 }

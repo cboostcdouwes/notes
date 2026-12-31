@@ -1,4 +1,4 @@
-//! `Home` as 0.0.5's clients give it: the axis's power stage is switched on first where it is
+//! `Home` as 0.0.5's clients send it: the axis's power stage is switched on first where it is
 //! off, which 0.0.5 does by itself.
 
 use super::machine::MachineOf005;
@@ -18,14 +18,14 @@ pub(crate) struct HomedAxis {
     pub place: Place,
     /// Counts the commands that end a homing that still waits for the power stage.
     ended: watch::Sender<u64>,
-    /// Held while a homing that has waited, or a command that ends one, is given: of the two,
-    /// the one given last is the one that holds.
-    giving: Mutex<()>,
+    /// Held while a homing that has waited, or a command that ends one, is sent: of the two,
+    /// the one sent last is the one that holds.
+    sending: Mutex<()>,
 }
 
 impl HomedAxis {
     pub fn new(axis: TargetId, place: Place) -> HomedAxis {
-        HomedAxis { axis, place, ended: watch::Sender::new(0), giving: Mutex::new(()) }
+        HomedAxis { axis, place, ended: watch::Sender::new(0), sending: Mutex::new(()) }
     }
 
     pub fn command(&self, command: AxisCommand) -> (TargetId, Value) {
@@ -50,13 +50,13 @@ impl MachineOf005 {
         Err(Status::unavailable("the realtime part ended"))
     }
 
-    /// Homes the axis, once its power stage is on. The answer comes when the homing was taken.
+    /// Homes the axis, once its power stage is on. The answer comes when the homing was accepted.
     pub(crate) async fn home(&self, authority: &Authority, axis: &HomedAxis) -> Result<Receipt, Status> {
         self.renewed(authority)?;
         let stopped = || Status::aborted("the homing was stopped before the power stage was on");
         let mut ended = axis.ended.subscribe();
         if self.is_off(axis) {
-            self.applied(self.give(authority, &[axis.command(AxisCommand::Enable)]).await?).await?;
+            self.applied(self.send(authority, &[axis.command(AxisCommand::Enable)]).await?).await?;
             tokio::select! {
                 powered = tokio::time::timeout(POWER_STAGE_ON_WITHIN, self.powered(axis)) => {
                     let late = || Status::failed_precondition("the power stage did not come on in time");
@@ -65,18 +65,18 @@ impl MachineOf005 {
                 _ = ended.changed() => return Err(stopped()),
             }
         }
-        let given = {
-            let _giving = axis.giving.lock().await;
+        let queued = {
+            let _sending = axis.sending.lock().await;
             if ended.has_changed().unwrap_or(true) {
                 return Err(stopped());
             }
-            self.give(authority, &[axis.command(AxisCommand::Home)]).await?
+            self.send(authority, &[axis.command(AxisCommand::Home)]).await?
         };
-        let command = self.applied(given).await?;
+        let command = self.applied(queued).await?;
         self.credited(authority, &[axis.place], command)
     }
 
-    /// Gives a command after which no homing given before it may start.
+    /// Sends a command after which no homing sent before it may start.
     pub(crate) async fn end_homing_with(
         &self,
         authority: &Authority,
@@ -84,12 +84,12 @@ impl MachineOf005 {
         command: AxisCommand,
     ) -> Result<Receipt, Status> {
         self.renewed(authority)?;
-        let given = {
-            let _giving = axis.giving.lock().await;
+        let queued = {
+            let _sending = axis.sending.lock().await;
             axis.ended.send_modify(|count| *count += 1);
-            self.give(authority, &[axis.command(command)]).await?
+            self.send(authority, &[axis.command(command)]).await?
         };
-        let command = self.applied(given).await?;
+        let command = self.applied(queued).await?;
         self.credited(authority, &[axis.place], command)
     }
 }

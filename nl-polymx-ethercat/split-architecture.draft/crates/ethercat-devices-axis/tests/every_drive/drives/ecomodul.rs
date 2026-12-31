@@ -18,9 +18,15 @@ impl DriveUnderTest for Ecomodul {
 
     const DEVICE: &'static str = r#"model = "ECOMODUL"
 axis.1.increments_per_revolution = 8000"#;
-    const SIGNAL: &'static str = "axis = 1
-rated_current = 2000
-inputs.positive_limit = { input = 1, normally_closed = false }";
+    const SIGNAL: &'static [&'static str] = &[
+        "axis = 1",
+        "rated_current = 2000",
+        "inputs.positive_limit = { input = 1, normally_closed = false }",
+        "inputs.negative_limit = { input = 2, normally_closed = false }",
+        "inputs.reference = { input = 3, normally_closed = false }",
+        "end_stop = { current = 1000, time_ms = 100 }",
+    ];
+    const SIGNAL_OF_ITS_HOMING: &'static [&'static str] = Self::SIGNAL.split_at(3).0;
 
     fn setup() -> AxisSetup {
         let method = HomingMethod::LimitSwitch { at: Side::Positive, at_index_pulse: false };

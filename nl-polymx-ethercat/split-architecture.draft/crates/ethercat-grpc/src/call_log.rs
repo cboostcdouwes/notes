@@ -1,6 +1,6 @@
-//! The lines in the log about calls that give the machine no commands: one for every `Hello`,
-//! and one for every `Command` call that is refused before its commands are given. The front end
-//! writes the line of those that are given.
+//! The lines in the log about calls that send the machine no commands: one for every `Hello`,
+//! and one for every `Command` call that is refused before its commands are queued. The front end
+//! writes the line of those that are queued.
 
 use crate::proto;
 use crate::service::Answered;

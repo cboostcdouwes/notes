@@ -196,7 +196,7 @@ mod tests {
     }
 
     #[test]
-    fn an_axis_in_its_drives_units_takes_whole_positions_and_speeds_and_reads_them_as_they_are() {
+    fn an_axis_in_its_drives_units_accepts_whole_positions_and_speeds_and_reads_them_as_they_are() {
         let axis = AxisScale::in_the_drives_units();
         assert_eq!(axis.command(move_to(-3.0)), Ok(move_to(-3.0)));
         assert_eq!(axis.command(move_to(2.4)), Ok(move_to(2.0)));

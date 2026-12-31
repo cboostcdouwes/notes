@@ -21,7 +21,7 @@ fn with_light(keys: &str) -> String {
 }
 
 fn in_volts() -> String {
-    with_light(&format!("unit = \"V\"\nscale = {{ device = {COUNTS_PER_VOLT} }}\n"))
+    with_light(&format!("scale = {{ unit = \"V\", device = {COUNTS_PER_VOLT} }}\n"))
 }
 
 fn per_volt() -> Scale {
@@ -95,7 +95,7 @@ fn the_devices_range_is_described_in_the_scales_unit_and_a_value_beyond_it_is_re
 
 #[test]
 fn a_scale_with_a_negative_device_turns_a_number_and_its_range_round() {
-    let reversed = format!("unit = \"V\"\nscale = {{ device = -{COUNTS_PER_VOLT} }}\n");
+    let reversed = format!("scale = {{ unit = \"V\", device = -{COUNTS_PER_VOLT} }}\n");
     let mut rig = Rig::new(devices(&with_light(&reversed)));
     let range = light(&rig).limits_of(Quantity::Value).unwrap();
     assert_eq!(range.max, Some(0.0));
@@ -109,7 +109,7 @@ fn a_scale_with_a_negative_device_turns_a_number_and_its_range_round() {
 
 #[test]
 fn limits_in_a_signals_table_are_in_the_signals_unit() {
-    let keys = format!("unit = \"V\"\nscale = {{ device = {COUNTS_PER_VOLT} }}\nlimits.value = {{ max = 5 }}\n");
+    let keys = format!("scale = {{ unit = \"V\", device = {COUNTS_PER_VOLT} }}\nlimits.value = {{ max = 5 }}\n");
     let mut rig = Rig::new(devices(&with_light(&keys)));
     assert_eq!(light(&rig).limits_of(Quantity::Value).and_then(|limits| limits.max), Some(5.0));
     rig.step();
@@ -138,7 +138,7 @@ fn limits_in_the_file_are_in_the_unit_of_a_scale_given_in_code_after_the_load() 
 
 #[test]
 fn a_scale_reads_into_the_signal_with_its_unit_its_ratio_and_its_direction() {
-    let keys = "unit = \"deg\"\nscale = { device = -7, units = 3 }\n";
+    let keys = "scale = { unit = \"deg\", device = -7, units = 3 }\n";
     let machine = Machine::parse(&with_light(keys)).unwrap();
     let light = machine.signals.iter().find(|signal| signal.name == "Light").unwrap();
     let counting_down = Scale::ratio(NonZeroI32::new(-7).unwrap(), NonZeroU32::new(3).unwrap(), "deg");
@@ -146,16 +146,10 @@ fn a_scale_reads_into_the_signal_with_its_unit_its_ratio_and_its_direction() {
 }
 
 #[test]
-fn a_unit_without_a_scale_and_a_scale_without_a_unit_are_refused() {
-    assert!(Machine::parse(&with_light("unit = \"V\"\n")).is_err());
-    assert!(Machine::parse(&with_light("scale = { device = 3000 }\n")).is_err());
-}
-
-#[test]
 fn a_key_a_scale_or_a_limit_does_not_have_is_refused() {
     for keys in [
-        "unit = \"V\"\nscale = { device = 3000, offset = 1 }\n",
-        "unit = \"V\"\nscale = { device = 3000, reversed = true }\n",
+        "scale = { unit = \"V\", device = 3000, offset = 1 }\n",
+        "scale = { unit = \"V\", device = 3000, reversed = true }\n",
         "limits.value = { most = 5 }\n",
         "limits.brightness = { max = 5 }\n",
     ] {
@@ -165,14 +159,14 @@ fn a_key_a_scale_or_a_limit_does_not_have_is_refused() {
 
 /// What the load reports of the light's table with this scale.
 fn problems_of_scale(scale: &str) -> Vec<String> {
-    let keys = format!("unit = \"V\"\nscale = {scale}\n");
+    let keys = format!("scale = {scale}\n");
     let ethercat_machine_file::LoadError(problems) = Machine::parse(&with_light(&keys)).err().expect("refused");
     problems
 }
 
 #[test]
 fn a_scale_whose_device_is_zero_is_refused_naming_the_signal_and_the_key() {
-    let problems = problems_of_scale("{ device = 0 }");
+    let problems = problems_of_scale("{ unit = \"V\", device = 0 }");
     assert_eq!(problems.len(), 1, "{problems:?}");
     assert!(problems[0].contains("Light") && problems[0].contains("scale.device"), "{problems:?}");
 }
@@ -180,7 +174,7 @@ fn a_scale_whose_device_is_zero_is_refused_naming_the_signal_and_the_key() {
 #[test]
 fn a_scale_whose_units_are_zero_or_negative_is_refused_naming_the_signal_and_the_key() {
     for units in [0, -3] {
-        let problems = problems_of_scale(&format!("{{ device = 3000, units = {units} }}"));
+        let problems = problems_of_scale(&format!("{{ unit = \"V\", device = 3000, units = {units} }}"));
         assert_eq!(problems.len(), 1, "{problems:?}");
         assert!(problems[0].contains("Light") && problems[0].contains("scale.units"), "{problems:?}");
     }
@@ -188,15 +182,15 @@ fn a_scale_whose_units_are_zero_or_negative_is_refused_naming_the_signal_and_the
 
 #[test]
 fn a_scale_whose_numbers_32_bits_do_not_hold_is_refused() {
-    assert_eq!(problems_of_scale("{ device = 3000000000 }").len(), 1);
-    assert_eq!(problems_of_scale("{ device = 3000, units = 5000000000 }").len(), 1);
+    assert_eq!(problems_of_scale("{ unit = \"V\", device = 3000000000 }").len(), 1);
+    assert_eq!(problems_of_scale("{ unit = \"V\", device = 3000, units = 5000000000 }").len(), 1);
 }
 
 #[test]
 fn a_scale_on_a_level_is_a_configuration_problem() {
     let lamp = "[signal.Lamp]\ndevice = 2\nchannel = 7\n";
     assert!(CLAMP.contains(lamp));
-    let scaled = CLAMP.replace(lamp, &format!("{lamp}unit = \"V\"\nscale = {{ device = 2 }}\n"));
+    let scaled = CLAMP.replace(lamp, &format!("{lamp}scale = {{ unit = \"V\", device = 2 }}\n"));
     let problems = problems(devices(&scaled));
     assert_eq!(problems.len(), 1, "{problems:?}");
     assert!(problems[0].contains("Lamp"), "{problems:?}");
@@ -242,7 +236,7 @@ fn a_function_that_took_a_number_before_it_got_its_scale_sets_and_reads_it_in_th
 
 #[test]
 fn a_limit_in_the_file_may_have_decimals() {
-    let keys = format!("unit = \"V\"\nscale = {{ device = {COUNTS_PER_VOLT} }}\nlimits.value = {{ max = 4.5 }}\n");
+    let keys = format!("scale = {{ unit = \"V\", device = {COUNTS_PER_VOLT} }}\nlimits.value = {{ max = 4.5 }}\n");
     let mut rig = Rig::new(devices(&with_light(&keys)));
     rig.step();
     let (at, above) = (rig.send("Light", Value::Float(Some(4.5))), rig.send("Light", Value::Float(Some(4.6))));
@@ -255,7 +249,7 @@ fn a_limit_in_the_file_may_have_decimals() {
 
 #[test]
 fn a_scale_of_points_gives_a_number_the_values_and_the_limits_between_them() {
-    let table = "unit = \"%\"\nscale = { points = [[0, 100], [16000, 80], [32767, 35]] }\n";
+    let table = "scale = { unit = \"%\", points = [[0, 100], [16000, 80], [32767, 35]] }\n";
     let mut rig = Rig::new(devices(&with_light(table)));
     rig.step();
     assert_eq!(rig.reading("Light").value, Value::Float(Some(100.0)));
@@ -270,16 +264,16 @@ fn a_scale_of_points_gives_a_number_the_values_and_the_limits_between_them() {
 #[test]
 fn a_scale_that_is_no_one_conversion_stops_the_loading() {
     let refused = [
-        "{ }",
-        "{ units = 2 }",
-        "{ device = 2, points = [[0, 0], [1, 1]] }",
-        "{ units = 2, points = [[0, 0], [1, 1]] }",
-        "{ points = [[0, 0]] }",
-        "{ points = [[0, 0], [1, 1], [2, 0]] }",
+        "{ device = 2 }",
+        "{ unit = \"%\" }",
+        "{ unit = \"%\", units = 2 }",
+        "{ unit = \"%\", device = 2, points = [[0, 0], [1, 1]] }",
+        "{ unit = \"%\", units = 2, points = [[0, 0], [1, 1]] }",
+        "{ unit = \"%\", points = [[0, 0]] }",
+        "{ unit = \"%\", points = [[0, 0], [1, 1], [2, 0]] }",
     ];
     for scale in refused {
-        let text = with_light(&format!("unit = \"%\"\nscale = {scale}\n"));
-        let problems = Machine::parse(&text).err().unwrap_or_else(|| panic!("{scale} loads")).0;
+        let problems = problems_of_scale(scale);
         assert!(problems.iter().any(|problem| problem.contains("Light")), "{scale}: {problems:?}");
     }
 }

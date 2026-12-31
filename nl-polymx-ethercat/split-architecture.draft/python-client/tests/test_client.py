@@ -45,7 +45,7 @@ def test_a_name_the_machine_lacks_fails_the_connect(address, machine):
 
 
 def test_a_set_is_applied_and_read_back(machine):
-    # A level no terminal backs: the machine holds what it was given.
+    # A level no terminal backs: the machine holds what it was sent.
     held = targets(machine, pb.KIND_BOOLEAN, writable=True, virtual=True)[0].name
     for level in (True, False):
         applied_in = machine.set(held, level)
@@ -77,7 +77,7 @@ def test_an_integer_target_takes_an_int_reads_as_one_and_rejects_a_float_and_a_b
 
 
 @pytest.mark.parametrize("number", [-2**63, -1, 0, 2**53 + 1, 2**63 - 1])
-def test_an_integer_of_64_bits_is_given_and_read_as_it_is(number):
+def test_an_integer_of_64_bits_is_sent_and_read_as_it_is(number):
     carried = pb.Value.FromString(_value(number, pb.KIND_INTEGER).SerializeToString())
     assert repr(_plain(carried)) == repr(number)
 
@@ -109,7 +109,7 @@ def test_a_rejection_in_a_group_names_its_command(machine):
         machine.command([(setting.name, most), (setting.name, most + 1), (setting.name, most)])
     assert (rejected.value.command, rejected.value.target) == (1, setting.name)
     assert rejected.value.reason == "out_of_range"
-    assert rejected.value.given and rejected.value.period > 0
+    assert rejected.value.queued and rejected.value.period > 0
     # The command before the rejected one stays applied.
     assert machine.read(setting.name)[setting.name].value == pytest.approx(most)
 
@@ -122,18 +122,18 @@ def test_a_rejection_shows_its_target_and_the_servers_sentence(machine):
     assert drive in str(rejected.value) and rejected.value.rejection.explanation in str(rejected.value)
 
 
-def test_a_rejection_of_commands_that_were_not_given_says_so(machine):
+def test_a_rejection_of_commands_that_were_not_queued_says_so(machine):
     held = targets(machine, pb.KIND_BOOLEAN, writable=True, virtual=True)[0].name
     before = machine.read(held)[held].value
     reading_only = pb.Value(axis=pb.AXIS_STATE_IDLE)
     with pytest.raises(Rejected) as rejected:
         machine.command([(held, not before), (held, reading_only)])
-    assert not rejected.value.given
+    assert not rejected.value.queued
     assert (rejected.value.command, rejected.value.reason) == (1, "wrong_value_kind")
     assert machine.read(held)[held].value is before
 
 
-def test_more_commands_than_the_queue_holds_raise_queue_full_and_give_none(machine):
+def test_more_commands_than_the_queue_holds_raise_queue_full_and_send_none(machine):
     held = targets(machine, pb.KIND_BOOLEAN, writable=True, virtual=True)[0].name
     before = machine.read(held)[held].value
     with pytest.raises(QueueFull):
@@ -164,7 +164,7 @@ def test_a_refusal_carries_its_function_blocks_name(machine, stated):
     # A block that takes its outputs to a fallback while no client keeps its heartbeat going
     # refuses a command to one of them; nothing here keeps it going.
     block, keys = next((name, keys) for name, keys in stated["function"].items() if keys["type"] == "fallback")
-    output, fallback = next((name, level) for name, level in keys["outputs"].items() if isinstance(level, bool))
+    output, fallback = next((name, level) for name, level in keys["set"].items() if isinstance(level, bool))
     time.sleep(2 * keys["quiet_ms"] / 1000)
     with pytest.raises(Rejected) as rejected:
         machine.set(output, not fallback)
@@ -187,7 +187,7 @@ def test_a_client_of_an_incompatible_version_reads_and_may_not_command(address, 
     assert machine.read(held)[held].value is before
 
 
-def test_an_axis_reads_as_its_state_and_takes_a_command_by_its_name(machine):
+def test_an_axis_reads_as_its_state_and_accepts_a_command_by_its_name(machine):
     drive = targets(machine, pb.KIND_AXIS, virtual=False)[0].name
     states = {name.removeprefix("AXIS_STATE_").lower() for name in pb.AxisState.keys()}
     assert machine.read(drive)[drive].value in states

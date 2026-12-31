@@ -25,6 +25,7 @@ tracing.workspace = true
 ethercat-devices-beckhoff = { path = ".", features = ["simulated-ring"] }
 ethercat-machine-file = { workspace = true, features = ["simulated-ring"] }
 ethercat-testkit = { path = "../ethercat-testkit" }
+proptest.workspace = true
 
 [[test]]
 name = "ek1960"
@@ -40,4 +41,8 @@ required-features = ["machine-file", "iolink"]
 
 [[test]]
 name = "el6224_ilr1040"
+required-features = ["machine-file", "iolink"]
+
+[[test]]
+name = "el6224_ports"
 required-features = ["machine-file", "iolink"]

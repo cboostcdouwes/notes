@@ -93,7 +93,7 @@ impl LightLift {
         travel(self.lights, self.second_higher_by, machine)
     }
 
-    /// The move to a height, given to both lights, where both can reach it.
+    /// The move to a height, sent to both lights, where both can reach it.
     fn to(&self, height: f64, machine: &Description) -> Result<Vec<(TargetId, Value)>, Reason> {
         if !self.travel(machine).contains(height) {
             return Err(Reason::OutOfRange);
@@ -133,7 +133,7 @@ impl FrontTarget for LightLift {
         let both = || Ok(self.lights.map(|light| (light, value)).into());
         match value.axis_command()? {
             AxisCommand::MoveTo { position, direction: None } => self.to(position, machine),
-            // Only a light in a fault takes a reset: the other would refuse it, and the lift
+            // Only a light in a fault accepts a reset: the other would refuse it, and the lift
             // with it.
             AxisCommand::ResetFault => {
                 let faulted = |light: &usize| self.light(readings, *light) == Some(AxisState::Error);
@@ -155,7 +155,7 @@ impl FrontTarget for LightLift {
         }
     }
 
-    /// Stops the light that took its command; the one that refused is left to what it was doing.
+    /// Stops the light that accepted its command; the one that refused is left to what it was doing.
     fn after_a_rejection(&self, _: Value, parts: &[(TargetId, Outcome)]) -> Vec<(TargetId, Value)> {
         let stop = Value::AxisCommand(AxisCommand::Stop);
         let took_it = parts.iter().filter(|(_, outcome)| *outcome == Outcome::Applied);
@@ -242,7 +242,7 @@ impl FrontTarget for LightLiftMoveSetting {
         }
     }
 
-    /// Both lights get the value, or neither where one would not take it.
+    /// Both lights get the value, or neither where one would refuse it.
     fn commands(&self, value: Value, _: &[Reading], machine: &Description) -> Result<Vec<(TargetId, Value)>, Reason> {
         match self.limits(machine).contains(value.float()?) {
             true => Ok(self.of_lights.map(|setting| (setting, value)).into()),

@@ -17,8 +17,8 @@ use std::time::Duration;
 const MODEL: &str = "MOVES-BY";
 const AXIS: &str = "Table";
 
-/// The move the driver took last, with the speed and the acceleration it came with.
-type Taken = Arc<Mutex<Option<(AxisCommand, Option<MoveRates>)>>>;
+/// The move the driver accepted last, with the speed and the acceleration it came with.
+type Accepted = Arc<Mutex<Option<(AxisCommand, Option<MoveRates>)>>>;
 
 /// The driver of a drive that moves to positions and by distances. Its axis stands at
 /// `stands_at`, in the drive's units, whatever it is commanded.
@@ -26,14 +26,14 @@ type Taken = Arc<Mutex<Option<(AxisCommand, Option<MoveRates>)>>>;
 struct MovingByItself {
     features: &'static [AxisFeature],
     stands_at: i32,
-    taken: Taken,
+    accepted: Accepted,
 }
 
 const BOTH_MOVES: &[AxisFeature] = &[AxisFeature::Positioning, AxisFeature::RelativePositioning];
 
 impl MovingByItself {
     fn standing_at(stands_at: i32) -> MovingByItself {
-        MovingByItself { features: BOTH_MOVES, stands_at, taken: Taken::default() }
+        MovingByItself { features: BOTH_MOVES, stands_at, accepted: Accepted::default() }
     }
 }
 
@@ -75,7 +75,7 @@ impl Device for MovingByItself {
 
     fn apply(&mut self, _target: Local, value: Value, io: &mut DeviceIo) -> Result<(), Reason> {
         if let Value::AxisCommand(command @ (AxisCommand::MoveTo { .. } | AxisCommand::MoveBy { .. })) = value {
-            *self.taken.lock().unwrap() = Some((command, io.move_rates()));
+            *self.accepted.lock().unwrap() = Some((command, io.move_rates()));
         }
         Ok(())
     }
@@ -140,8 +140,8 @@ fn the_driver_gets_the_distance_in_the_drives_units_and_no_position() {
     config.convert(axis, Scale::new(NonZeroI32::new(-10).unwrap(), "mm"));
     let mut rig = started(config);
     assert_eq!(outcome(&mut rig, by(3)), Some(Outcome::Applied));
-    let (taken, _) = driver.taken.lock().unwrap().expect("the driver took a move");
-    assert_eq!(taken, by(-30));
+    let (accepted, _) = driver.accepted.lock().unwrap().expect("the driver accepted a move");
+    assert_eq!(accepted, by(-30));
 }
 
 #[test]
@@ -155,12 +155,12 @@ fn the_move_is_made_with_the_axis_two_settings_and_refused_while_one_holds_none(
 
     let unset = Some(Outcome::Rejected(Reason::Axis(AxisRefusal::SpeedNotStated)));
     assert_eq!(outcome(&mut rig, by(3)), unset);
-    assert!(driver.taken.lock().unwrap().is_none());
+    assert!(driver.accepted.lock().unwrap().is_none());
 
     let written = rig.command(&format!("{AXIS}.{MOVE_SPEED}"), Value::Float(Some(7.0)));
     assert_eq!(written, Some(Outcome::Applied));
     assert_eq!(outcome(&mut rig, by(3)), Some(Outcome::Applied));
-    let (_, rates) = driver.taken.lock().unwrap().expect("the driver took a move");
+    let (_, rates) = driver.accepted.lock().unwrap().expect("the driver accepted a move");
     let Value::Float(Some(acceleration)) = rig.reading(&format!("{AXIS}.{MOVE_ACCELERATION}")).value else {
         panic!("the acceleration setting holds no value");
     };
@@ -200,27 +200,27 @@ fn a_move_that_ends_outside_the_axis_positions_is_rejected_and_does_not_reach_th
 
     assert_eq!(outcome(&mut rig, by(left + 1)), OUT_OF_RANGE);
     assert_eq!(outcome(&mut rig, by(-STANDS_AT - 1)), OUT_OF_RANGE);
-    assert!(driver.taken.lock().unwrap().is_none());
+    assert!(driver.accepted.lock().unwrap().is_none());
     assert_eq!(outcome(&mut rig, by(left)), Some(Outcome::Applied));
     // From the end of that move no further distance is left.
     rig.step();
     assert_eq!(outcome(&mut rig, by(1)), OUT_OF_RANGE);
     assert_eq!(outcome(&mut rig, by(i32::MAX)), OUT_OF_RANGE);
-    assert_eq!(driver.taken.lock().unwrap().map(|(taken, _)| taken), Some(by(left)));
+    assert_eq!(driver.accepted.lock().unwrap().map(|(command, _)| command), Some(by(left)));
 }
 
 #[test]
-fn a_guard_sees_where_the_move_ends_and_the_axis_takes_what_the_guard_lets_through() {
+fn a_guard_sees_where_the_move_ends_and_the_axis_accepts_what_the_guard_lets_through() {
     const STANDS_AT: i32 = 4;
     const REACH: i32 = 9;
     let driver = MovingByItself::standing_at(STANDS_AT);
     let mut config = with(&driver);
     let axis = config.axis(AXIS);
     config.on_command("Reach", move |io, command| {
-        let Value::AxisCommand(given) = command.value else {
+        let Value::AxisCommand(sent) = command.value else {
             return Ok(());
         };
-        match io.move_end(axis, given) {
+        match io.move_end(axis, sent) {
             Some(end) if end > REACH.into() => Err(Refusal("beyond the reach")),
             _ => Ok(()),
         }
@@ -229,11 +229,11 @@ fn a_guard_sees_where_the_move_ends_and_the_axis_takes_what_the_guard_lets_throu
     let beyond = outcome(&mut rig, by(REACH - STANDS_AT + 1));
     assert!(matches!(beyond, Some(Outcome::Rejected(Reason::Refused { .. }))), "{beyond:?}");
     assert_eq!(outcome(&mut rig, by(REACH - STANDS_AT)), Some(Outcome::Applied));
-    assert_eq!(driver.taken.lock().unwrap().map(|(taken, _)| taken), Some(by(REACH - STANDS_AT)));
+    assert_eq!(driver.accepted.lock().unwrap().map(|(command, _)| command), Some(by(REACH - STANDS_AT)));
 }
 
 #[test]
-fn an_axis_that_takes_no_other_move_than_by_a_distance_has_its_two_settings_to_write() {
+fn an_axis_that_accepts_no_other_move_than_by_a_distance_has_its_two_settings_to_write() {
     let only = MovingByItself { features: &[AxisFeature::RelativePositioning], ..MovingByItself::standing_at(0) };
     let mut rig = started(with(&only));
     for part in [MOVE_SPEED, MOVE_ACCELERATION] {

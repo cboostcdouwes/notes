@@ -153,7 +153,7 @@ impl Rig {
         self.next_id
     }
 
-    /// Submits the commands as one group; their ids in the order given.
+    /// Submits the commands as one group; their ids in the order sent.
     pub fn send_group(&mut self, commands: &[(&str, Value)]) -> Vec<CommandId> {
         let group: Vec<Command> = commands
             .iter()

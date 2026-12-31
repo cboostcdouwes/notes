@@ -1,0 +1,2456 @@
+diff -ruN -x build -x __pycache__ gaps.base/Cargo.lock gaps/Cargo.lock
+--- Cargo.lock	2026-12-31 15:37:23.609676251 +0100
++++ Cargo.lock	2026-12-31 15:50:49.937763680 +0100
+@@ -827,6 +827,7 @@
+  "ethercat-grpc",
+  "ethercat-machine-file",
+  "ethercat-server",
++ "ethercat-testkit",
+  "tokio",
+  "toml",
+  "tonic",
+diff -ruN -x build -x __pycache__ gaps.base/crates/ethercat-devices-axis/src/cia402.rs gaps/crates/ethercat-devices-axis/src/cia402.rs
+--- crates/ethercat-devices-axis/src/cia402.rs	2026-12-31 11:26:44.858311188 +0100
++++ crates/ethercat-devices-axis/src/cia402.rs	2026-12-31 15:50:36.226885434 +0100
+@@ -149,6 +149,37 @@
+     }
+ }
+ 
++/// The switches that are wired to an axis's inputs.
++#[derive(Debug, Clone, Copy)]
++pub(crate) struct Switches {
++    pub positive_limit: bool,
++    pub negative_limit: bool,
++    /// The home switch.
++    pub reference: bool,
++}
++
++impl Switches {
++    /// Refuses a homing method that uses a switch that is not there. One that searches a home
++    /// switch in the travel turns around at the limit switch on that side.
++    pub fn check(&self, method: HomingMethod) -> Result<(), String> {
++        let reference = ("reference", self.reference);
++        let limit_at = |side: Side| match side {
++            Negative => ("negative_limit", self.negative_limit),
++            Positive => ("positive_limit", self.positive_limit),
++        };
++        let used = match method {
++            HomingMethod::LimitSwitch { at, .. } => vec![limit_at(at)],
++            HomingMethod::HomeSwitchToEnd { .. } => vec![reference],
++            HomingMethod::HomeSwitchInTravel { search_towards, .. } => vec![reference, limit_at(search_towards)],
++            _ => vec![],
++        };
++        match used.iter().find(|(_, wired)| !wired) {
++            Some((switch, _)) => Err(format!("{method:?} needs a {switch} input")),
++            None => Ok(()),
++        }
++    }
++}
++
+ /// The CiA-402 state an axis reports in its statusword.
+ #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+ pub(crate) enum DriveState {
+diff -ruN -x build -x __pycache__ gaps.base/crates/ethercat-devices-axis/src/ecomodul/mod.rs gaps/crates/ethercat-devices-axis/src/ecomodul/mod.rs
+--- crates/ethercat-devices-axis/src/ecomodul/mod.rs	2026-12-31 15:45:30.909269575 +0100
++++ crates/ethercat-devices-axis/src/ecomodul/mod.rs	2026-12-31 15:51:22.583441120 +0100
+@@ -12,12 +12,12 @@
+ pub use sim::{FAULT_RESET_HELD_FOR, LEAVES_HOMING_AFTER, SimEcomodul};
+ 
+ use crate::axis::{Brake, Model};
+-use crate::cia402::HomingNumbers;
++use crate::cia402::{HomingNumbers, Switches};
+ use crate::drive::{Drive, Drives, Setup, Slot};
+ use crate::objects::{IfRefused, Setting, read, setting, write};
+ use crate::process_data::Entry;
+ use ethercat_port::AxisFeature;
+-use ethercat_realtime::{Binder, Device, Factory, Homing, HomingMethod, Identity, Side, Startup};
++use ethercat_realtime::{Binder, Device, Factory, Homing, HomingMethod, Identity, Startup};
+ use std::collections::BTreeMap;
+ 
+ /// The name the module reports on the ring.
+@@ -168,29 +168,6 @@
+         }
+         Ok(())
+     }
+-
+-    /// A switch a homing method uses that is not configured, by name (manual 5.14.1): a
+-    /// method on a limit switch uses that switch, one on a home switch the reference switch,
+-    /// and one that searches a home switch in the travel also the limit switch it turns
+-    /// around at.
+-    fn missing_for(&self, method: HomingMethod) -> Option<&'static str> {
+-        let reference = ("reference", self.reference);
+-        let positive_limit = ("positive_limit", self.positive_limit);
+-        let negative_limit = ("negative_limit", self.negative_limit);
+-        let limit_at = |side: Side| match side {
+-            Side::Negative => negative_limit,
+-            Side::Positive => positive_limit,
+-        };
+-        let used = match method {
+-            HomingMethod::LimitSwitch { at, .. } => vec![limit_at(at)],
+-            HomingMethod::HomeSwitchToEnd { .. } => vec![reference],
+-            HomingMethod::HomeSwitchInTravel { search_towards, .. } => {
+-                vec![reference, limit_at(search_towards)]
+-            }
+-            _ => vec![],
+-        };
+-        used.into_iter().find(|(_, switch)| switch.is_none()).map(|(name, _)| name)
+-    }
+ }
+ 
+ /// What the module's table states of one of its axes: how the axis's channel of the drive is
+@@ -287,10 +264,13 @@
+ 
+     fn check_homing(&self, axis: usize, homing: &Homing<u32>) -> Result<(), String> {
+         homing.acceleration.ok_or("the homing needs an acceleration")?;
+-        match self.wiring(axis).and_then(|wiring| wiring.inputs.missing_for(homing.method)) {
+-            Some(switch) => Err(format!("{:?} needs a {switch} input", homing.method)),
+-            None => Ok(()),
++        let inputs = self.wiring(axis).map(|wiring| wiring.inputs).unwrap_or_default();
++        Switches {
++            positive_limit: inputs.positive_limit.is_some(),
++            negative_limit: inputs.negative_limit.is_some(),
++            reference: inputs.reference.is_some(),
+         }
++        .check(homing.method)
+     }
+ 
+     /// The ring name does not tell the 2-, 4- and 8-axis variants apart.
+@@ -429,7 +409,7 @@
+ #[cfg(test)]
+ mod tests {
+     use super::*;
+-    use ethercat_realtime::SwitchReference;
++    use ethercat_realtime::Side;
+ 
+     const fn switch(input: u8) -> Option<InputSwitch> {
+         Some(InputSwitch { input, normally_closed: false })
+@@ -467,17 +447,6 @@
+     }
+ 
+     #[test]
+-    fn homing_at_a_switch_needs_that_switch_to_be_wired() {
+-        let at_the_limit = HomingMethod::LimitSwitch { at: Side::Positive, at_index_pulse: false };
+-        assert_eq!(NONE.missing_for(at_the_limit), Some("positive_limit"));
+-        assert_eq!(InputSwitches { positive_limit: switch(1), ..NONE }.missing_for(at_the_limit), None);
+-        let passing = SwitchReference::Passing(Side::Negative);
+-        let at_the_reference = HomingMethod::HomeSwitchToEnd { on_side: Side::Positive, reference: passing };
+-        assert_eq!(NONE.missing_for(at_the_reference), Some("reference"));
+-        assert_eq!(InputSwitches { reference: switch(1), ..NONE }.missing_for(at_the_reference), None);
+-    }
+-
+-    #[test]
+     fn two_switches_are_on_different_inputs_that_the_drive_has() {
+         let limits = |positive, negative| {
+             takes(|_, wiring| {
+diff -ruN -x build -x __pycache__ gaps.base/crates/ethercat-devices-axis/src/ecomodul/sim.rs gaps/crates/ethercat-devices-axis/src/ecomodul/sim.rs
+--- crates/ethercat-devices-axis/src/ecomodul/sim.rs	2026-12-31 15:45:30.909859593 +0100
++++ crates/ethercat-devices-axis/src/ecomodul/sim.rs	2026-12-31 15:48:54.230855002 +0100
+@@ -32,8 +32,9 @@
+ //! - a mode is taken in the exchange that requests it, and a change of mode discards the
+ //!   Profile Position setpoint. Not after a homing: the machine's module went on showing homing
+ //!   mode with Homing Attained for 40 to 80 ms (2026-12-30), here for [`LEAVES_HOMING_AFTER`];
+-//! - a homing run takes [`SimEcomodul::homing_periods`] exchanges at the switch speed and ends
+-//!   at position 0; a failing run ends with the homing error bit after the same time;
++//! - a homing run takes [`SimEcomodul::homing_periods`] exchanges, ramps on the homing
++//!   acceleration and ends at position 0; a failing run ends with the homing error bit after the
++//!   same time;
+ //! - the software position limits (0x607D) are stored but not enforced;
+ //! - a fault whose cause is still there ([`SimEcomodul::keep_fault`]) outlasts every reset, and
+ //!   the Fault Reset bit counts from when it is set in the fault state, not from before;
+@@ -44,6 +45,7 @@
+ //!   whether it covers a silent ring is not known.
+ 
+ use super::{BUS_NAME, EcomodulConfig, EcomodulFactory};
++use crate::homing_sim::{HomingRun, Switch, switches_of};
+ use ethercat_realtime::{ABORT_NO_OBJECT, ABORT_READ_ONLY, Identity, SimDevice, SimulatedFamily};
+ use std::collections::{BTreeMap, BTreeSet};
+ use std::time::Duration;
+@@ -225,7 +227,7 @@
+     velocity: f64,
+     acceleration: f64,
+     deceleration: f64,
+-    switch_speed: f64,
++    homing: HomingRun,
+     quick_stop_option: i16,
+ }
+ 
+@@ -504,11 +506,38 @@
+             velocity: f64::from(self.object(at(0x6081), 0)) / 64.0,
+             acceleration: f64::from(self.object(at(0x6083), 0)) * 16.0,
+             deceleration: f64::from(self.object(at(0x6084), 0)) * 16.0,
+-            switch_speed: f64::from(self.object(at(0x6099), 1)) / 64.0,
++            homing: self.homing_run(axis),
+             quick_stop_option: self.object(at(0x605A), 0) as u16 as i16,
+         }
+     }
+ 
++    /// The homing as the axis's objects state it. The module's numbers from 32 up are one below
++    /// CiA 402's; its own for driving into a stop need the end stop current (0x2699:01).
++    fn homing_run(&self, axis: usize) -> HomingRun {
++        let at = |index: u16| index + axis as u16 * OBJECT_STRIDE;
++        let method = self.object(at(0x6098), 0) as u8 as i8;
++        let functions = value(&self.switched[axis][&(0x2169, 1)]);
++        let assigned = |switch: &Switch| {
++            let function = match switch {
++                Switch::PositiveLimit => 3,
++                Switch::NegativeLimit => 4,
++                Switch::Home => 5,
++            };
++            (0..8).any(|input| functions >> (4 * input) & 0xF == function)
++        };
++        let finds_a_stop = value(&self.switched[axis][&(0x2699, 1)]) > 0;
++        HomingRun {
++            switch_speed: f64::from(self.object(at(0x6099), 1)) / 64.0,
++            zero_speed: f64::from(self.object(at(0x6099), 2)) / 64.0,
++            acceleration: Some(f64::from(self.object(at(0x609A), 0)) * 16.0),
++            stands: method == 34,
++            possible: match method {
++                -1 | -2 | -17 | -18 => finds_a_stop,
++                method => switches_of(method).iter().all(assigned),
++            },
++        }
++    }
++
+     /// A write the module refuses for its value, with the abort code.
+     fn check_range(&self, index: u16, sub: u8, data: &[u8]) -> Result<(), u32> {
+         let raw = value(data);
+@@ -674,7 +703,7 @@
+     } else if left == 0 {
+         axis.homing_left = None;
+         axis.velocity = 0.0;
+-        if std::mem::take(&mut axis.fail_homing) {
++        if std::mem::take(&mut axis.fail_homing) || !ramp.homing.possible {
+             axis.homing_error = true;
+         } else {
+             axis.position = 0.0;
+@@ -682,7 +711,7 @@
+         }
+     } else {
+         axis.homing_left = Some(left - 1);
+-        axis.velocity = ramp.switch_speed;
++        axis.velocity = ramp.homing.speed(axis.velocity, left, homing_periods, seconds);
+         axis.position += axis.velocity * seconds;
+     }
+ }
+diff -ruN -x build -x __pycache__ gaps.base/crates/ethercat-devices-axis/src/homing_sim.rs gaps/crates/ethercat-devices-axis/src/homing_sim.rs
+--- crates/ethercat-devices-axis/src/homing_sim.rs	1970-01-01 01:00:00.000000000 +0100
++++ crates/ethercat-devices-axis/src/homing_sim.rs	2026-12-31 15:48:54.221917728 +0100
+@@ -0,0 +1,58 @@
++//! A homing run as the simulated drives make it, from CiA 402 and not from the drivers: at the
++//! speed to the switch first, then at the speed to the reference, and what it cannot do without.
++//!
++//! Assumed: a method whose switch no input has ends in the homing error, and so does one that
++//! searches a home switch without the limit switch it would turn around at. A real axis may run
++//! into the end of its travel.
++
++/// What an input of a drive can be told to be, among other things.
++#[derive(Debug, Clone, Copy, PartialEq, Eq)]
++pub(crate) enum Switch {
++    NegativeLimit,
++    PositiveLimit,
++    Home,
++}
++
++/// The switches CiA 402's method `number` uses, 1 to 14 with the index pulse and 17 to 30 without.
++pub(crate) fn switches_of(number: i8) -> &'static [Switch] {
++    use Switch::{Home, NegativeLimit, PositiveLimit};
++    match number {
++        1 | 17 => &[NegativeLimit],
++        2 | 18 => &[PositiveLimit],
++        3..=6 | 19..=22 => &[Home],
++        7..=10 | 23..=26 => &[Home, PositiveLimit],
++        11..=14 | 27..=30 => &[Home, NegativeLimit],
++        _ => &[],
++    }
++}
++
++/// In the drive's position units, per second and per second squared.
++#[derive(Debug, Clone, Copy)]
++pub(crate) struct HomingRun {
++    pub switch_speed: f64,
++    pub zero_speed: f64,
++    /// `None` for a drive that goes to a speed at once.
++    pub acceleration: Option<f64>,
++    /// The method takes the reference where the axis stands.
++    pub stands: bool,
++    /// Everything the method uses is there.
++    pub possible: bool,
++}
++
++impl HomingRun {
++    /// The speed after `seconds` more, with `left` of the run's `periods` to go. The last quarter
++    /// is the search for the reference.
++    pub fn speed(&self, speed: f64, left: u32, periods: u32, seconds: f64) -> f64 {
++        let wanted = match left > periods / 4 {
++            _ if self.stands => 0.0,
++            true => self.switch_speed,
++            false => self.zero_speed,
++        };
++        towards(speed, wanted, self.acceleration.map_or(f64::INFINITY, |acceleration| acceleration * seconds))
++    }
++}
++
++/// `speed`, brought towards `wanted` by at most `step`.
++pub(crate) fn towards(speed: f64, wanted: f64, step: f64) -> f64 {
++    speed + (wanted - speed).clamp(-step, step)
++}
+diff -ruN -x build -x __pycache__ gaps.base/crates/ethercat-devices-axis/src/ix7nh/mod.rs gaps/crates/ethercat-devices-axis/src/ix7nh/mod.rs
+--- crates/ethercat-devices-axis/src/ix7nh/mod.rs	2026-12-31 15:45:30.910319493 +0100
++++ crates/ethercat-devices-axis/src/ix7nh/mod.rs	2026-12-31 15:50:49.865789015 +0100
+@@ -9,12 +9,12 @@
+ pub use sim::SimIx7nh;
+ 
+ use crate::axis::{Brake, Model};
+-use crate::cia402::HomingNumbers;
++use crate::cia402::{HomingNumbers, Switches};
+ use crate::drive::{Drive, Drives, Setup, Slot};
+ use crate::objects::{IfRefused, Setting, read, setting, write, write_all};
+ use crate::process_data::Entry;
+ use ethercat_port::{AxisFeature, Limits, Quantity};
+-use ethercat_realtime::{Binder, Device, Factory, HomingMethod, Identity, Startup};
++use ethercat_realtime::{Binder, Device, Factory, Homing, HomingMethod, Identity, Startup};
+ use tracing::Level;
+ 
+ /// The name the drive reports on the ring.
+@@ -254,6 +254,16 @@
+         Some(1000)
+     }
+ 
++    /// Whether an input has the home switch is the drive's to know: its stored assignment stays.
++    fn check_homing(&self, _axis: usize, homing: &Homing<u32>) -> Result<(), String> {
++        Switches {
++            positive_limit: self.config.positive_limit.is_some(),
++            negative_limit: self.config.negative_limit.is_some(),
++            reference: true,
++        }
++        .check(homing.method)
++    }
++
+     fn set_up(&self, bus: &mut dyn Startup, axes: &[Option<Setup>]) -> Result<Vec<bool>, String> {
+         let [Some(setup)] = axes else {
+             return Err("the axis was not configured before the start".into());
+diff -ruN -x build -x __pycache__ gaps.base/crates/ethercat-devices-axis/src/ix7nh/sim.rs gaps/crates/ethercat-devices-axis/src/ix7nh/sim.rs
+--- crates/ethercat-devices-axis/src/ix7nh/sim.rs	2026-12-31 15:45:30.910996957 +0100
++++ crates/ethercat-devices-axis/src/ix7nh/sim.rs	2026-12-31 15:48:54.231362679 +0100
+@@ -36,11 +36,11 @@
+ //! read-only, the outputs' (0x1C32:01) is not.
+ //!
+ //! Assumed, not read from the manual: mapping entries are writable only while the mapping's
+-//! count is 0 (ETG.1000.6), a stopper homing run takes [`SimIx7nh::homing_periods`] exchanges
+-//! and ends at position 0, the software position limits (0x607D), their function select
++//! count is 0 (ETG.1000.6), a homing run takes [`SimIx7nh::homing_periods`] exchanges,
++//! ramps on the homing acceleration only where that is not 0 and ends at position 0, the software position limits (0x607D), their function select
+ //! (0x2400) and the Maximum Torque (0x6072) are stored but not enforced,
+ //! a target velocity is reached within one exchange, a target torque accelerates the axis by
+-//! [`SimIx7nh::acceleration_per_torque`], Halt stops the axis in both cyclic modes, and a
++//! [`SimIx7nh::acceleration_per_torque`], Halt brakes on the profile deceleration in every mode, and a
+ //! latched Profile Position setpoint the axis has not reached outlasts everything but the next
+ //! setpoint: a stay in another mode, homing among them, and a stay outside Operation Enabled,
+ //! also after a fault. Back in Profile Position at Operation Enabled the axis goes on to it
+@@ -51,6 +51,7 @@
+ //! power state and goes on with what the last frame told it, a move to its end included.
+ 
+ use super::{AxisConfig, BUS_NAME, Ix7nhFactory};
++use crate::homing_sim::{HomingRun, Switch, switches_of, towards};
+ use ethercat_realtime::{ABORT_NO_OBJECT, ABORT_READ_ONLY, Identity, SimDevice, SimulatedFamily};
+ use std::collections::BTreeMap;
+ use std::time::Duration;
+@@ -479,14 +480,14 @@
+                 self.velocity = 0.0;
+                 self.homing_left = None;
+             } else if self.mode_display == 6 {
+-                self.homing(controlword, rising);
++                self.homing(controlword, rising, seconds);
+             } else if self.mode_display == 1 {
+                 self.profile_position(controlword, rising, self.setpoint, seconds);
+             } else {
+                 let halted = controlword & (1 << 8) != 0 && self.halt_effective();
+                 self.torque = 0;
+                 self.velocity = match self.mode_display {
+-                    _ if halted => 0.0,
++                    _ if halted => towards(self.velocity, 0.0, self.setpoint.deceleration * seconds),
+                     9 => f64::from(self.target_velocity),
+                     _ => {
+                         self.torque = self.target_torque;
+@@ -499,7 +500,27 @@
+         }
+     }
+ 
+-    fn homing(&mut self, controlword: u16, rising: u16) {
++    /// The homing as the objects state it.
++    fn homing_run(&self) -> HomingRun {
++        let method = self.u32_object(0x6098, 0) as u8 as i8;
++        let assigned = |switch: &Switch| {
++            let function = match switch {
++                Switch::PositiveLimit => 1,
++                Switch::NegativeLimit => 2,
++                Switch::Home => 3,
++            };
++            (0..6).any(|input| self.u32_object(0x2200 + input, 0) & 0xFF == function)
++        };
++        HomingRun {
++            switch_speed: f64::from(self.u32_object(0x6099, 1)),
++            zero_speed: f64::from(self.u32_object(0x6099, 2)),
++            acceleration: Some(f64::from(self.u32_object(0x609A, 0))).filter(|acceleration| *acceleration > 0.0),
++            stands: method == 35,
++            possible: switches_of(method).iter().all(assigned),
++        }
++    }
++
++    fn homing(&mut self, controlword: u16, rising: u16, seconds: f64) {
+         if rising & (1 << 4) != 0 && std::mem::take(&mut self.circuit_closed_while_enabled) {
+             self.power = Power::SwitchedOn;
+             self.held_in_switched_on = true;
+@@ -512,17 +533,18 @@
+             self.homing_left = Some(self.homing_periods);
+         }
+         let Some(left) = self.homing_left else {
++            self.velocity = towards(self.velocity, 0.0, self.setpoint.deceleration * seconds);
+             return;
+         };
+         let halted = controlword & (1 << 8) != 0 && self.halt_effective();
+         if controlword & (1 << 4) == 0 || halted {
+             // Interrupted: no reference.
+             self.homing_left = None;
+-            self.velocity = 0.0;
++            self.velocity = towards(self.velocity, 0.0, self.setpoint.deceleration * seconds);
+         } else if left == 0 {
+             self.homing_left = None;
+             self.velocity = 0.0;
+-            if std::mem::take(&mut self.fail_homing) {
++            if std::mem::take(&mut self.fail_homing) || !self.homing_run().possible {
+                 self.homing_error = true;
+                 return;
+             }
+@@ -530,7 +552,7 @@
+             self.homing_attained = true;
+         } else {
+             self.homing_left = Some(left - 1);
+-            self.velocity = -f64::from(self.u32_object(0x6099, 2));
++            self.velocity = -self.homing_run().speed(-self.velocity, left, self.homing_periods, seconds);
+         }
+     }
+ 
+diff -ruN -x build -x __pycache__ gaps.base/crates/ethercat-devices-axis/src/lib.rs gaps/crates/ethercat-devices-axis/src/lib.rs
+--- crates/ethercat-devices-axis/src/lib.rs	2026-12-31 11:26:44.897311212 +0100
++++ crates/ethercat-devices-axis/src/lib.rs	2026-12-31 15:48:54.230505643 +0100
+@@ -9,6 +9,8 @@
+ mod cia402;
+ mod drive;
+ pub mod ecomodul;
++#[cfg(feature = "simulated-ring")]
++mod homing_sim;
+ pub mod ix7nh;
+ mod limits;
+ mod objects;
+diff -ruN -x build -x __pycache__ gaps.base/crates/ethercat-devices-axis/tests/drives/ecomodul.rs gaps/crates/ethercat-devices-axis/tests/drives/ecomodul.rs
+--- crates/ethercat-devices-axis/tests/drives/ecomodul.rs	2026-12-31 15:34:35.056578877 +0100
++++ crates/ethercat-devices-axis/tests/drives/ecomodul.rs	1970-01-01 01:00:00.000000000 +0100
+@@ -1,58 +0,0 @@
+-use super::DriveUnderTest;
+-use ethercat_devices_axis::ecomodul::{EcomodulFactory, SimEcomodul};
+-use ethercat_machine_file::Families;
+-use ethercat_realtime::{AxisSetup, Homing, HomingMethod, Side};
+-
+-/// The first of its two axes.
+-#[derive(Debug, Clone, Copy)]
+-pub struct Ecomodul;
+-
+-const AXIS: usize = 1;
+-
+-impl DriveUnderTest for Ecomodul {
+-    type Simulated = SimEcomodul;
+-
+-    fn families() -> Families {
+-        Families::new().family(EcomodulFactory)
+-    }
+-
+-    const DEVICE: &'static str = r#"model = "ECOMODUL"
+-axis.1.increments_per_revolution = 8000"#;
+-    const SIGNAL: &'static str = "axis = 1
+-rated_current = 2000
+-inputs.positive_limit = { input = 1, normally_closed = false }";
+-
+-    fn setup() -> AxisSetup {
+-        let method = HomingMethod::LimitSwitch { at: Side::Positive, at_index_pulse: false };
+-        AxisSetup::default().homing(Homing::new(method, 40_000.0).zero_speed(800.0).acceleration(400_000.0))
+-    }
+-
+-    fn simulated(homing_periods: u32) -> SimEcomodul {
+-        let mut module = SimEcomodul::new();
+-        module.homing_periods = homing_periods;
+-        module
+-    }
+-
+-    fn fault(module: &mut SimEcomodul) {
+-        module.inject_fault(AXIS, 0x7305);
+-    }
+-
+-    fn lose_power(module: &mut SimEcomodul) {
+-        module.drop_power(AXIS);
+-    }
+-
+-    fn fail_next_homing(module: &mut SimEcomodul) {
+-        module.fail_next_homing(AXIS);
+-    }
+-
+-    fn act(module: &mut SimEcomodul, acts: bool) {
+-        module.set_answering(acts);
+-    }
+-
+-    fn powered(module: &SimEcomodul) -> bool {
+-        module.powered(AXIS)
+-    }
+-
+-    const BRAKE: Option<fn(&mut SimEcomodul)> = Some(|module| module.quick_stop(AXIS));
+-    const HIDE_STATUS_BITS: Option<fn(&mut SimEcomodul, u16)> = Some(SimEcomodul::hide_status_bits);
+-}
+diff -ruN -x build -x __pycache__ gaps.base/crates/ethercat-devices-axis/tests/drives/ix7nh.rs gaps/crates/ethercat-devices-axis/tests/drives/ix7nh.rs
+--- crates/ethercat-devices-axis/tests/drives/ix7nh.rs	2026-12-31 15:34:35.056635486 +0100
++++ crates/ethercat-devices-axis/tests/drives/ix7nh.rs	1970-01-01 01:00:00.000000000 +0100
+@@ -1,57 +0,0 @@
+-use super::DriveUnderTest;
+-use ethercat_devices_axis::ix7nh::{Ix7nhFactory, SimIx7nh};
+-use ethercat_machine_file::Families;
+-use ethercat_realtime::{AxisSetup, Homing, HomingMethod, Side};
+-
+-#[derive(Debug, Clone, Copy)]
+-pub struct Ix7nh;
+-
+-impl DriveUnderTest for Ix7nh {
+-    type Simulated = SimIx7nh;
+-
+-    fn families() -> Families {
+-        Families::new().family(Ix7nhFactory)
+-    }
+-
+-    const DEVICE: &'static str = r#"model = "iX7NH""#;
+-    const SIGNAL: &'static str = "stopper = { torque_percent = 30, hold_ms = 100 }";
+-
+-    fn setup() -> AxisSetup {
+-        let homing = Homing::new(HomingMethod::Stop { at: Side::Negative, at_index_pulse: false }, 50_000.0);
+-        AxisSetup::default().homing(homing.zero_speed(10_000.0)).position_window(1000.0)
+-    }
+-
+-    fn simulated(homing_periods: u32) -> SimIx7nh {
+-        let mut drive = SimIx7nh::new();
+-        drive.homing_periods = homing_periods;
+-        drive
+-    }
+-
+-    fn fault(drive: &mut SimIx7nh) {
+-        drive.inject_fault(0x51);
+-    }
+-
+-    fn lose_power(drive: &mut SimIx7nh) {
+-        drive.drop_power();
+-    }
+-
+-    fn fail_next_homing(drive: &mut SimIx7nh) {
+-        drive.fail_next_homing();
+-    }
+-
+-    fn act(drive: &mut SimIx7nh, acts: bool) {
+-        drive.set_answering(acts);
+-    }
+-
+-    fn powered(drive: &SimIx7nh) -> bool {
+-        drive.powered()
+-    }
+-
+-    const OPEN_CIRCUIT: Option<fn(&mut SimIx7nh, bool)> = Some(SimIx7nh::set_sto_open);
+-    const HIDE_STATUS_BITS: Option<fn(&mut SimIx7nh, u16)> = Some(SimIx7nh::hide_status_bits);
+-
+-    /// It still shows a homing as attained after it left the homing mode, so many times.
+-    fn behave(drive: &mut SimIx7nh, degree: u32) {
+-        drive.keep_homing_attained(degree);
+-    }
+-}
+diff -ruN -x build -x __pycache__ gaps.base/crates/ethercat-devices-axis/tests/drives/mod.rs gaps/crates/ethercat-devices-axis/tests/drives/mod.rs
+--- crates/ethercat-devices-axis/tests/drives/mod.rs	2026-12-31 15:34:35.056825052 +0100
++++ crates/ethercat-devices-axis/tests/drives/mod.rs	1970-01-01 01:00:00.000000000 +0100
+@@ -1,48 +0,0 @@
+-//! What the tests of every drive have to know of one drive. A new drive gets a file here, and its
+-//! name in the `#[values]` of those tests.
+-
+-mod ecomodul;
+-mod ix7nh;
+-
+-pub use ecomodul::Ecomodul;
+-pub use ix7nh::Ix7nh;
+-
+-use ethercat_machine_file::Families;
+-use ethercat_realtime::AxisSetup;
+-use ethercat_testkit::SimDevice;
+-
+-pub trait DriveUnderTest: Copy + 'static {
+-    type Simulated: SimDevice;
+-
+-    /// The driver.
+-    fn families() -> Families;
+-
+-    /// The entry of the drive in a machine file, below its position.
+-    const DEVICE: &'static str;
+-    /// What the signal of its axis states there beside its device and kind.
+-    const SIGNAL: &'static str;
+-
+-    /// With a homing the drive has.
+-    fn setup() -> AxisSetup;
+-
+-    /// The drive, whose homing takes `homing_periods` and ends at position 0.
+-    fn simulated(homing_periods: u32) -> Self::Simulated;
+-
+-    fn fault(simulated: &mut Self::Simulated);
+-    fn lose_power(simulated: &mut Self::Simulated);
+-    fn fail_next_homing(simulated: &mut Self::Simulated);
+-    /// Whether the drive acts on what it is sent, from now on.
+-    fn act(simulated: &mut Self::Simulated, acts: bool);
+-    fn powered(simulated: &Self::Simulated) -> bool;
+-
+-    // What only some simulated drives do.
+-
+-    /// It brakes the axis by itself, as at a limit switch.
+-    const BRAKE: Option<fn(&mut Self::Simulated)> = None;
+-    /// Its safety circuit opens, or closes.
+-    const OPEN_CIRCUIT: Option<fn(&mut Self::Simulated, bool)> = None;
+-    /// Bits of the statusword are missing in one exchange.
+-    const HIDE_STATUS_BITS: Option<fn(&mut Self::Simulated, u16)> = None;
+-    /// A way it may behave that no other drive does, in a degree from 0, which is not at all.
+-    fn behave(_simulated: &mut Self::Simulated, _degree: u32) {}
+-}
+diff -ruN -x build -x __pycache__ gaps.base/crates/ethercat-devices-axis/tests/ecomodul.rs gaps/crates/ethercat-devices-axis/tests/ecomodul.rs
+--- crates/ethercat-devices-axis/tests/ecomodul.rs	2026-12-31 15:45:30.911759209 +0100
++++ crates/ethercat-devices-axis/tests/ecomodul.rs	2026-12-31 15:53:41.432323143 +0100
+@@ -563,26 +563,6 @@
+ // -- the speed and the acceleration of a move --
+ 
+ #[test]
+-fn a_move_is_made_at_the_speed_and_the_acceleration_the_axis_settings_hold() {
+-    let mut rig = homed();
+-    let (speed, acceleration) = (SPEED / 4, ACCELERATION / 2);
+-    assert_eq!(set(&mut rig, 1, MOVE_SPEED, speed), Some(Outcome::Applied));
+-    assert_eq!(set(&mut rig, 1, MOVE_ACCELERATION, acceleration), Some(Outcome::Applied));
+-    assert_eq!(command(&mut rig, 1, move_to(100_000)), Some(Outcome::Applied));
+-    let mut fastest = 0;
+-    rig.step_until("the move ends", 2000, |rig| {
+-        fastest = fastest.max(axis(rig, 1).speed);
+-        axis(rig, 1).state == AxisState::Idle
+-    });
+-    assert_eq!(fastest, i32::try_from(speed).unwrap());
+-    assert_eq!(module(&rig, |m| m.position(1)), 100_000);
+-    // The drive's units: increments per 64 s, and 16 increments per second squared.
+-    assert_eq!(object(&rig, 0x6081), speed * 64);
+-    assert_eq!(object(&rig, 0x6083), acceleration / 16);
+-    assert_eq!(object(&rig, 0x6084), acceleration / 16);
+-}
+-
+-#[test]
+ fn before_a_setting_is_written_a_move_is_made_at_the_highest_the_machine_states() {
+     let mut rig = homed();
+     let mut fastest = 0;
+@@ -663,20 +643,6 @@
+     assert_eq!(command(&mut rig, 1, move_to(10_000)), Some(Outcome::Applied));
+ }
+ 
+-#[test]
+-fn a_stop_during_homing_brakes_at_the_highest_acceleration_however_gentle_the_last_move_was() {
+-    let mut rig = homed();
+-    assert_eq!(set(&mut rig, 1, MOVE_ACCELERATION, 160), Some(Outcome::Applied));
+-    assert_eq!(command(&mut rig, 1, move_to(5)), Some(Outcome::Applied));
+-    rig.step_until("the gentle move ends", 200, |rig| axis(rig, 1).state == AxisState::Idle);
+-    assert_eq!(command(&mut rig, 1, AxisCommand::Home), Some(Outcome::Applied));
+-    rig.step_until("the axis searches at its homing speed", 20, |rig| axis(rig, 1).speed > 0);
+-    let from = f64::from(axis(&rig, 1).speed) / f64::from(ACCELERATION);
+-    let braking = periods_of(&rig, Duration::from_secs_f64(from));
+-    assert_eq!(command(&mut rig, 1, AxisCommand::Stop), Some(Outcome::Applied));
+-    rig.step_until("the axis stands", braking + 2, |rig| axis(rig, 1).speed == 0);
+-}
+-
+ /// Light 1 homed, on a machine that states that it is switched off at once also while it moves.
+ fn switched_off_at_once() -> Rig {
+     let at_once = light_setup().disable_while_moving(DisableWhileMoving::AtOnce);
+diff -ruN -x build -x __pycache__ gaps.base/crates/ethercat-devices-axis/tests/every_drive/drives/ecomodul.rs gaps/crates/ethercat-devices-axis/tests/every_drive/drives/ecomodul.rs
+--- crates/ethercat-devices-axis/tests/every_drive/drives/ecomodul.rs	1970-01-01 01:00:00.000000000 +0100
++++ crates/ethercat-devices-axis/tests/every_drive/drives/ecomodul.rs	2026-12-31 15:49:44.889579220 +0100
+@@ -0,0 +1,64 @@
++use super::DriveUnderTest;
++use ethercat_devices_axis::ecomodul::{EcomodulFactory, SimEcomodul};
++use ethercat_machine_file::Families;
++use ethercat_realtime::{AxisSetup, Homing, HomingMethod, Side};
++
++/// The first of its two axes.
++#[derive(Debug, Clone, Copy)]
++pub struct Ecomodul;
++
++const AXIS: usize = 1;
++
++impl DriveUnderTest for Ecomodul {
++    type Simulated = SimEcomodul;
++
++    fn families() -> Families {
++        Families::new().family(EcomodulFactory)
++    }
++
++    const DEVICE: &'static str = r#"model = "ECOMODUL"
++axis.1.increments_per_revolution = 8000"#;
++    const SIGNAL: &'static [&'static str] = &[
++        "axis = 1",
++        "rated_current = 2000",
++        "inputs.positive_limit = { input = 1, normally_closed = false }",
++        "inputs.negative_limit = { input = 2, normally_closed = false }",
++        "inputs.reference = { input = 3, normally_closed = false }",
++        "end_stop = { current = 1000, time_ms = 100 }",
++    ];
++    const SIGNAL_OF_ITS_HOMING: &'static [&'static str] = Self::SIGNAL.split_at(3).0;
++
++    fn setup() -> AxisSetup {
++        let method = HomingMethod::LimitSwitch { at: Side::Positive, at_index_pulse: false };
++        AxisSetup::default().homing(Homing::new(method, 40_000.0).zero_speed(800.0).acceleration(400_000.0))
++    }
++
++    fn simulated(homing_periods: u32) -> SimEcomodul {
++        let mut module = SimEcomodul::new();
++        module.homing_periods = homing_periods;
++        module
++    }
++
++    fn fault(module: &mut SimEcomodul) {
++        module.inject_fault(AXIS, 0x7305);
++    }
++
++    fn lose_power(module: &mut SimEcomodul) {
++        module.drop_power(AXIS);
++    }
++
++    fn fail_next_homing(module: &mut SimEcomodul) {
++        module.fail_next_homing(AXIS);
++    }
++
++    fn act(module: &mut SimEcomodul, acts: bool) {
++        module.set_answering(acts);
++    }
++
++    fn powered(module: &SimEcomodul) -> bool {
++        module.powered(AXIS)
++    }
++
++    const BRAKE: Option<fn(&mut SimEcomodul)> = Some(|module| module.quick_stop(AXIS));
++    const HIDE_STATUS_BITS: Option<fn(&mut SimEcomodul, u16)> = Some(SimEcomodul::hide_status_bits);
++}
+diff -ruN -x build -x __pycache__ gaps.base/crates/ethercat-devices-axis/tests/every_drive/drives/ix7nh.rs gaps/crates/ethercat-devices-axis/tests/every_drive/drives/ix7nh.rs
+--- crates/ethercat-devices-axis/tests/every_drive/drives/ix7nh.rs	1970-01-01 01:00:00.000000000 +0100
++++ crates/ethercat-devices-axis/tests/every_drive/drives/ix7nh.rs	2026-12-31 15:51:22.583951071 +0100
+@@ -0,0 +1,65 @@
++use super::DriveUnderTest;
++use ethercat_devices_axis::ix7nh::{Ix7nhFactory, SimIx7nh};
++use ethercat_machine_file::Families;
++use ethercat_realtime::{AxisSetup, Homing, HomingMethod, Side};
++
++#[derive(Debug, Clone, Copy)]
++pub struct Ix7nh;
++
++impl DriveUnderTest for Ix7nh {
++    type Simulated = SimIx7nh;
++
++    fn families() -> Families {
++        Families::new().family(Ix7nhFactory)
++    }
++
++    const DEVICE: &'static str = r#"model = "iX7NH""#;
++    const WIRED: &'static [&'static str] = &[
++        "positive_limit = { input = 1, normally_closed = false }",
++        "negative_limit = { input = 2, normally_closed = false }",
++    ];
++    const SIGNAL: &'static [&'static str] = &["stopper = { torque_percent = 30, hold_ms = 100 }"];
++    const SIGNAL_OF_ITS_HOMING: &'static [&'static str] = Self::SIGNAL;
++
++    /// None at a home switch that is on to the end of the travel.
++    const KINDS_OF_HOMING: usize = HomingMethod::KINDS - 1;
++
++    fn setup() -> AxisSetup {
++        let homing = Homing::new(HomingMethod::Stop { at: Side::Negative, at_index_pulse: false }, 50_000.0);
++        AxisSetup::default().homing(homing.zero_speed(10_000.0)).position_window(1000.0)
++    }
++
++    fn simulated(homing_periods: u32) -> SimIx7nh {
++        let mut drive = SimIx7nh::new();
++        drive.homing_periods = homing_periods;
++        drive
++    }
++
++    fn fault(drive: &mut SimIx7nh) {
++        drive.inject_fault(0x51);
++    }
++
++    fn lose_power(drive: &mut SimIx7nh) {
++        drive.drop_power();
++    }
++
++    fn fail_next_homing(drive: &mut SimIx7nh) {
++        drive.fail_next_homing();
++    }
++
++    fn act(drive: &mut SimIx7nh, acts: bool) {
++        drive.set_answering(acts);
++    }
++
++    fn powered(drive: &SimIx7nh) -> bool {
++        drive.powered()
++    }
++
++    const OPEN_CIRCUIT: Option<fn(&mut SimIx7nh, bool)> = Some(SimIx7nh::set_sto_open);
++    const HIDE_STATUS_BITS: Option<fn(&mut SimIx7nh, u16)> = Some(SimIx7nh::hide_status_bits);
++
++    /// It still shows a homing as attained after it left the homing mode, so many times.
++    fn behave(drive: &mut SimIx7nh, degree: u32) {
++        drive.keep_homing_attained(degree);
++    }
++}
+diff -ruN -x build -x __pycache__ gaps.base/crates/ethercat-devices-axis/tests/every_drive/drives/mod.rs gaps/crates/ethercat-devices-axis/tests/every_drive/drives/mod.rs
+--- crates/ethercat-devices-axis/tests/every_drive/drives/mod.rs	1970-01-01 01:00:00.000000000 +0100
++++ crates/ethercat-devices-axis/tests/every_drive/drives/mod.rs	2026-12-31 15:51:22.583807668 +0100
+@@ -0,0 +1,55 @@
++//! What the tests of every drive have to know of one drive. A new drive gets a file here, and its
++//! name in the `#[values]` of those tests.
++
++mod ecomodul;
++mod ix7nh;
++
++pub use ecomodul::Ecomodul;
++pub use ix7nh::Ix7nh;
++
++use ethercat_machine_file::Families;
++use ethercat_realtime::{AxisSetup, HomingMethod};
++use ethercat_testkit::SimDevice;
++
++pub trait DriveUnderTest: Copy + 'static {
++    type Simulated: SimDevice;
++
++    /// The driver.
++    fn families() -> Families;
++
++    /// The entry of the drive in a machine file, below its position.
++    const DEVICE: &'static str;
++    /// What the entry may state beside that of what is wired to the drive, a line each.
++    const WIRED: &'static [&'static str] = &[];
++    /// What the signal of its axis may state there beside its device and kind, a line each.
++    const SIGNAL: &'static [&'static str];
++    /// Those of them that go with [`setup`](Self::setup).
++    const SIGNAL_OF_ITS_HOMING: &'static [&'static str];
++
++    /// How many kinds of homing method the drive has.
++    const KINDS_OF_HOMING: usize = HomingMethod::KINDS;
++
++    /// With a homing the drive has.
++    fn setup() -> AxisSetup;
++
++    /// The drive, whose homing takes `homing_periods` and ends at position 0.
++    fn simulated(homing_periods: u32) -> Self::Simulated;
++
++    fn fault(simulated: &mut Self::Simulated);
++    fn lose_power(simulated: &mut Self::Simulated);
++    fn fail_next_homing(simulated: &mut Self::Simulated);
++    /// Whether the drive acts on what it is sent, from now on.
++    fn act(simulated: &mut Self::Simulated, acts: bool);
++    fn powered(simulated: &Self::Simulated) -> bool;
++
++    // What only some simulated drives do.
++
++    /// It brakes the axis by itself, as at a limit switch.
++    const BRAKE: Option<fn(&mut Self::Simulated)> = None;
++    /// Its safety circuit opens, or closes.
++    const OPEN_CIRCUIT: Option<fn(&mut Self::Simulated, bool)> = None;
++    /// Bits of the statusword are missing in one exchange.
++    const HIDE_STATUS_BITS: Option<fn(&mut Self::Simulated, u16)> = None;
++    /// A way it may behave that no other drive does, in a degree from 0, which is not at all.
++    fn behave(_simulated: &mut Self::Simulated, _degree: u32) {}
++}
+diff -ruN -x build -x __pycache__ gaps.base/crates/ethercat-devices-axis/tests/every_drive/main.rs gaps/crates/ethercat-devices-axis/tests/every_drive/main.rs
+--- crates/ethercat-devices-axis/tests/every_drive/main.rs	1970-01-01 01:00:00.000000000 +0100
++++ crates/ethercat-devices-axis/tests/every_drive/main.rs	2026-12-31 15:49:53.041410445 +0100
+@@ -0,0 +1,636 @@
++//! What an axis answers and does, the same behind every drive:
++//!
++//! - the table at [`every_command_is_answered`] says what each command is answered in each
++//!   situation;
++//! - [`Expected::after`] says what a command that was accepted, and anything else that happens, makes of
++//!   the axis;
++//! - [`whatever_happens_the_axis_is_as_expected`] tries sequences nobody thought of.
++
++mod drives;
++mod rates_and_homing;
++
++use Command::*;
++use Step::*;
++use drives::{DriveUnderTest, Ecomodul, Ix7nh};
++use ethercat_port::AxisRefusal::{self, *};
++use ethercat_port::{
++    AxisCommand, AxisFeature, AxisState, Limits, Outcome, Quantity, Reason, Value, axis_condition, axis_part,
++};
++use ethercat_realtime::DisableWhileMoving::{self, AtOnce, Refuse, StopFirst};
++use ethercat_realtime::OUTPUTS_LET_GO_AFTER;
++use ethercat_testkit::{Rig, ring};
++use proptest::prelude::*;
++use rstest::rstest;
++use std::marker::PhantomData;
++
++// -- what can happen to an axis --
++
++#[derive(Debug, Clone, Copy, PartialEq, Eq)]
++enum Command {
++    Enable,
++    Disable,
++    Home,
++    /// To the end of the travel that is further away.
++    Move,
++    Speed,
++    Torque,
++    Hold,
++    Resume,
++    Stop,
++    Reset,
++}
++
++const COMMANDS: [Command; 10] = [Enable, Disable, Home, Move, Speed, Torque, Hold, Resume, Stop, Reset];
++
++#[derive(Debug, Clone, Copy, PartialEq, Eq)]
++enum Step {
++    Commanded(Command),
++    /// Commanded to a standing axis, whose drive does not act on it for longer than it may take.
++    DriveIgnores(Command),
++    /// The homing ends at the reference, or the move at its target.
++    Arrives,
++    HomingFails,
++    /// The drive brakes the axis by itself, as at a limit switch.
++    DriveBrakes,
++    Fault,
++    PowerLost,
++    CircuitOpens,
++    CircuitCloses,
++    /// So many exchanges fail, fewer than it takes to lose control of the machine.
++    ExchangesFail(usize),
++    /// Target Reached and the acknowledge are missing from one statusword.
++    StatusBitsMissing,
++    ControlLost,
++}
++
++/// How the drive behaves within what it may do.
++#[derive(Debug, Clone, Copy, Default)]
++struct Behaviour {
++    /// It acts on what it is sent so many periods later.
++    late: usize,
++    /// The degree of [`DriveUnderTest::behave`].
++    of_its_own: u32,
++}
++
++/// What the machine states of the axis.
++#[derive(Debug, Clone, Copy)]
++struct Stated {
++    keeps_reference: bool,
++    disable: DisableWhileMoving,
++}
++
++const KEEPS_ITS_REFERENCE: Stated = Stated { keeps_reference: true, disable: StopFirst };
++
++// -- what is expected of the axis --
++
++type Answer = Result<(), AxisRefusal>;
++const ACCEPTED: Answer = Ok(());
++
++const ON: &[Step] = &[Commanded(Enable)];
++const HOMING: &[Step] = &[Commanded(Enable), Commanded(Home)];
++const HOMED: &[Step] = &[Commanded(Enable), Commanded(Home), Arrives];
++const HOMING_AGAIN: &[Step] = &[Commanded(Enable), Commanded(Home), Arrives, Commanded(Home)];
++const MOVING: &[Step] = &[Commanded(Enable), Commanded(Home), Arrives, Commanded(Move)];
++
++const LASTS: bool = true;
++/// The command comes right behind the step, before the axis has done what the step asks for.
++const PASSES: bool = false;
++
++/// Each row is a situation: what the axis is brought to, the step that leads from there to the
++/// situation, and the answers. A `Disable` and a `Stop` are accepted in all of them.
++#[rustfmt::skip]
++#[rstest]
++//                                                                             Enable              Home                Move                Speed, Torque       Hold                Resume              Reset
++#[case::off(                &[],          None,                       LASTS,  [ACCEPTED,           Err(NotEnabled),    Err(NotEnabled),    Err(NotEnabled),    Err(NotEnabled),    Err(NotEnabled),    Err(NotFaulted)])]
++#[case::enable_ignored(     &[],          Some(DriveIgnores(Enable)), LASTS,  [ACCEPTED,           Err(NotEnabled),    Err(NotEnabled),    Err(NotEnabled),    Err(NotEnabled),    Err(NotEnabled),    Err(NotFaulted)])]
++#[case::coming_on(          &[],          Some(Commanded(Enable)),    PASSES, [ACCEPTED,           Err(NotEnabled),    Err(NotEnabled),    Err(NotEnabled),    Err(NotEnabled),    Err(NotEnabled),    Err(NotFaulted)])]
++#[case::not_homed(          &[],          Some(Commanded(Enable)),    LASTS,  [ACCEPTED,           ACCEPTED,           Err(NotHomed),      Err(NotHomed),      Err(NoMove),        Err(NotHomed),      Err(NotFaulted)])]
++#[case::homing(             ON,           Some(Commanded(Home)),      LASTS,  [ACCEPTED,           Err(Busy),          Err(NotHomed),      Err(NotHomed),      Err(NoMove),        Err(NotHomed),      Err(NotFaulted)])]
++#[case::homing_failed(      HOMING_AGAIN, Some(HomingFails),          LASTS,  [ACCEPTED,           ACCEPTED,           Err(NotHomed),      Err(NotHomed),      Err(NoMove),        Err(NotHomed),      Err(NotFaulted)])]
++#[case::homing_cut_off(     HOMING_AGAIN, Some(PowerLost),            LASTS,  [ACCEPTED,           Err(NotEnabled),    Err(NotEnabled),    Err(NotEnabled),    Err(NotEnabled),    Err(NotEnabled),    Err(NotFaulted)])]
++#[case::homed(              HOMING,       Some(Arrives),              LASTS,  [ACCEPTED,           ACCEPTED,           ACCEPTED,           ACCEPTED,           Err(NoMove),        Err(NotHeld),       Err(NotFaulted)])]
++#[case::homing_again(       HOMED,        Some(Commanded(Home)),      LASTS,  [ACCEPTED,           Err(Busy),          Err(Busy),          Err(Busy),          Err(NoMove),        Err(NotHeld),       Err(NotFaulted)])]
++#[case::moving(             HOMED,        Some(Commanded(Move)),      LASTS,  [ACCEPTED,           Err(Busy),          ACCEPTED,           Err(Busy),          ACCEPTED,           Err(NotHeld),       Err(NotFaulted)])]
++#[case::move_cut_off(       MOVING,       Some(PowerLost),            LASTS,  [ACCEPTED,           Err(NotEnabled),    Err(NotEnabled),    Err(NotEnabled),    Err(NotEnabled),    Err(NotEnabled),    Err(NotFaulted)])]
++#[case::arrived(            MOVING,       Some(Arrives),              LASTS,  [ACCEPTED,           ACCEPTED,           ACCEPTED,           ACCEPTED,           Err(NoMove),        Err(NotHeld),       Err(NotFaulted)])]
++#[case::following(          HOMED,        Some(Commanded(Speed)),     LASTS,  [ACCEPTED,           Err(Busy),          Err(Busy),          ACCEPTED,           Err(NoMove),        Err(NotHeld),       Err(NotFaulted)])]
++#[case::braking(            MOVING,       Some(Commanded(Stop)),      PASSES, [ACCEPTED,           Err(Busy),          Err(Busy),          Err(Busy),          Err(NoMove),        Err(NotHeld),       Err(NotFaulted)])]
++#[case::braking_for_a_hold( MOVING,       Some(Commanded(Hold)),      PASSES, [ACCEPTED,           Err(Busy),          Err(Busy),          Err(Busy),          ACCEPTED,           Err(Busy),          Err(NotFaulted)])]
++#[case::held(               MOVING,       Some(Commanded(Hold)),      LASTS,  [ACCEPTED,           Err(Busy),          Err(Busy),          Err(Busy),          ACCEPTED,           ACCEPTED,           Err(NotFaulted)])]
++#[case::braking_to_go_off(  MOVING,       Some(Commanded(Disable)),   PASSES, [Err(Busy),          Err(Busy),          Err(Busy),          Err(Busy),          Err(Busy),          Err(Busy),          Err(Busy)])]
++#[case::given_up(           HOMED,        Some(DriveIgnores(Move)),   LASTS,  [ACCEPTED,           ACCEPTED,           Err(Faulted),       Err(Faulted),       Err(Faulted),       Err(Faulted),       Err(NotFaulted)])]
++#[case::circuit_open(       HOMED,        Some(CircuitOpens),         LASTS,  [Err(SafeTorqueOff), Err(SafeTorqueOff), Err(SafeTorqueOff), Err(SafeTorqueOff), Err(SafeTorqueOff), Err(SafeTorqueOff), Err(NotFaulted)])]
++#[case::fault(              &[],          Some(Fault),                LASTS,  [Err(Faulted),       Err(Faulted),       Err(Faulted),       Err(Faulted),       Err(Faulted),       Err(Faulted),       ACCEPTED])]
++fn every_command_is_answered<D: DriveUnderTest>(
++    #[values(Ix7nh, Ecomodul)] _drive: D,
++    #[case] from: &[Step],
++    #[case] step: Option<Step>,
++    #[case] lasts: bool,
++    #[case] answers: [Answer; 7],
++) {
++    let [enable, home, a_move, follow, hold, resume, reset] = answers;
++    let answers = [enable, ACCEPTED, home, a_move, follow, follow, hold, resume, ACCEPTED, reset];
++    let started = || History::<D>::started(KEEPS_ITS_REFERENCE, Behaviour::default());
++    let axis = started();
++    if !from.iter().chain(&step).all(|step| axis.can(*step)) {
++        return;
++    }
++    for (command, answer) in COMMANDS.into_iter().zip(answers).filter(|(command, _)| axis.can(Commanded(*command))) {
++        let answered = || -> Result<(), TestCaseError> {
++            let mut history = started();
++            for step in from {
++                history.goes_on(*step, UNDER_WAY_AFTER)?;
++            }
++            let mut before = history.now();
++            match step {
++                Some(step) if lasts => history.goes_on(step, UNDER_WAY_AFTER)?,
++                Some(step) => {
++                    history.happens(step);
++                },
++                None => {}
++            }
++            if lasts {
++                before = history.now();
++            }
++            prop_assert_eq!(history.command(command), answer);
++            history.settles(Commanded(command), before)?;
++            history.stays(UNDER_WAY_AFTER)
++        };
++        answered().unwrap_or_else(|broken| panic!("{command:?}: {broken}"));
++    }
++}
++
++#[derive(Debug, Clone, Copy, PartialEq, Eq)]
++enum Doing {
++    Standing,
++    Homing,
++    Moving,
++    Following,
++    Held,
++}
++
++/// What the axis is, by all that happened to it.
++#[derive(Debug, Clone, Copy, PartialEq)]
++struct Expected {
++    on: bool,
++    referenced: bool,
++    doing: Doing,
++    /// Where the move it makes, holds or made last ends.
++    move_end: Option<i32>,
++    fault: bool,
++    circuit_open: bool,
++    power_lost: bool,
++    homing_failed: bool,
++    /// The drive ignored a command. The next enable ends that where it was an enable, and only a
++    /// home where it was a motion: until then the axis is given up.
++    drive_ignored: bool,
++    given_up: bool,
++}
++
++impl Expected {
++    const AT_THE_START: Expected = Expected {
++        on: false,
++        referenced: false,
++        doing: Doing::Standing,
++        move_end: None,
++        fault: false,
++        circuit_open: false,
++        power_lost: false,
++        homing_failed: false,
++        drive_ignored: false,
++        given_up: false,
++    };
++
++    /// After a step that happened, which for a command is one that was accepted. A move goes to `end`.
++    fn after(self, step: Step, stated: Stated, end: i32) -> Expected {
++        let stopped = Expected {
++            doing: Doing::Standing,
++            move_end: None,
++            referenced: self.referenced && self.doing != Doing::Homing,
++            ..self
++        };
++        let off = Expected { on: false, referenced: stopped.referenced && stated.keeps_reference, ..stopped };
++        match step {
++            Commanded(Enable) => Expected { on: true, power_lost: false, drive_ignored: self.given_up, ..self },
++            Commanded(Disable) | ControlLost => off,
++            Commanded(Home) => Expected {
++                doing: Doing::Homing,
++                homing_failed: false,
++                drive_ignored: false,
++                given_up: false,
++                ..stopped
++            },
++            Commanded(Move) => Expected { doing: Doing::Moving, move_end: Some(end), ..self },
++            Commanded(Speed | Torque) => Expected { doing: Doing::Following, ..stopped },
++            Commanded(Hold) => Expected { doing: Doing::Held, ..self },
++            Commanded(Resume) => Expected { doing: Doing::Moving, ..self },
++            Commanded(Stop) | DriveBrakes => stopped,
++            Commanded(Reset) => Expected { fault: false, power_lost: false, drive_ignored: self.given_up, ..self },
++            DriveIgnores(Enable) => Expected { drive_ignored: true, ..off },
++            DriveIgnores(_) => Expected { drive_ignored: true, given_up: true, ..stopped },
++            Arrives => Expected { doing: Doing::Standing, referenced: true, ..self },
++            HomingFails => Expected { homing_failed: true, ..stopped },
++            Fault => Expected { fault: true, referenced: false, ..off },
++            PowerLost => Expected { power_lost: true, ..off },
++            CircuitOpens => Expected { circuit_open: true, power_lost: self.power_lost || self.on, ..off },
++            CircuitCloses => Expected { circuit_open: false, ..self },
++            ExchangesFail(_) | StatusBitsMissing => self,
++        }
++    }
++
++    fn stands(&self) -> bool {
++        matches!(self.doing, Doing::Standing | Doing::Held)
++    }
++
++    fn can_happen(&self, step: Step) -> bool {
++        match step {
++            // A drive that still shows the error of the homing before makes this one a failed one.
++            DriveIgnores(Home) if self.homing_failed => false,
++            DriveIgnores(command) => self.doing == Doing::Standing && self.on == (command != Enable),
++            Arrives => matches!(self.doing, Doing::Homing | Doing::Moving),
++            HomingFails => self.doing == Doing::Homing,
++            DriveBrakes => !self.stands(),
++            Fault => !self.fault,
++            PowerLost => self.on,
++            CircuitOpens => !self.circuit_open,
++            CircuitCloses => self.circuit_open,
++            Commanded(_) | ExchangesFail(_) | StatusBitsMissing | ControlLost => true,
++        }
++    }
++
++    fn state(&self) -> AxisState {
++        match self.doing {
++            _ if self.fault || self.given_up && self.stands() => AxisState::Error,
++            Doing::Homing => AxisState::Homing,
++            Doing::Moving | Doing::Following => AxisState::Moving,
++            _ if !self.on => AxisState::Disabled,
++            _ if !self.referenced => AxisState::NotHomed,
++            _ => AxisState::Idle,
++        }
++    }
++}
++
++// -- sequences --
++
++fn any_step() -> impl Strategy<Value = Step> {
++    prop_oneof![
++        5 => prop::sample::select(&COMMANDS[..]).prop_map(Commanded),
++        3 => prop::sample::select(vec![Enable, Home, Move, Hold, Resume]).prop_map(Commanded),
++        3 => Just(Arrives),
++        1 => prop::sample::select(vec![Enable, Home, Move, Speed]).prop_map(DriveIgnores),
++        2 => prop::sample::select(vec![HomingFails, DriveBrakes, Fault, PowerLost, ControlLost]),
++        2 => prop::sample::select(vec![CircuitOpens, CircuitCloses, CircuitCloses]),
++        1 => prop_oneof![(1usize..4).prop_map(ExchangesFail), Just(StatusBitsMissing)],
++    ]
++}
++
++prop_compose! {
++    /// Lateness as recorded: a drive showed its new state within seven periods.
++    fn any_behaviour()(late in prop_oneof![Just(0), 1usize..=7], of_its_own in 0u32..3) -> Behaviour {
++        Behaviour { late, of_its_own }
++    }
++}
++
++prop_compose! {
++    fn any_statement()(keeps_reference: bool, disable in prop::sample::select(vec![StopFirst, Refuse, AtOnce])) -> Stated {
++        Stated { keeps_reference, disable }
++    }
++}
++
++/// Steps up to eight periods apart, on an axis that is off, homed or moving at first. A step that cannot happen
++/// is left out.
++#[rstest]
++fn whatever_happens_the_axis_is_as_expected<D: DriveUnderTest>(#[values(Ix7nh, Ecomodul)] _drive: D) {
++    let config = ProptestConfig { cases: 200, failure_persistence: None, ..ProptestConfig::default() };
++    proptest!(config, |(
++        stated in any_statement(),
++        behaviour in any_behaviour(),
++        first in prop::sample::select(vec![&[], HOMED, MOVING]),
++        then in prop::collection::vec((any_step(), 0usize..8), 0..=24),
++    )| {
++        let mut history = History::<D>::started(stated, behaviour);
++        for (step, stays) in first.iter().map(|step| (*step, 0)).chain(then) {
++            history.goes_on(step, stays)?;
++        }
++    });
++}
++
++/// What the machine states of a disable in motion: its answer, and whether the axis brakes under power
++/// before it goes off.
++#[rstest]
++#[case::braked_first(StopFirst, ACCEPTED, true)]
++#[case::refused(Refuse, Err(Busy), true)]
++#[case::at_once(AtOnce, ACCEPTED, false)]
++fn a_disable_in_motion_does_what_the_machine_states<D: DriveUnderTest>(
++    #[values(Ix7nh, Ecomodul)] _drive: D,
++    #[case] disable: DisableWhileMoving,
++    #[case] answer: Answer,
++    #[case] stays_on: bool,
++) {
++    let mut history = History::<D>::started(Stated { disable, ..KEEPS_ITS_REFERENCE }, Behaviour::default());
++    for step in MOVING {
++        history.goes_on(*step, UNDER_WAY_AFTER).unwrap();
++    }
++    assert_eq!(history.command(Disable), answer);
++    history.rig.steps(2);
++    assert_eq!(history.powered(), stays_on);
++}
++
++// -- an axis and what happened to it --
++
++/// The one axis of the machine, and where its drive is on the ring.
++const AXIS: &str = "Axis";
++const AT: u16 = 0;
++/// In the drive's units. A move over half of the travel takes longer than a step, and the
++/// acceleration is so low that a stop takes several periods.
++const TRAVEL: [i32; 2] = [0, 500_000];
++const MOVE_SPEED: f64 = 100_000.0;
++const MOVE_ACCELERATION: f64 = 500_000.0;
++const HOMING_PERIODS: u32 = 200;
++
++/// More periods than an axis takes to come to what it is after a step.
++const SETTLED_WITHIN: usize = 150;
++/// More periods than a move over the travel takes, and than a homing.
++const ARRIVED_WITHIN: usize = 3000;
++/// Fewer periods than a homing or a move takes, and enough for the axis to be at its speed.
++const UNDER_WAY_AFTER: usize = 60;
++/// More periods than a drive may take to act on an enable, and on a motion.
++const ENABLE_GIVEN_UP_WITHIN: usize = 1100;
++const MOTION_GIVEN_UP_WITHIN: usize = 120;
++/// More periods than a drive is late.
++const REACHES_THE_DRIVE_WITHIN: usize = 10;
++
++struct History<D> {
++    drive: PhantomData<D>,
++    rig: Rig,
++    stated: Stated,
++    behaviour: Behaviour,
++    expected: Expected,
++    told: Vec<String>,
++}
++
++impl<D: DriveUnderTest> History<D> {
++    /// A machine with one axis, in control of it.
++    fn started(stated: Stated, behaviour: Behaviour) -> History<D> {
++        let mut simulated = D::simulated(HOMING_PERIODS);
++        D::behave(&mut simulated, behaviour.of_its_own);
++        let machine = format!(
++            "machine = \"one axis\"\nperiod_us = 10000\n\n\
++             [[device]]\nposition = {AT}\n{}\n\n\
++             [signal.{AXIS}]\ndevice = {AT}\nkind = \"axis\"\n{}\n",
++            D::DEVICE,
++            D::SIGNAL_OF_ITS_HOMING.join("\n")
++        );
++        let mut config = ethercat_machine_file::config(&machine, &D::families()).expect("the machine file loads");
++        let axis = config.axis(AXIS);
++        let setup = D::setup().keeps_reference(stated.keeps_reference).disable_while_moving(stated.disable);
++        config.configure(axis, setup);
++        let [low, high] = TRAVEL.map(|end| Some(f64::from(end)));
++        config.limit(axis, Quantity::Position, Limits { min: low, max: high });
++        config.limit(axis, Quantity::Speed, Limits { min: None, max: Some(MOVE_SPEED) });
++        config.limit(axis, Quantity::Acceleration, Limits { min: None, max: Some(MOVE_ACCELERATION) });
++
++        let mut rig = Rig::new(config, ring![simulated]);
++        rig.sim.set_late(AT, behaviour.late);
++        for (setting, rate) in [(axis_part::MOVE_SPEED, MOVE_SPEED), (axis_part::MOVE_ACCELERATION, MOVE_ACCELERATION)]
++        {
++            rig.send(&format!("{AXIS}.{setting}"), Value::Float(Some(rate)));
++        }
++        rig.steps(2);
++        History { drive: PhantomData, rig, stated, behaviour, expected: Expected::AT_THE_START, told: Vec::new() }
++    }
++
++    fn simulated<R>(&self, does: impl FnOnce(&mut D::Simulated) -> R) -> R {
++        self.rig.sim.with_device(AT, does)
++    }
++
++    fn powered(&self) -> bool {
++        self.simulated(|drive| D::powered(drive))
++    }
++
++    /// Whether the driver has the command or tells of the circuit, and the simulated drive does the rest.
++    fn can(&self, step: Step) -> bool {
++        let description = &self.rig.port.description;
++        let axis = &description.targets[usize::from(description.target(AXIS).expect("the axis"))];
++        let has = |feature| axis.features.contains(&feature);
++        match step {
++            Commanded(Move) | DriveIgnores(Move) => has(AxisFeature::Positioning),
++            Commanded(Speed) | DriveIgnores(Speed) => has(AxisFeature::Speed),
++            Commanded(Torque) => has(AxisFeature::Torque),
++            Commanded(Hold | Resume) => has(AxisFeature::Hold),
++            DriveBrakes => D::BRAKE.is_some(),
++            CircuitOpens | CircuitCloses => self.rig.axis(AXIS).safe_torque_off.is_some(),
++            StatusBitsMissing => D::HIDE_STATUS_BITS.is_some(),
++            _ => true,
++        }
++    }
++
++    /// What the axis shows, in the terms of what is expected of it.
++    fn shows(&self) -> (Expected, AxisState) {
++        let axis = self.rig.axis(AXIS);
++        let raised = |code: &str| self.rig.reading(&format!("{AXIS}.{code}")).value == Value::Boolean(true);
++        let shown = Expected {
++            on: self.powered(),
++            referenced: axis.referenced,
++            doing: match (axis.held, axis.state) {
++                (true, _) => Doing::Held,
++                (_, AxisState::Homing) => Doing::Homing,
++                (_, AxisState::Moving) if axis.target.is_some() => Doing::Moving,
++                (_, AxisState::Moving) => Doing::Following,
++                _ => Doing::Standing,
++            },
++            move_end: axis.target,
++            fault: raised(axis_condition::DRIVE_FAULT),
++            circuit_open: axis.safe_torque_off == Some(true),
++            power_lost: raised(axis_condition::POWER_LOST),
++            homing_failed: raised(axis_condition::HOMING_FAILED),
++            drive_ignored: raised(axis_condition::DRIVE_IGNORED_COMMAND),
++            // The state tells.
++            given_up: self.expected.given_up,
++        };
++        (shown, axis.state)
++    }
++
++    fn as_expected(&self) -> bool {
++        self.shows() == (self.expected, self.expected.state())
++    }
++
++    fn position(&self) -> i32 {
++        self.rig.axis(AXIS).position
++    }
++
++    fn speed(&self) -> i32 {
++        self.rig.axis(AXIS).speed
++    }
++
++    fn now(&self) -> (Expected, i32) {
++        (self.expected, self.position())
++    }
++
++    fn broken(&self, rule: &str) -> TestCaseError {
++        let (expected, shows) = ((self.expected, self.expected.state()), self.shows());
++        let told = self.told.join("\n  ");
++        TestCaseError::fail(format!("{rule}\nexpected: {expected:?}\n   shows: {shows:?}\nafter:\n  {told}"))
++    }
++
++    fn far_end(&self) -> i32 {
++        let [low, high] = TRAVEL;
++        if self.position() < (low + high) / 2 { high } else { low }
++    }
++
++    /// Commands the axis, and expects of it what the command makes of it where it is accepted.
++    fn command(&mut self, command: Command) -> Answer {
++        let end = self.far_end();
++        let sent = match command {
++            Enable => AxisCommand::Enable,
++            Disable => AxisCommand::Disable,
++            Home => AxisCommand::Home,
++            Move => AxisCommand::MoveTo { position: end.into(), direction: None },
++            Speed => AxisCommand::Speed { speed: MOVE_SPEED },
++            Torque => AxisCommand::Torque { torque: 10.0 },
++            Hold => AxisCommand::Hold,
++            Resume => AxisCommand::Resume,
++            Stop => AxisCommand::Stop,
++            Reset => AxisCommand::ResetFault,
++        };
++        let answer = match self.rig.command(AXIS, Value::AxisCommand(sent)) {
++            Some(Outcome::Applied) => Ok(()),
++            Some(Outcome::Rejected(Reason::Axis(refusal))) => Err(refusal),
++            other => panic!("{command:?} came out as {other:?}"),
++        };
++        self.told.push(format!("{command:?}: {answer:?}"));
++        if answer == ACCEPTED {
++            self.expected = self.expected.after(Commanded(command), self.stated, end);
++        }
++        answer
++    }
++
++    /// Lets a step happen, without waiting for what it makes of the axis. Whether it can.
++    fn happens(&mut self, step: Step) -> bool {
++        if !self.expected.can_happen(step) || !self.can(step) {
++            return false;
++        }
++        match step {
++            Commanded(command) => {
++                self.command(command).ok();
++                return true;
++            }
++            DriveIgnores(command) => {
++                self.rig.steps(REACHES_THE_DRIVE_WITHIN);
++                self.simulated(|drive| D::act(drive, false));
++                let accepted = self.command(command) == ACCEPTED;
++                if accepted {
++                    self.rig.steps(if command == Enable { ENABLE_GIVEN_UP_WITHIN } else { MOTION_GIVEN_UP_WITHIN });
++                }
++                self.simulated(|drive| D::act(drive, true));
++                self.rig.steps(REACHES_THE_DRIVE_WITHIN);
++                if !accepted {
++                    return true;
++                }
++            }
++            ExchangesFail(count) => self.without_exchanges(count),
++            ControlLost => {
++                let period = self.rig.port.description.period;
++                self.without_exchanges(OUTPUTS_LET_GO_AFTER.as_nanos().div_ceil(period.as_nanos()) as usize);
++                self.rig.step_until("control is back", SETTLED_WITHIN, Rig::in_control);
++            }
++            // A motion ends by itself once it is under way.
++            DriveBrakes | Arrives | HomingFails => {
++                for _ in 0..SETTLED_WITHIN {
++                    if self.speed() != 0 {
++                        break;
++                    }
++                    self.rig.step();
++                }
++                self.rig.steps(REACHES_THE_DRIVE_WITHIN);
++                self.drive_does(step);
++            }
++            _ => self.drive_does(step),
++        }
++        self.told.push(format!("{step:?}"));
++        self.expected = self.expected.after(step, self.stated, 0);
++        true
++    }
++
++    fn drive_does(&self, step: Step) {
++        const REACHED_AND_ACKNOWLEDGE: u16 = 1 << 10 | 1 << 12;
++        self.simulated(|drive| match step {
++            Fault => D::fault(drive),
++            PowerLost => D::lose_power(drive),
++            HomingFails => D::fail_next_homing(drive),
++            DriveBrakes => D::BRAKE.expect("the drive brakes by itself")(drive),
++            CircuitOpens => D::OPEN_CIRCUIT.expect("a drive that tells of its circuit has one to open")(drive, true),
++            CircuitCloses => D::OPEN_CIRCUIT.expect("a drive that tells of its circuit has one to open")(drive, false),
++            StatusBitsMissing => D::HIDE_STATUS_BITS.expect("its bits can be hidden")(drive, REACHED_AND_ACKNOWLEDGE),
++            _ => {}
++        });
++    }
++
++    fn without_exchanges(&mut self, count: usize) {
++        self.rig.sim.set_failing(true);
++        self.rig.steps(count);
++        self.rig.sim.set_failing(false);
++        self.rig.step();
++    }
++
++    /// The axis comes to what is expected of it after a step. `before` is what it was, and where.
++    fn settles(&mut self, step: Step, before: (Expected, i32)) -> Result<(), TestCaseError> {
++        // A late drive may begin a motion while the axis is switched off, as it stood until then.
++        let brakes_first = step == Commanded(Disable) && self.stated.disable == StopFirst && self.behaviour.late == 0;
++        let limit = if matches!(step, Arrives | HomingFails) { ARRIVED_WITHIN } else { SETTLED_WITHIN };
++        // What was on its way to the drive still shows for as long as the drive is late.
++        let late = self.behaviour.late;
++        let (mut periods, mut settled, mut untold) = (0, 0, 0);
++        loop {
++            let is_so = self.as_expected() && !(self.expected.stands() && self.speed() != 0);
++            settled = if is_so { settled + 1 } else { 0 };
++            // One period more, in which the drive is sent what the axis makes of the step.
++            if settled > 2 * late + 1 {
++                break;
++            }
++            if periods == limit {
++                return Err(self.broken("does not come to what is expected"));
++            }
++            let (was_on, speed) = (self.powered(), self.speed());
++            self.rig.step();
++            if brakes_first && speed != 0 && was_on && !self.powered() {
++                return Err(self.broken("is switched off in motion"));
++            }
++            let tells = matches!(self.shows().1, AxisState::Moving | AxisState::Homing);
++            untold = if self.speed() == 0 || tells { 0 } else { untold + 1 };
++            if untold > 2 * late {
++                return Err(self.broken("moves and does not tell"));
++            }
++            periods += 1;
++        }
++        let position = self.position();
++        if step == Arrives && position != self.expected.move_end.unwrap_or(0) {
++            return Err(self.broken(&format!("arrived at {position}")));
++        }
++        if late == 0 && before.0.stands() && self.expected.stands() && position != before.1 {
++            return Err(self.broken(&format!("stood at {} and went to {position}", before.1)));
++        }
++        Ok(())
++    }
++
++    /// A step that can happen, and what it makes of the axis, which stays so for some periods.
++    fn goes_on(&mut self, step: Step, stays: usize) -> Result<(), TestCaseError> {
++        let before = self.now();
++        if !self.happens(step) {
++            return Ok(());
++        }
++        self.settles(step, before)?;
++        self.stays(stays)
++    }
++
++    fn stays(&mut self, periods: usize) -> Result<(), TestCaseError> {
++        let position = self.position();
++        for _ in 0..periods {
++            self.rig.step();
++            if !self.as_expected() || self.expected.stands() && self.position() != position {
++                return Err(self.broken("does not stay so"));
++            }
++        }
++        Ok(())
++    }
++}
+diff -ruN -x build -x __pycache__ gaps.base/crates/ethercat-devices-axis/tests/every_drive/rates_and_homing.rs gaps/crates/ethercat-devices-axis/tests/every_drive/rates_and_homing.rs
+--- crates/ethercat-devices-axis/tests/every_drive/rates_and_homing.rs	1970-01-01 01:00:00.000000000 +0100
++++ crates/ethercat-devices-axis/tests/every_drive/rates_and_homing.rs	2026-12-31 15:53:41.431800288 +0100
+@@ -0,0 +1,223 @@
++//! What the machine states of speeds, accelerations and the homing, the same behind every drive:
++//! the axis moves by it in the machine's units, or the machine does not start.
++
++use crate::drives::{DriveUnderTest, Ecomodul, Ix7nh};
++use ethercat_port::{AxisCommand, AxisState, Limits, Outcome, Quantity, Value, axis_part};
++use ethercat_realtime::SwitchReference::{self, IndexPulse, Passing};
++use ethercat_realtime::{AxisSetup, Homing, HomingMethod, Side, StartError};
++use ethercat_testkit::{Rig, ring};
++use proptest::prelude::*;
++use rstest::rstest;
++use std::cell::RefCell;
++use std::collections::HashSet;
++use std::mem::discriminant;
++
++const AXIS: &str = "Axis";
++const PERIOD: f64 = 0.01;
++/// Enough for the axis to come to every speed of the run.
++const HOMING_PERIODS: u32 = 200;
++const TRAVEL: f64 = 1_000_000.0;
++/// What a drive's own steps of a speed and an acceleration, and whole numbers, may make of a speed.
++const ROUNDING: f64 = 2.0;
++
++struct Stated<'a> {
++    of_device: &'a [&'a str],
++    of_signal: &'a [&'a str],
++    setup: AxisSetup,
++    highest_speed: f64,
++    highest_acceleration: f64,
++}
++
++/// The machine with one axis, switched on, or why it is refused before the ring is touched.
++fn started<D: DriveUnderTest>(stated: Stated) -> Result<Rig, String> {
++    let machine = format!(
++        "machine = \"one axis\"\nperiod_us = {}\n\n[[device]]\nposition = 0\n{}\n{}\n\n\
++         [signal.{AXIS}]\ndevice = 0\nkind = \"axis\"\n{}\n",
++        PERIOD * 1e6,
++        D::DEVICE,
++        stated.of_device.join("\n"),
++        stated.of_signal.join("\n"),
++    );
++    let mut config = ethercat_machine_file::config(&machine, &D::families()).map_err(|error| error.to_string())?;
++    let axis = config.axis(AXIS);
++    config.configure(axis, stated.setup);
++    let up_to = |max| Limits { min: None, max: Some(max) };
++    config.limit(axis, Quantity::Position, Limits { min: Some(-TRAVEL), max: Some(TRAVEL) });
++    config.limit(axis, Quantity::Speed, up_to(stated.highest_speed));
++    config.limit(axis, Quantity::Acceleration, up_to(stated.highest_acceleration));
++    let mut rig = match Rig::start(config, ring![D::simulated(HOMING_PERIODS)]) {
++        Ok(rig) => rig,
++        Err(StartError::Config(problems)) => return Err(problems.join("; ")),
++        Err(error) => panic!("the drive refuses what the driver does not: {error}"),
++    };
++    rig.steps(2);
++    commanded(&mut rig, AxisCommand::Enable);
++    rig.step_until("the axis is on", 100, |rig| rig.axis(AXIS).state == AxisState::NotHomed);
++    Ok(rig)
++}
++
++fn commanded(rig: &mut Rig, command: AxisCommand) {
++    assert_eq!(rig.command(AXIS, Value::AxisCommand(command)), Some(Outcome::Applied), "{command:?}");
++}
++
++/// The speed in each period until the axis stands, from the last before it moves.
++fn speeds_until_it_stands(rig: &mut Rig) -> Vec<f64> {
++    let speed = |rig: &Rig| f64::from(rig.axis(AXIS).speed).abs();
++    let mut last = speed(rig);
++    for _ in 0..20 {
++        if speed(rig) == 0.0 {
++            last = 0.0;
++            rig.step();
++        }
++    }
++    let mut speeds = vec![last];
++    while speed(rig) > 0.0 {
++        speeds.push(speed(rig));
++        assert!(speeds.len() < 3000, "the axis does not come to stand");
++        rig.step();
++    }
++    speeds
++}
++
++fn is_speed(shown: f64, stated: f64) -> bool {
++    (shown - stated).abs() <= ROUNDING
++}
++
++fn is_acceleration(shown: f64, stated: f64) -> bool {
++    is_speed(shown * PERIOD, stated * PERIOD)
++}
++
++/// The speeds that last.
++fn kept(speeds: &[f64]) -> Vec<f64> {
++    let lasts = |of: &&[f64]| of[0] > 0.0 && of[0] == of[1] && of[1] == of[2];
++    let mut kept: Vec<f64> = speeds.windows(3).filter(lasts).map(|of| of[0]).collect();
++    kept.dedup();
++    kept
++}
++
++/// The most the speed changes, per second squared.
++fn steepest(speeds: &[f64]) -> f64 {
++    speeds.windows(2).map(|of| (of[1] - of[0]).abs()).fold(0.0, f64::max) / PERIOD
++}
++
++fn any_side() -> impl Strategy<Value = Side> {
++    prop::sample::select(vec![Side::Negative, Side::Positive])
++}
++
++fn any_reference() -> impl Strategy<Value = SwitchReference> {
++    (any_side(), any::<bool>()).prop_map(|(side, at_pulse)| if at_pulse { IndexPulse(side) } else { Passing(side) })
++}
++
++fn any_method() -> impl Strategy<Value = HomingMethod> {
++    prop_oneof![
++        1 => Just(HomingMethod::Here),
++        1 => any_side().prop_map(|towards| HomingMethod::IndexPulse { towards }),
++        2 => (any_side(), any::<bool>()).prop_map(|(at, at_index_pulse)| HomingMethod::LimitSwitch { at, at_index_pulse }),
++        2 => (any_side(), any::<bool>()).prop_map(|(at, at_index_pulse)| HomingMethod::Stop { at, at_index_pulse }),
++        2 => (any_side(), any_reference())
++            .prop_map(|(on_side, reference)| HomingMethod::HomeSwitchToEnd { on_side, reference }),
++        4 => (any_side(), any_side(), any_reference()).prop_map(|(search_towards, stretch_end, reference)| {
++            HomingMethod::HomeSwitchInTravel { search_towards, stretch_end, reference }
++        }),
++        4 => (-20i8..0).prop_map(HomingMethod::DriveSpecific),
++    ]
++}
++
++prop_compose! {
++    fn any_homing()(
++        method in any_method(),
++        switch_speed in 20_000u32..=100_000,
++        zero_speed in prop::option::of(1_000u32..=10_000),
++        acceleration in prop::option::weighted(0.8, prop_oneof![1 => 1u32..=40, 4 => 400_000u32..=900_000]),
++    ) -> Homing {
++        let mut homing = Homing::new(method, switch_speed.into());
++        homing.zero_speed = zero_speed.map(f64::from);
++        homing.acceleration = acceleration.map(f64::from);
++        homing
++    }
++}
++
++/// Whatever homing the machine states, and whatever it states is wired: it does not start, or the
++/// axis homes at the stated speeds and acceleration and has its reference. The drive makes every kind it has.
++#[rstest]
++fn a_homing_is_made_as_stated_or_refused_before_the_start<D: DriveUnderTest>(#[values(Ix7nh, Ecomodul)] _drive: D) {
++    let config = ProptestConfig { cases: 3000, failure_persistence: None, ..ProptestConfig::default() };
++    let made = RefCell::new(HashSet::new());
++    let any_of = |lines: &'static [&'static str]| prop::sample::subsequence(lines, 0..=lines.len());
++    proptest!(config, |(homing in any_homing(), of_device in any_of(D::WIRED), of_signal in any_of(D::SIGNAL))| {
++        let stated = Stated {
++            of_device: &of_device,
++            of_signal: &of_signal,
++            setup: D::setup().homing(homing),
++            highest_speed: 100_000.0,
++            highest_acceleration: 1_000_000.0,
++        };
++        let Ok(mut rig) = started::<D>(stated) else { return Ok(()) };
++        made.borrow_mut().insert(discriminant(&homing.method));
++        commanded(&mut rig, AxisCommand::Home);
++        rig.step_until("the homing begins", 20, |rig| rig.axis(AXIS).state == AxisState::Homing);
++        let speeds = speeds_until_it_stands(&mut rig);
++        rig.steps(HOMING_PERIODS as usize + 20);
++        prop_assert!(rig.axis(AXIS).referenced, "no reference");
++        if homing.method == HomingMethod::Here {
++            prop_assert_eq!(speeds, [0.0]);
++        } else if homing.acceleration.is_none_or(|acceleration| acceleration > 1_000.0) {
++            let kept = kept(&speeds);
++            prop_assert!(is_speed(kept[0], homing.switch_speed), "the switch is searched at {}", kept[0]);
++            if let Some(stated) = homing.zero_speed {
++                prop_assert!(is_speed(kept[kept.len() - 1], stated), "the reference is searched at {kept:?}");
++            }
++            if let Some(stated) = homing.acceleration {
++                prop_assert!(is_acceleration(steepest(&speeds), stated), "gains {}", steepest(&speeds));
++            }
++        }
++    });
++    assert_eq!(made.borrow().len(), D::KINDS_OF_HOMING, "a kind of method the drive has is always refused");
++}
++
++/// A move has the speed and the acceleration that are set for it. A stop brakes a move at that
++/// acceleration, and any other motion at the highest.
++#[rstest]
++fn an_axis_moves_and_brakes_at_the_stated_rates<D: DriveUnderTest>(#[values(Ix7nh, Ecomodul)] _drive: D) {
++    let config = ProptestConfig { cases: 100, failure_persistence: None, ..ProptestConfig::default() };
++    proptest!(config, |(
++        speed in 20_000u32..=100_000,
++        highest_acceleration in 400_000u32..=900_000,
++        part in 0.3f64..=1.0,
++    )| {
++        let (speed, highest) = (f64::from(speed), f64::from(highest_acceleration));
++        let acceleration = (highest * part).floor();
++        let stated = Stated {
++            of_device: &[],
++            of_signal: D::SIGNAL_OF_ITS_HOMING,
++            setup: D::setup(),
++            highest_speed: 100_000.0,
++            highest_acceleration: highest,
++        };
++        let mut rig = started::<D>(stated).expect("the machine starts");
++        commanded(&mut rig, AxisCommand::Home);
++        rig.step_until("the axis is homed", 400, |rig| rig.axis(AXIS).state == AxisState::Idle);
++        for (setting, rate) in [(axis_part::MOVE_SPEED, speed), (axis_part::MOVE_ACCELERATION, acceleration)] {
++            rig.send(&format!("{AXIS}.{setting}"), Value::Float(Some(rate)));
++        }
++        for (motion, brakes_at) in [
++            (AxisCommand::MoveTo { position: TRAVEL, direction: None }, acceleration),
++            (AxisCommand::Home, highest),
++        ] {
++            commanded(&mut rig, motion);
++            let mut speeds = Vec::new();
++            for _ in 0..120 {
++                speeds.push(f64::from(rig.axis(AXIS).speed).abs());
++                rig.step();
++            }
++            if motion != AxisCommand::Home {
++                prop_assert!(is_speed(kept(&speeds)[0], speed), "moves at {}", kept(&speeds)[0]);
++                prop_assert!(is_acceleration(steepest(&speeds), acceleration), "gains {}", steepest(&speeds));
++            }
++            commanded(&mut rig, AxisCommand::Stop);
++            let braking = speeds_until_it_stands(&mut rig);
++            prop_assert!(is_acceleration(steepest(&braking), brakes_at), "{motion:?}: brakes at {}", steepest(&braking));
++            rig.steps(5);
++        }
++    });
++}
+diff -ruN -x build -x __pycache__ gaps.base/crates/ethercat-devices-axis/tests/every_drive.rs gaps/crates/ethercat-devices-axis/tests/every_drive.rs
+--- crates/ethercat-devices-axis/tests/every_drive.rs	2026-12-31 15:45:30.912231795 +0100
++++ crates/ethercat-devices-axis/tests/every_drive.rs	1970-01-01 01:00:00.000000000 +0100
+@@ -1,635 +0,0 @@
+-//! What an axis answers and does, the same behind every drive:
+-//!
+-//! - the table at [`every_command_is_answered`] says what each command is answered in each
+-//!   situation;
+-//! - [`Expected::after`] says what a command that was accepted, and anything else that happens, makes of
+-//!   the axis;
+-//! - [`whatever_happens_the_axis_is_as_expected`] tries sequences nobody thought of.
+-
+-mod drives;
+-
+-use Command::*;
+-use Step::*;
+-use drives::{DriveUnderTest, Ecomodul, Ix7nh};
+-use ethercat_port::AxisRefusal::{self, *};
+-use ethercat_port::{
+-    AxisCommand, AxisFeature, AxisState, Limits, Outcome, Quantity, Reason, Value, axis_condition, axis_part,
+-};
+-use ethercat_realtime::DisableWhileMoving::{self, AtOnce, Refuse, StopFirst};
+-use ethercat_realtime::OUTPUTS_LET_GO_AFTER;
+-use ethercat_testkit::{Rig, ring};
+-use proptest::prelude::*;
+-use rstest::rstest;
+-use std::marker::PhantomData;
+-
+-// -- what can happen to an axis --
+-
+-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+-enum Command {
+-    Enable,
+-    Disable,
+-    Home,
+-    /// To the end of the travel that is further away.
+-    Move,
+-    Speed,
+-    Torque,
+-    Hold,
+-    Resume,
+-    Stop,
+-    Reset,
+-}
+-
+-const COMMANDS: [Command; 10] = [Enable, Disable, Home, Move, Speed, Torque, Hold, Resume, Stop, Reset];
+-
+-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+-enum Step {
+-    Commanded(Command),
+-    /// Commanded to a standing axis, whose drive does not act on it for longer than it may take.
+-    DriveIgnores(Command),
+-    /// The homing ends at the reference, or the move at its target.
+-    Arrives,
+-    HomingFails,
+-    /// The drive brakes the axis by itself, as at a limit switch.
+-    DriveBrakes,
+-    Fault,
+-    PowerLost,
+-    CircuitOpens,
+-    CircuitCloses,
+-    /// So many exchanges fail, fewer than it takes to lose control of the machine.
+-    ExchangesFail(usize),
+-    /// Target Reached and the acknowledge are missing from one statusword.
+-    StatusBitsMissing,
+-    ControlLost,
+-}
+-
+-/// How the drive behaves within what it may do.
+-#[derive(Debug, Clone, Copy, Default)]
+-struct Behaviour {
+-    /// It acts on what it is sent so many periods later.
+-    late: usize,
+-    /// The degree of [`DriveUnderTest::behave`].
+-    of_its_own: u32,
+-}
+-
+-/// What the machine states of the axis.
+-#[derive(Debug, Clone, Copy)]
+-struct Stated {
+-    keeps_reference: bool,
+-    disable: DisableWhileMoving,
+-}
+-
+-const KEEPS_ITS_REFERENCE: Stated = Stated { keeps_reference: true, disable: StopFirst };
+-
+-// -- what is expected of the axis --
+-
+-type Answer = Result<(), AxisRefusal>;
+-const ACCEPTED: Answer = Ok(());
+-
+-const ON: &[Step] = &[Commanded(Enable)];
+-const HOMING: &[Step] = &[Commanded(Enable), Commanded(Home)];
+-const HOMED: &[Step] = &[Commanded(Enable), Commanded(Home), Arrives];
+-const HOMING_AGAIN: &[Step] = &[Commanded(Enable), Commanded(Home), Arrives, Commanded(Home)];
+-const MOVING: &[Step] = &[Commanded(Enable), Commanded(Home), Arrives, Commanded(Move)];
+-
+-const LASTS: bool = true;
+-/// The command comes right behind the step, before the axis has done what the step asks for.
+-const PASSES: bool = false;
+-
+-/// Each row is a situation: what the axis is brought to, the step that leads from there to the
+-/// situation, and the answers. A `Disable` and a `Stop` are accepted in all of them.
+-#[rustfmt::skip]
+-#[rstest]
+-//                                                                             Enable              Home                Move                Speed, Torque       Hold                Resume              Reset
+-#[case::off(                &[],          None,                       LASTS,  [ACCEPTED,           Err(NotEnabled),    Err(NotEnabled),    Err(NotEnabled),    Err(NotEnabled),    Err(NotEnabled),    Err(NotFaulted)])]
+-#[case::enable_ignored(     &[],          Some(DriveIgnores(Enable)), LASTS,  [ACCEPTED,           Err(NotEnabled),    Err(NotEnabled),    Err(NotEnabled),    Err(NotEnabled),    Err(NotEnabled),    Err(NotFaulted)])]
+-#[case::coming_on(          &[],          Some(Commanded(Enable)),    PASSES, [ACCEPTED,           Err(NotEnabled),    Err(NotEnabled),    Err(NotEnabled),    Err(NotEnabled),    Err(NotEnabled),    Err(NotFaulted)])]
+-#[case::not_homed(          &[],          Some(Commanded(Enable)),    LASTS,  [ACCEPTED,           ACCEPTED,           Err(NotHomed),      Err(NotHomed),      Err(NoMove),        Err(NotHomed),      Err(NotFaulted)])]
+-#[case::homing(             ON,           Some(Commanded(Home)),      LASTS,  [ACCEPTED,           Err(Busy),          Err(NotHomed),      Err(NotHomed),      Err(NoMove),        Err(NotHomed),      Err(NotFaulted)])]
+-#[case::homing_failed(      HOMING_AGAIN, Some(HomingFails),          LASTS,  [ACCEPTED,           ACCEPTED,           Err(NotHomed),      Err(NotHomed),      Err(NoMove),        Err(NotHomed),      Err(NotFaulted)])]
+-#[case::homing_cut_off(     HOMING_AGAIN, Some(PowerLost),            LASTS,  [ACCEPTED,           Err(NotEnabled),    Err(NotEnabled),    Err(NotEnabled),    Err(NotEnabled),    Err(NotEnabled),    Err(NotFaulted)])]
+-#[case::homed(              HOMING,       Some(Arrives),              LASTS,  [ACCEPTED,           ACCEPTED,           ACCEPTED,           ACCEPTED,           Err(NoMove),        Err(NotHeld),       Err(NotFaulted)])]
+-#[case::homing_again(       HOMED,        Some(Commanded(Home)),      LASTS,  [ACCEPTED,           Err(Busy),          Err(Busy),          Err(Busy),          Err(NoMove),        Err(NotHeld),       Err(NotFaulted)])]
+-#[case::moving(             HOMED,        Some(Commanded(Move)),      LASTS,  [ACCEPTED,           Err(Busy),          ACCEPTED,           Err(Busy),          ACCEPTED,           Err(NotHeld),       Err(NotFaulted)])]
+-#[case::move_cut_off(       MOVING,       Some(PowerLost),            LASTS,  [ACCEPTED,           Err(NotEnabled),    Err(NotEnabled),    Err(NotEnabled),    Err(NotEnabled),    Err(NotEnabled),    Err(NotFaulted)])]
+-#[case::arrived(            MOVING,       Some(Arrives),              LASTS,  [ACCEPTED,           ACCEPTED,           ACCEPTED,           ACCEPTED,           Err(NoMove),        Err(NotHeld),       Err(NotFaulted)])]
+-#[case::following(          HOMED,        Some(Commanded(Speed)),     LASTS,  [ACCEPTED,           Err(Busy),          Err(Busy),          ACCEPTED,           Err(NoMove),        Err(NotHeld),       Err(NotFaulted)])]
+-#[case::braking(            MOVING,       Some(Commanded(Stop)),      PASSES, [ACCEPTED,           Err(Busy),          Err(Busy),          Err(Busy),          Err(NoMove),        Err(NotHeld),       Err(NotFaulted)])]
+-#[case::braking_for_a_hold( MOVING,       Some(Commanded(Hold)),      PASSES, [ACCEPTED,           Err(Busy),          Err(Busy),          Err(Busy),          ACCEPTED,           Err(Busy),          Err(NotFaulted)])]
+-#[case::held(               MOVING,       Some(Commanded(Hold)),      LASTS,  [ACCEPTED,           Err(Busy),          Err(Busy),          Err(Busy),          ACCEPTED,           ACCEPTED,           Err(NotFaulted)])]
+-#[case::braking_to_go_off(  MOVING,       Some(Commanded(Disable)),   PASSES, [Err(Busy),          Err(Busy),          Err(Busy),          Err(Busy),          Err(Busy),          Err(Busy),          Err(Busy)])]
+-#[case::given_up(           HOMED,        Some(DriveIgnores(Move)),   LASTS,  [ACCEPTED,           ACCEPTED,           Err(Faulted),       Err(Faulted),       Err(Faulted),       Err(Faulted),       Err(NotFaulted)])]
+-#[case::circuit_open(       HOMED,        Some(CircuitOpens),         LASTS,  [Err(SafeTorqueOff), Err(SafeTorqueOff), Err(SafeTorqueOff), Err(SafeTorqueOff), Err(SafeTorqueOff), Err(SafeTorqueOff), Err(NotFaulted)])]
+-#[case::fault(              &[],          Some(Fault),                LASTS,  [Err(Faulted),       Err(Faulted),       Err(Faulted),       Err(Faulted),       Err(Faulted),       Err(Faulted),       ACCEPTED])]
+-fn every_command_is_answered<D: DriveUnderTest>(
+-    #[values(Ix7nh, Ecomodul)] _drive: D,
+-    #[case] from: &[Step],
+-    #[case] step: Option<Step>,
+-    #[case] lasts: bool,
+-    #[case] answers: [Answer; 7],
+-) {
+-    let [enable, home, a_move, follow, hold, resume, reset] = answers;
+-    let answers = [enable, ACCEPTED, home, a_move, follow, follow, hold, resume, ACCEPTED, reset];
+-    let started = || History::<D>::started(KEEPS_ITS_REFERENCE, Behaviour::default());
+-    let axis = started();
+-    if !from.iter().chain(&step).all(|step| axis.can(*step)) {
+-        return;
+-    }
+-    for (command, answer) in COMMANDS.into_iter().zip(answers).filter(|(command, _)| axis.can(Commanded(*command))) {
+-        let answered = || -> Result<(), TestCaseError> {
+-            let mut history = started();
+-            for step in from {
+-                history.goes_on(*step, UNDER_WAY_AFTER)?;
+-            }
+-            let mut before = history.now();
+-            match step {
+-                Some(step) if lasts => history.goes_on(step, UNDER_WAY_AFTER)?,
+-                Some(step) => {
+-                    history.happens(step);
+-                },
+-                None => {}
+-            }
+-            if lasts {
+-                before = history.now();
+-            }
+-            prop_assert_eq!(history.command(command), answer);
+-            history.settles(Commanded(command), before)?;
+-            history.stays(UNDER_WAY_AFTER)
+-        };
+-        answered().unwrap_or_else(|broken| panic!("{command:?}: {broken}"));
+-    }
+-}
+-
+-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+-enum Doing {
+-    Standing,
+-    Homing,
+-    Moving,
+-    Following,
+-    Held,
+-}
+-
+-/// What the axis is, by all that happened to it.
+-#[derive(Debug, Clone, Copy, PartialEq)]
+-struct Expected {
+-    on: bool,
+-    referenced: bool,
+-    doing: Doing,
+-    /// Where the move it makes, holds or made last ends.
+-    move_end: Option<i32>,
+-    fault: bool,
+-    circuit_open: bool,
+-    power_lost: bool,
+-    homing_failed: bool,
+-    /// The drive ignored a command. The next enable ends that where it was an enable, and only a
+-    /// home where it was a motion: until then the axis is given up.
+-    drive_ignored: bool,
+-    given_up: bool,
+-}
+-
+-impl Expected {
+-    const AT_THE_START: Expected = Expected {
+-        on: false,
+-        referenced: false,
+-        doing: Doing::Standing,
+-        move_end: None,
+-        fault: false,
+-        circuit_open: false,
+-        power_lost: false,
+-        homing_failed: false,
+-        drive_ignored: false,
+-        given_up: false,
+-    };
+-
+-    /// After a step that happened, which for a command is one that was accepted. A move goes to `end`.
+-    fn after(self, step: Step, stated: Stated, end: i32) -> Expected {
+-        let stopped = Expected {
+-            doing: Doing::Standing,
+-            move_end: None,
+-            referenced: self.referenced && self.doing != Doing::Homing,
+-            ..self
+-        };
+-        let off = Expected { on: false, referenced: stopped.referenced && stated.keeps_reference, ..stopped };
+-        match step {
+-            Commanded(Enable) => Expected { on: true, power_lost: false, drive_ignored: self.given_up, ..self },
+-            Commanded(Disable) | ControlLost => off,
+-            Commanded(Home) => Expected {
+-                doing: Doing::Homing,
+-                homing_failed: false,
+-                drive_ignored: false,
+-                given_up: false,
+-                ..stopped
+-            },
+-            Commanded(Move) => Expected { doing: Doing::Moving, move_end: Some(end), ..self },
+-            Commanded(Speed | Torque) => Expected { doing: Doing::Following, ..stopped },
+-            Commanded(Hold) => Expected { doing: Doing::Held, ..self },
+-            Commanded(Resume) => Expected { doing: Doing::Moving, ..self },
+-            Commanded(Stop) | DriveBrakes => stopped,
+-            Commanded(Reset) => Expected { fault: false, power_lost: false, drive_ignored: self.given_up, ..self },
+-            DriveIgnores(Enable) => Expected { drive_ignored: true, ..off },
+-            DriveIgnores(_) => Expected { drive_ignored: true, given_up: true, ..stopped },
+-            Arrives => Expected { doing: Doing::Standing, referenced: true, ..self },
+-            HomingFails => Expected { homing_failed: true, ..stopped },
+-            Fault => Expected { fault: true, referenced: false, ..off },
+-            PowerLost => Expected { power_lost: true, ..off },
+-            CircuitOpens => Expected { circuit_open: true, power_lost: self.power_lost || self.on, ..off },
+-            CircuitCloses => Expected { circuit_open: false, ..self },
+-            ExchangesFail(_) | StatusBitsMissing => self,
+-        }
+-    }
+-
+-    fn stands(&self) -> bool {
+-        matches!(self.doing, Doing::Standing | Doing::Held)
+-    }
+-
+-    fn can_happen(&self, step: Step) -> bool {
+-        match step {
+-            // A drive that still shows the error of the homing before makes this one a failed one.
+-            DriveIgnores(Home) if self.homing_failed => false,
+-            DriveIgnores(command) => self.doing == Doing::Standing && self.on == (command != Enable),
+-            Arrives => matches!(self.doing, Doing::Homing | Doing::Moving),
+-            HomingFails => self.doing == Doing::Homing,
+-            DriveBrakes => !self.stands(),
+-            Fault => !self.fault,
+-            PowerLost => self.on,
+-            CircuitOpens => !self.circuit_open,
+-            CircuitCloses => self.circuit_open,
+-            Commanded(_) | ExchangesFail(_) | StatusBitsMissing | ControlLost => true,
+-        }
+-    }
+-
+-    fn state(&self) -> AxisState {
+-        match self.doing {
+-            _ if self.fault || self.given_up && self.stands() => AxisState::Error,
+-            Doing::Homing => AxisState::Homing,
+-            Doing::Moving | Doing::Following => AxisState::Moving,
+-            _ if !self.on => AxisState::Disabled,
+-            _ if !self.referenced => AxisState::NotHomed,
+-            _ => AxisState::Idle,
+-        }
+-    }
+-}
+-
+-// -- sequences --
+-
+-fn any_step() -> impl Strategy<Value = Step> {
+-    prop_oneof![
+-        5 => prop::sample::select(&COMMANDS[..]).prop_map(Commanded),
+-        3 => prop::sample::select(vec![Enable, Home, Move, Hold, Resume]).prop_map(Commanded),
+-        3 => Just(Arrives),
+-        1 => prop::sample::select(vec![Enable, Home, Move, Speed]).prop_map(DriveIgnores),
+-        2 => prop::sample::select(vec![HomingFails, DriveBrakes, Fault, PowerLost, ControlLost]),
+-        2 => prop::sample::select(vec![CircuitOpens, CircuitCloses, CircuitCloses]),
+-        1 => prop_oneof![(1usize..4).prop_map(ExchangesFail), Just(StatusBitsMissing)],
+-    ]
+-}
+-
+-prop_compose! {
+-    /// Lateness as recorded: a drive showed its new state within seven periods.
+-    fn any_behaviour()(late in prop_oneof![Just(0), 1usize..=7], of_its_own in 0u32..3) -> Behaviour {
+-        Behaviour { late, of_its_own }
+-    }
+-}
+-
+-prop_compose! {
+-    fn any_statement()(keeps_reference: bool, disable in prop::sample::select(vec![StopFirst, Refuse, AtOnce])) -> Stated {
+-        Stated { keeps_reference, disable }
+-    }
+-}
+-
+-/// Steps up to eight periods apart, on an axis that is off, homed or moving at first. A step that cannot happen
+-/// is left out.
+-#[rstest]
+-fn whatever_happens_the_axis_is_as_expected<D: DriveUnderTest>(#[values(Ix7nh, Ecomodul)] _drive: D) {
+-    let config = ProptestConfig { cases: 200, failure_persistence: None, ..ProptestConfig::default() };
+-    proptest!(config, |(
+-        stated in any_statement(),
+-        behaviour in any_behaviour(),
+-        first in prop::sample::select(vec![&[], HOMED, MOVING]),
+-        then in prop::collection::vec((any_step(), 0usize..8), 0..=24),
+-    )| {
+-        let mut history = History::<D>::started(stated, behaviour);
+-        for (step, stays) in first.iter().map(|step| (*step, 0)).chain(then) {
+-            history.goes_on(step, stays)?;
+-        }
+-    });
+-}
+-
+-/// What the machine states of a disable in motion: its answer, and whether the axis brakes under power
+-/// before it goes off.
+-#[rstest]
+-#[case::braked_first(StopFirst, ACCEPTED, true)]
+-#[case::refused(Refuse, Err(Busy), true)]
+-#[case::at_once(AtOnce, ACCEPTED, false)]
+-fn a_disable_in_motion_does_what_the_machine_states<D: DriveUnderTest>(
+-    #[values(Ix7nh, Ecomodul)] _drive: D,
+-    #[case] disable: DisableWhileMoving,
+-    #[case] answer: Answer,
+-    #[case] stays_on: bool,
+-) {
+-    let mut history = History::<D>::started(Stated { disable, ..KEEPS_ITS_REFERENCE }, Behaviour::default());
+-    for step in MOVING {
+-        history.goes_on(*step, UNDER_WAY_AFTER).unwrap();
+-    }
+-    assert_eq!(history.command(Disable), answer);
+-    history.rig.steps(2);
+-    assert_eq!(history.powered(), stays_on);
+-}
+-
+-// -- an axis and what happened to it --
+-
+-/// The one axis of the machine, and where its drive is on the ring.
+-const AXIS: &str = "Axis";
+-const AT: u16 = 0;
+-/// In the drive's units. A move over half of the travel takes longer than a step, and the
+-/// acceleration is so low that a stop takes several periods.
+-const TRAVEL: [i32; 2] = [0, 500_000];
+-const MOVE_SPEED: f64 = 100_000.0;
+-const MOVE_ACCELERATION: f64 = 500_000.0;
+-const HOMING_PERIODS: u32 = 200;
+-
+-/// More periods than an axis takes to come to what it is after a step.
+-const SETTLED_WITHIN: usize = 150;
+-/// More periods than a move over the travel takes, and than a homing.
+-const ARRIVED_WITHIN: usize = 3000;
+-/// Fewer periods than a homing or a move takes, and enough for the axis to be at its speed.
+-const UNDER_WAY_AFTER: usize = 60;
+-/// More periods than a drive may take to act on an enable, and on a motion.
+-const ENABLE_GIVEN_UP_WITHIN: usize = 1100;
+-const MOTION_GIVEN_UP_WITHIN: usize = 120;
+-/// More periods than a drive is late.
+-const REACHES_THE_DRIVE_WITHIN: usize = 10;
+-
+-struct History<D> {
+-    drive: PhantomData<D>,
+-    rig: Rig,
+-    stated: Stated,
+-    behaviour: Behaviour,
+-    expected: Expected,
+-    told: Vec<String>,
+-}
+-
+-impl<D: DriveUnderTest> History<D> {
+-    /// A machine with one axis, in control of it.
+-    fn started(stated: Stated, behaviour: Behaviour) -> History<D> {
+-        let mut simulated = D::simulated(HOMING_PERIODS);
+-        D::behave(&mut simulated, behaviour.of_its_own);
+-        let machine = format!(
+-            "machine = \"one axis\"\nperiod_us = 10000\n\n\
+-             [[device]]\nposition = {AT}\n{}\n\n\
+-             [signal.{AXIS}]\ndevice = {AT}\nkind = \"axis\"\n{}\n",
+-            D::DEVICE,
+-            D::SIGNAL
+-        );
+-        let mut config = ethercat_machine_file::config(&machine, &D::families()).expect("the machine file loads");
+-        let axis = config.axis(AXIS);
+-        let setup = D::setup().keeps_reference(stated.keeps_reference).disable_while_moving(stated.disable);
+-        config.configure(axis, setup);
+-        let [low, high] = TRAVEL.map(|end| Some(f64::from(end)));
+-        config.limit(axis, Quantity::Position, Limits { min: low, max: high });
+-        config.limit(axis, Quantity::Speed, Limits { min: None, max: Some(MOVE_SPEED) });
+-        config.limit(axis, Quantity::Acceleration, Limits { min: None, max: Some(MOVE_ACCELERATION) });
+-
+-        let mut rig = Rig::new(config, ring![simulated]);
+-        rig.sim.set_late(AT, behaviour.late);
+-        for (setting, rate) in [(axis_part::MOVE_SPEED, MOVE_SPEED), (axis_part::MOVE_ACCELERATION, MOVE_ACCELERATION)]
+-        {
+-            rig.send(&format!("{AXIS}.{setting}"), Value::Float(Some(rate)));
+-        }
+-        rig.steps(2);
+-        History { drive: PhantomData, rig, stated, behaviour, expected: Expected::AT_THE_START, told: Vec::new() }
+-    }
+-
+-    fn simulated<R>(&self, does: impl FnOnce(&mut D::Simulated) -> R) -> R {
+-        self.rig.sim.with_device(AT, does)
+-    }
+-
+-    fn powered(&self) -> bool {
+-        self.simulated(|drive| D::powered(drive))
+-    }
+-
+-    /// Whether the driver has the command or tells of the circuit, and the simulated drive does the rest.
+-    fn can(&self, step: Step) -> bool {
+-        let description = &self.rig.port.description;
+-        let axis = &description.targets[usize::from(description.target(AXIS).expect("the axis"))];
+-        let has = |feature| axis.features.contains(&feature);
+-        match step {
+-            Commanded(Move) | DriveIgnores(Move) => has(AxisFeature::Positioning),
+-            Commanded(Speed) | DriveIgnores(Speed) => has(AxisFeature::Speed),
+-            Commanded(Torque) => has(AxisFeature::Torque),
+-            Commanded(Hold | Resume) => has(AxisFeature::Hold),
+-            DriveBrakes => D::BRAKE.is_some(),
+-            CircuitOpens | CircuitCloses => self.rig.axis(AXIS).safe_torque_off.is_some(),
+-            StatusBitsMissing => D::HIDE_STATUS_BITS.is_some(),
+-            _ => true,
+-        }
+-    }
+-
+-    /// What the axis shows, in the terms of what is expected of it.
+-    fn shows(&self) -> (Expected, AxisState) {
+-        let axis = self.rig.axis(AXIS);
+-        let raised = |code: &str| self.rig.reading(&format!("{AXIS}.{code}")).value == Value::Boolean(true);
+-        let shown = Expected {
+-            on: self.powered(),
+-            referenced: axis.referenced,
+-            doing: match (axis.held, axis.state) {
+-                (true, _) => Doing::Held,
+-                (_, AxisState::Homing) => Doing::Homing,
+-                (_, AxisState::Moving) if axis.target.is_some() => Doing::Moving,
+-                (_, AxisState::Moving) => Doing::Following,
+-                _ => Doing::Standing,
+-            },
+-            move_end: axis.target,
+-            fault: raised(axis_condition::DRIVE_FAULT),
+-            circuit_open: axis.safe_torque_off == Some(true),
+-            power_lost: raised(axis_condition::POWER_LOST),
+-            homing_failed: raised(axis_condition::HOMING_FAILED),
+-            drive_ignored: raised(axis_condition::DRIVE_IGNORED_COMMAND),
+-            // The state tells.
+-            given_up: self.expected.given_up,
+-        };
+-        (shown, axis.state)
+-    }
+-
+-    fn as_expected(&self) -> bool {
+-        self.shows() == (self.expected, self.expected.state())
+-    }
+-
+-    fn position(&self) -> i32 {
+-        self.rig.axis(AXIS).position
+-    }
+-
+-    fn speed(&self) -> i32 {
+-        self.rig.axis(AXIS).speed
+-    }
+-
+-    fn now(&self) -> (Expected, i32) {
+-        (self.expected, self.position())
+-    }
+-
+-    fn broken(&self, rule: &str) -> TestCaseError {
+-        let (expected, shows) = ((self.expected, self.expected.state()), self.shows());
+-        let told = self.told.join("\n  ");
+-        TestCaseError::fail(format!("{rule}\nexpected: {expected:?}\n   shows: {shows:?}\nafter:\n  {told}"))
+-    }
+-
+-    fn far_end(&self) -> i32 {
+-        let [low, high] = TRAVEL;
+-        if self.position() < (low + high) / 2 { high } else { low }
+-    }
+-
+-    /// Commands the axis, and expects of it what the command makes of it where it is accepted.
+-    fn command(&mut self, command: Command) -> Answer {
+-        let end = self.far_end();
+-        let sent = match command {
+-            Enable => AxisCommand::Enable,
+-            Disable => AxisCommand::Disable,
+-            Home => AxisCommand::Home,
+-            Move => AxisCommand::MoveTo { position: end.into(), direction: None },
+-            Speed => AxisCommand::Speed { speed: MOVE_SPEED },
+-            Torque => AxisCommand::Torque { torque: 10.0 },
+-            Hold => AxisCommand::Hold,
+-            Resume => AxisCommand::Resume,
+-            Stop => AxisCommand::Stop,
+-            Reset => AxisCommand::ResetFault,
+-        };
+-        let answer = match self.rig.command(AXIS, Value::AxisCommand(sent)) {
+-            Some(Outcome::Applied) => Ok(()),
+-            Some(Outcome::Rejected(Reason::Axis(refusal))) => Err(refusal),
+-            other => panic!("{command:?} came out as {other:?}"),
+-        };
+-        self.told.push(format!("{command:?}: {answer:?}"));
+-        if answer == ACCEPTED {
+-            self.expected = self.expected.after(Commanded(command), self.stated, end);
+-        }
+-        answer
+-    }
+-
+-    /// Lets a step happen, without waiting for what it makes of the axis. Whether it can.
+-    fn happens(&mut self, step: Step) -> bool {
+-        if !self.expected.can_happen(step) || !self.can(step) {
+-            return false;
+-        }
+-        match step {
+-            Commanded(command) => {
+-                self.command(command).ok();
+-                return true;
+-            }
+-            DriveIgnores(command) => {
+-                self.rig.steps(REACHES_THE_DRIVE_WITHIN);
+-                self.simulated(|drive| D::act(drive, false));
+-                let accepted = self.command(command) == ACCEPTED;
+-                if accepted {
+-                    self.rig.steps(if command == Enable { ENABLE_GIVEN_UP_WITHIN } else { MOTION_GIVEN_UP_WITHIN });
+-                }
+-                self.simulated(|drive| D::act(drive, true));
+-                self.rig.steps(REACHES_THE_DRIVE_WITHIN);
+-                if !accepted {
+-                    return true;
+-                }
+-            }
+-            ExchangesFail(count) => self.without_exchanges(count),
+-            ControlLost => {
+-                let period = self.rig.port.description.period;
+-                self.without_exchanges(OUTPUTS_LET_GO_AFTER.as_nanos().div_ceil(period.as_nanos()) as usize);
+-                self.rig.step_until("control is back", SETTLED_WITHIN, Rig::in_control);
+-            }
+-            // A motion ends by itself once it is under way.
+-            DriveBrakes | Arrives | HomingFails => {
+-                for _ in 0..SETTLED_WITHIN {
+-                    if self.speed() != 0 {
+-                        break;
+-                    }
+-                    self.rig.step();
+-                }
+-                self.rig.steps(REACHES_THE_DRIVE_WITHIN);
+-                self.drive_does(step);
+-            }
+-            _ => self.drive_does(step),
+-        }
+-        self.told.push(format!("{step:?}"));
+-        self.expected = self.expected.after(step, self.stated, 0);
+-        true
+-    }
+-
+-    fn drive_does(&self, step: Step) {
+-        const REACHED_AND_ACKNOWLEDGE: u16 = 1 << 10 | 1 << 12;
+-        self.simulated(|drive| match step {
+-            Fault => D::fault(drive),
+-            PowerLost => D::lose_power(drive),
+-            HomingFails => D::fail_next_homing(drive),
+-            DriveBrakes => D::BRAKE.expect("the drive brakes by itself")(drive),
+-            CircuitOpens => D::OPEN_CIRCUIT.expect("a drive that tells of its circuit has one to open")(drive, true),
+-            CircuitCloses => D::OPEN_CIRCUIT.expect("a drive that tells of its circuit has one to open")(drive, false),
+-            StatusBitsMissing => D::HIDE_STATUS_BITS.expect("its bits can be hidden")(drive, REACHED_AND_ACKNOWLEDGE),
+-            _ => {}
+-        });
+-    }
+-
+-    fn without_exchanges(&mut self, count: usize) {
+-        self.rig.sim.set_failing(true);
+-        self.rig.steps(count);
+-        self.rig.sim.set_failing(false);
+-        self.rig.step();
+-    }
+-
+-    /// The axis comes to what is expected of it after a step. `before` is what it was, and where.
+-    fn settles(&mut self, step: Step, before: (Expected, i32)) -> Result<(), TestCaseError> {
+-        // A late drive may begin a motion while the axis is switched off, as it stood until then.
+-        let brakes_first = step == Commanded(Disable) && self.stated.disable == StopFirst && self.behaviour.late == 0;
+-        let limit = if matches!(step, Arrives | HomingFails) { ARRIVED_WITHIN } else { SETTLED_WITHIN };
+-        // What was on its way to the drive still shows for as long as the drive is late.
+-        let late = self.behaviour.late;
+-        let (mut periods, mut settled, mut untold) = (0, 0, 0);
+-        loop {
+-            let is_so = self.as_expected() && !(self.expected.stands() && self.speed() != 0);
+-            settled = if is_so { settled + 1 } else { 0 };
+-            // One period more, in which the drive is sent what the axis makes of the step.
+-            if settled > 2 * late + 1 {
+-                break;
+-            }
+-            if periods == limit {
+-                return Err(self.broken("does not come to what is expected"));
+-            }
+-            let (was_on, speed) = (self.powered(), self.speed());
+-            self.rig.step();
+-            if brakes_first && speed != 0 && was_on && !self.powered() {
+-                return Err(self.broken("is switched off in motion"));
+-            }
+-            let tells = matches!(self.shows().1, AxisState::Moving | AxisState::Homing);
+-            untold = if self.speed() == 0 || tells { 0 } else { untold + 1 };
+-            if untold > 2 * late {
+-                return Err(self.broken("moves and does not tell"));
+-            }
+-            periods += 1;
+-        }
+-        let position = self.position();
+-        if step == Arrives && position != self.expected.move_end.unwrap_or(0) {
+-            return Err(self.broken(&format!("arrived at {position}")));
+-        }
+-        if late == 0 && before.0.stands() && self.expected.stands() && position != before.1 {
+-            return Err(self.broken(&format!("stood at {} and went to {position}", before.1)));
+-        }
+-        Ok(())
+-    }
+-
+-    /// A step that can happen, and what it makes of the axis, which stays so for some periods.
+-    fn goes_on(&mut self, step: Step, stays: usize) -> Result<(), TestCaseError> {
+-        let before = self.now();
+-        if !self.happens(step) {
+-            return Ok(());
+-        }
+-        self.settles(step, before)?;
+-        self.stays(stays)
+-    }
+-
+-    fn stays(&mut self, periods: usize) -> Result<(), TestCaseError> {
+-        let position = self.position();
+-        for _ in 0..periods {
+-            self.rig.step();
+-            if !self.as_expected() || self.expected.stands() && self.position() != position {
+-                return Err(self.broken("does not stay so"));
+-            }
+-        }
+-        Ok(())
+-    }
+-}
+diff -ruN -x build -x __pycache__ gaps.base/crates/ethercat-devices-axis/tests/ix7nh.rs gaps/crates/ethercat-devices-axis/tests/ix7nh.rs
+--- crates/ethercat-devices-axis/tests/ix7nh.rs	2026-12-31 15:45:30.912987789 +0100
++++ crates/ethercat-devices-axis/tests/ix7nh.rs	2026-12-31 15:53:41.433070367 +0100
+@@ -2020,20 +2020,6 @@
+     assert_eq!((drive(&rig, |drive| drive.halt_asked()), mode), (true, HOMING));
+ }
+ 
+-#[test]
+-fn a_stop_during_homing_brakes_at_the_highest_acceleration_however_gentle_the_last_move_was() {
+-    let mut rig = homed();
+-    let gentle = CommandWithRates { rates: Some((100, 10)), ..move_to(20, 100) };
+-    assert_eq!(command(&mut rig, gentle), Some(Outcome::Applied));
+-    rig.step_until("the gentle move ends", 1000, |rig| axis(rig).state == AxisState::Idle);
+-    assert_eq!(command(&mut rig, AxisCommand::Home), Some(Outcome::Applied));
+-    rig.step_until("the axis searches", 20, |rig| axis(rig).speed != 0);
+-    assert_eq!(command(&mut rig, AxisCommand::Stop), Some(Outcome::Applied));
+-    let image = rig.sim.outputs(DRIVE);
+-    let deceleration = u32::from_le_bytes(image[14..18].try_into().unwrap());
+-    assert_eq!(i64::from(deceleration), ACCELERATION_MAX_MM * i64::from(UU_PER_MM));
+-}
+-
+ // -- where a move ends --
+ 
+ const UU: u32 = UU_PER_MM.unsigned_abs();
+diff -ruN -x build -x __pycache__ gaps.base/crates/ethercat-stock-server/Cargo.toml gaps/crates/ethercat-stock-server/Cargo.toml
+--- crates/ethercat-stock-server/Cargo.toml	2026-12-31 15:19:51.952775072 +0100
++++ crates/ethercat-stock-server/Cargo.toml	2026-12-31 15:50:49.875410953 +0100
+@@ -33,6 +33,7 @@
+ ethercat-devices-iolink = { path = "../ethercat-devices-iolink", features = ["simulated-ring"] }
+ ethercat-devices-axis = { path = "../ethercat-devices-axis", features = ["simulated-ring"] }
+ ethercat-grpc = { path = "../ethercat-grpc" }
++ethercat-testkit = { path = "../ethercat-testkit" }
+ toml.workspace = true
+ tonic = "0.12"
+ tokio = { version = "1", features = ["rt", "rt-multi-thread", "macros"] }
+diff -ruN -x build -x __pycache__ gaps.base/crates/ethercat-stock-server/src/main.rs gaps/crates/ethercat-stock-server/src/main.rs
+--- crates/ethercat-stock-server/src/main.rs	2026-12-31 15:19:40.554007171 +0100
++++ crates/ethercat-stock-server/src/main.rs	2026-12-31 15:51:22.590337971 +0100
+@@ -34,3 +34,44 @@
+     let simulated = SimulatedRing::of_the_file(&families);
+     Ok(run(config, &file, &arguments, Vec::new(), |_| ExtraServices::default(), simulated)?)
+ }
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++    use ethercat_testkit::Rig;
++
++    /// A machine with a device of every family.
++    const POLYMX: &str = include_str!("../../polymx-machine/first-step/machine.toml");
++
++    /// The machine with one device more of each model that needs no table and is not in it.
++    fn with_every_model() -> Machine {
++        let mut text: toml::Table = POLYMX.parse().unwrap();
++        let devices = text["device"].as_array_mut().unwrap();
++        let has = |devices: &[toml::Value], model: &str| devices.iter().any(|of| of["model"].as_str() == Some(model));
++        for model in families().models() {
++            if !has(devices, model) {
++                let position = devices.len();
++                let device: toml::Table = format!("position = {position}\nmodel = \"{model}\"").parse().unwrap();
++                devices.push(device.into());
++            }
++        }
++        Machine::parse(&text.to_string()).unwrap()
++    }
++
++    /// With the ring turned by any number of positions, every device is at a position of each other model once.
++    #[test]
++    fn a_position_with_a_device_of_another_model_is_told_and_no_other() {
++        let machine = with_every_model();
++        let families = families();
++        let count = machine.devices.len();
++        for turned in 0..count {
++            let mut ring = families.simulated_ring(&machine).unwrap();
++            ring.rotate_left(turned);
++            let model = |at: usize| &machine.devices[at % count].model;
++            let another = (0..count).filter(|at| model(*at) != model(at + turned)).count();
++            let rig = Rig::new(machine.config(&families), ring);
++            let told = &rig.port.description.ring_mismatches;
++            assert_eq!(told.len(), another, "turned by {turned}: {told:?}");
++        }
++    }
++}

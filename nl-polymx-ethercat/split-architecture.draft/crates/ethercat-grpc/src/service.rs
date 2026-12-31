@@ -6,7 +6,7 @@ use crate::convert::{self, NotACommand};
 use crate::proto::machine_server::{Machine, MachineServer};
 use crate::{proto, version};
 use derive_setters::Setters;
-use ethercat_frontend::{Clients, NotGiven, Told};
+use ethercat_frontend::{Clients, NotQueued, Told};
 use ethercat_port::{Mailbox, MailboxError, TargetId, Transfer, Value};
 use futures_util::future::{self, Either};
 use futures_util::stream::{self, Stream};
@@ -105,8 +105,8 @@ fn device_reply(transferred: Result<Vec<u8>, MailboxError>) -> Response<proto::D
     Response::new(proto::DeviceReply { is: Some(is) })
 }
 
-fn not_given(rejection: proto::Rejection) -> Response<proto::Outcome> {
-    Response::new(convert::not_given(rejection))
+fn not_queued(rejection: proto::Rejection) -> Response<proto::Outcome> {
+    Response::new(convert::not_queued(rejection))
 }
 
 impl MachineService {
@@ -148,13 +148,13 @@ impl MachineService {
     }
 
     /// The commands a call carries, every one checked. The error is the answer to a call that is
-    /// refused before any is given.
+    /// refused before any is queued.
     fn commands_of(&self, request: &Request<proto::Commands>) -> Result<Vec<(TargetId, Value)>, Answered> {
         commanding(request).map_err(Err)?;
         let asked = &request.get_ref().commands;
         // The queue never has room for so many, so none of them is looked at.
         if asked.len() > self.clients.most_commands_together() {
-            return Err(Ok(not_given(convert::queue_full())));
+            return Err(Ok(not_queued(convert::queue_full())));
         }
         let mut commands = Vec::new();
         for (at, command) in asked.iter().enumerate() {
@@ -163,7 +163,7 @@ impl MachineService {
                 Ok(value) => commands.push((target, value)),
                 Err(NotACommand::Rejected(reason)) => {
                     let rejection = convert::rejection(reason, Some(at), self.clients.description());
-                    return Err(Ok(not_given(rejection)));
+                    return Err(Ok(not_queued(rejection)));
                 }
                 Err(NotACommand::Malformed(field)) => {
                     let problem = format!("the command to {} has no valid `{field}`", command.target);
@@ -177,32 +177,32 @@ impl MachineService {
         }
     }
 
-    /// Gives the commands of a call to the machine and waits for what comes of them.
+    /// Sends the commands of a call to the machine and waits for what comes of them.
     async fn carry_out(&self, request: Request<proto::Commands>) -> Answered {
         let machine = self.clients.description();
         let commands = match self.commands_of(&request) {
             Ok(commands) => commands,
             Err(answer) => {
                 let asked = &request.get_ref().commands;
-                // Of a call with more than can be given its line names the first ones.
+                // Of a call with more than can be sent its line names the first ones.
                 let named = &asked[..asked.len().min(self.clients.most_commands_together())];
                 self.log.refused(machine, named, &answer);
                 return answer;
             }
         };
-        let given = match self.clients.give(&commands).await {
-            Ok(given) => given,
-            Err(NotGiven::Rejected { reason, command }) => {
-                return Ok(not_given(convert::rejection(reason, Some(command), machine)));
+        let queued = match self.clients.send(&commands).await {
+            Ok(queued) => queued,
+            Err(NotQueued::Rejected { reason, command }) => {
+                return Ok(not_queued(convert::rejection(reason, Some(command), machine)));
             }
-            Err(NotGiven::QueueFull) => return Ok(not_given(convert::queue_full())),
+            Err(NotQueued::QueueFull) => return Ok(not_queued(convert::queue_full())),
             // The realtime part ended, or the front end has a reason this interface has no
             // message for.
             Err(other) => return Err(Status::unavailable(other.to_string())),
         };
         // From here the commands are in the queue: a caller that leaves cancels nothing.
         let ended = || Status::unavailable("the realtime part ended before the outcome was known");
-        let answer = given.answer().await.ok_or_else(ended)?;
+        let answer = queued.answer().await.ok_or_else(ended)?;
         Ok(Response::new(convert::outcome(answer, machine)))
     }
 }

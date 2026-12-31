@@ -220,14 +220,14 @@ pub fn told(told: &Told) -> Value {
     })
 }
 
-/// A value the page gives a target.
+/// A value the page asks a target to hold, or a command to it.
 #[derive(Debug, Clone, Copy, PartialEq, Deserialize)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
-pub enum Given {
+pub enum RequestedValue {
     Boolean(bool),
     Integer(#[serde(deserialize_with = "integer_as_text")] i64),
     Float(f64),
-    AxisCommand(GivenAxisCommand),
+    AxisCommand(RequestedAxisCommand),
 }
 
 fn integer_as_text<'de, D: Deserializer<'de>>(json: D) -> Result<i64, D::Error> {
@@ -236,7 +236,7 @@ fn integer_as_text<'de, D: Deserializer<'de>>(json: D) -> Result<i64, D::Error> 
 
 #[derive(Debug, Clone, Copy, PartialEq, Deserialize)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
-pub enum GivenAxisCommand {
+pub enum RequestedAxisCommand {
     Enable,
     Disable,
     Home,
@@ -244,14 +244,14 @@ pub enum GivenAxisCommand {
     Hold,
     Resume,
     ResetFault,
-    MoveTo { position: f64, direction: Option<GivenDirection> },
+    MoveTo { position: f64, direction: Option<RequestedDirection> },
     Speed(f64),
     Torque(f64),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub enum GivenDirection {
+pub enum RequestedDirection {
     Shortest,
     Positive,
     Negative,
@@ -259,44 +259,44 @@ pub enum GivenDirection {
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct GivenCommand {
+pub struct RequestedCommand {
     pub target: String,
-    pub value: Given,
+    pub value: RequestedValue,
 }
 
-impl GivenAxisCommand {
+impl RequestedAxisCommand {
     fn message(self) -> proto::AxisCommand {
         use axis_command::Is;
         let is = match self {
-            GivenAxisCommand::Enable => Is::Enable(Nothing {}),
-            GivenAxisCommand::Disable => Is::Disable(Nothing {}),
-            GivenAxisCommand::Home => Is::Home(Nothing {}),
-            GivenAxisCommand::Stop => Is::Stop(Nothing {}),
-            GivenAxisCommand::Hold => Is::Hold(Nothing {}),
-            GivenAxisCommand::Resume => Is::Resume(Nothing {}),
-            GivenAxisCommand::ResetFault => Is::ResetFault(Nothing {}),
-            GivenAxisCommand::MoveTo { position, direction } => {
+            RequestedAxisCommand::Enable => Is::Enable(Nothing {}),
+            RequestedAxisCommand::Disable => Is::Disable(Nothing {}),
+            RequestedAxisCommand::Home => Is::Home(Nothing {}),
+            RequestedAxisCommand::Stop => Is::Stop(Nothing {}),
+            RequestedAxisCommand::Hold => Is::Hold(Nothing {}),
+            RequestedAxisCommand::Resume => Is::Resume(Nothing {}),
+            RequestedAxisCommand::ResetFault => Is::ResetFault(Nothing {}),
+            RequestedAxisCommand::MoveTo { position, direction } => {
                 let direction = direction.map(|direction| match direction {
-                    GivenDirection::Shortest => Direction::Shortest,
-                    GivenDirection::Positive => Direction::Positive,
-                    GivenDirection::Negative => Direction::Negative,
+                    RequestedDirection::Shortest => Direction::Shortest,
+                    RequestedDirection::Positive => Direction::Positive,
+                    RequestedDirection::Negative => Direction::Negative,
                 });
                 Is::MoveTo(proto::MoveTo { position, direction: direction.map(i32::from) })
             }
-            GivenAxisCommand::Speed(speed) => Is::Speed(speed),
-            GivenAxisCommand::Torque(torque) => Is::Torque(torque),
+            RequestedAxisCommand::Speed(speed) => Is::Speed(speed),
+            RequestedAxisCommand::Torque(torque) => Is::Torque(torque),
         };
         proto::AxisCommand { is: Some(is) }
     }
 }
 
-impl GivenCommand {
+impl RequestedCommand {
     pub fn message(&self) -> TargetValue {
         let is = match self.value {
-            Given::Boolean(level) => value::Is::Boolean(level),
-            Given::Integer(integer) => value::Is::Integer(integer),
-            Given::Float(float) => value::Is::Float(proto::Float { value: Some(float) }),
-            Given::AxisCommand(command) => value::Is::AxisCommand(command.message()),
+            RequestedValue::Boolean(level) => value::Is::Boolean(level),
+            RequestedValue::Integer(integer) => value::Is::Integer(integer),
+            RequestedValue::Float(float) => value::Is::Float(proto::Float { value: Some(float) }),
+            RequestedValue::AxisCommand(command) => value::Is::AxisCommand(command.message()),
         };
         TargetValue { target: self.target.clone(), value: Some(proto::Value { is: Some(is) }) }
     }
@@ -332,14 +332,14 @@ fn rejection(rejection: &proto::Rejection) -> Value {
     told
 }
 
-/// What came of a group of commands. `outcome` is `applied`, `rejected` or `not_given`; of a
+/// What came of a group of commands. `outcome` is `applied`, `rejected` or `not_queued`; of a
 /// rejection, `rejected_command` is the place in the group of the command it is for.
 pub fn outcome(outcome: &Outcome) -> Value {
     let mut told = outcome.rejection.as_ref().map_or_else(|| json!({}), rejection);
     told["outcome"] = json!(match (&outcome.rejection, outcome.period) {
         (None, _) => "applied",
         (Some(_), Some(_)) => "rejected",
-        (Some(_), None) => "not_given",
+        (Some(_), None) => "not_queued",
     });
     told["period"] = json!(outcome.period);
     told
@@ -398,7 +398,7 @@ pub fn device_reply(reply: &DeviceReply) -> Value {
 mod tests {
     use super::*;
 
-    fn given(text: &str) -> Result<GivenCommand, serde_json::Error> {
+    fn requested(text: &str) -> Result<RequestedCommand, serde_json::Error> {
         serde_json::from_str(text)
     }
 
@@ -423,8 +423,8 @@ mod tests {
         for number in integers.into_iter().chain(floats) {
             let read = proto::Value { is: Some(number) };
             let shown = value(&read).to_string();
-            let given = given(&format!(r#"{{"target":"A","value":{shown}}}"#)).unwrap();
-            assert_eq!(given.message().value, Some(read), "{shown}");
+            let requested = requested(&format!(r#"{{"target":"A","value":{shown}}}"#)).unwrap();
+            assert_eq!(requested.message().value, Some(read), "{shown}");
         }
     }
 
@@ -444,8 +444,8 @@ mod tests {
     fn each_command_of_an_axis_becomes_that_command_of_the_interface() {
         use axis_command::Is;
         let command = |text: &str| {
-            let given = given(&format!(r#"{{"target":"A","value":{{"axis_command":{text}}}}}"#)).unwrap();
-            match given.message().value.unwrap().is.unwrap() {
+            let requested = requested(&format!(r#"{{"target":"A","value":{{"axis_command":{text}}}}}"#)).unwrap();
+            match requested.message().value.unwrap().is.unwrap() {
                 value::Is::AxisCommand(command) => command.is.unwrap(),
                 other => panic!("{other:?}"),
             }
@@ -459,13 +459,13 @@ mod tests {
     }
 
     #[test]
-    fn a_command_with_a_value_the_page_cannot_give_is_no_command() {
-        assert!(given(r#"{"target":"A","value":{"axis":"idle"}}"#).is_err());
-        assert!(given(r#"{"target":"A","value":{"boolean":true},"extra":1}"#).is_err());
+    fn a_command_with_a_value_the_page_cannot_send_is_no_command() {
+        assert!(requested(r#"{"target":"A","value":{"axis":"idle"}}"#).is_err());
+        assert!(requested(r#"{"target":"A","value":{"boolean":true},"extra":1}"#).is_err());
         for integer in [r#"40"#, r#""40.0""#, r#""9223372036854775808""#] {
-            assert!(given(&format!(r#"{{"target":"A","value":{{"integer":{integer}}}}}"#)).is_err(), "{integer}");
+            assert!(requested(&format!(r#"{{"target":"A","value":{{"integer":{integer}}}}}"#)).is_err(), "{integer}");
         }
-        assert!(given(r#"{"target":"A","value":{"axis_command":"fly"}}"#).is_err());
+        assert!(requested(r#"{"target":"A","value":{"axis_command":"fly"}}"#).is_err());
     }
 
     fn part(name: &str, of: Option<&str>) -> Target {
@@ -572,11 +572,11 @@ mod tests {
     }
 
     #[test]
-    fn commands_that_no_cycle_was_given_reach_the_page_as_not_given_with_the_reasons_name() {
+    fn commands_that_reached_no_cycle_come_to_the_page_as_not_queued_with_the_reasons_name() {
         let full =
             proto::Rejection { why: Some(rejection::Why::Reason(Reason::QueueFull.into())), ..Default::default() };
         let told = outcome(&Outcome { period: None, rejection: Some(full) });
-        assert_eq!((&told["outcome"], &told["reason"]), (&json!("not_given"), &json!("queue_full")));
+        assert_eq!((&told["outcome"], &told["reason"]), (&json!("not_queued"), &json!("queue_full")));
         assert_eq!(told["period"], Value::Null);
     }
 }

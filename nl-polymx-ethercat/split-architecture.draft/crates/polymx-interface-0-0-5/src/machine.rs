@@ -71,7 +71,7 @@ pub(crate) struct Sled {
     pub profile: Option<SpeedChanges>,
 }
 
-/// What a move with speed changes is given with.
+/// What a move with speed changes is sent with.
 pub(crate) struct SpeedChanges {
     /// Of each change, its position and its speed.
     pub changes: [(TargetId, TargetId); MOVE_PROFILE_CHANGES],
@@ -305,7 +305,7 @@ mod tests {
             ))
             .unwrap_or_else(|error| panic!("{error}"))
         };
-        let scaled = "unit = \"V\"\nscale = { device = 3276 }";
+        let scaled = "scale = { unit = \"V\", device = 3276 }";
         let in_volts = (scaled, TargetKind::Float, Some(SignalUse::PerMille));
         for (scale, kind, used_as) in [in_volts, ("", TargetKind::Integer, None)] {
             let lamp = TargetInfo { writable: true, ..TargetInfo::new("Lamp", kind) };

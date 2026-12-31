@@ -1,5 +1,5 @@
 //! A drive's objects at the start: the settings an axis needs, as rows that each say what becomes
-//! of the start where the drive does not take them.
+//! of the start where the drive refuses them.
 
 use ethercat_realtime::Startup;
 use ethercrab_wire::{EtherCrabWireRead, EtherCrabWireWriteSized};
@@ -24,12 +24,12 @@ pub(crate) fn read<T: EtherCrabWireRead>(bus: &mut dyn Startup, index: u16, sub:
     T::unpack_from_slice(&bytes).map_err(|error| format!("{index:#06x}:{sub:02x} holds {bytes:02x?}: {error:?}"))
 }
 
-/// What becomes of the start where the drive does not take a setting.
+/// What becomes of the start where the drive refuses a setting.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum NotTaken {
+pub(crate) enum IfRefused {
     StopsTheStart,
     IsLogged,
-    /// The setting is read back, and the axis takes no motion without it: it stays readable.
+    /// The setting is read back, and the axis accepts no motion without it: it stays readable.
     BlocksMotion,
 }
 
@@ -39,17 +39,17 @@ pub(crate) struct Setting {
     index: u16,
     sub: u8,
     bytes: Vec<u8>,
-    not_taken: NotTaken,
+    if_refused: IfRefused,
     what: &'static str,
 }
 
 pub(crate) fn setting<T: EtherCrabWireWriteSized>(index: u16, sub: u8, value: T, what: &'static str) -> Setting {
-    Setting { index, sub, bytes: value.pack().as_ref().to_vec(), not_taken: NotTaken::StopsTheStart, what }
+    Setting { index, sub, bytes: value.pack().as_ref().to_vec(), if_refused: IfRefused::StopsTheStart, what }
 }
 
 impl Setting {
-    pub fn or(mut self, not_taken: NotTaken) -> Setting {
-        self.not_taken = not_taken;
+    pub fn or(mut self, if_refused: IfRefused) -> Setting {
+        self.if_refused = if_refused;
         self
     }
 
@@ -62,7 +62,7 @@ impl Setting {
     pub fn write(&self, bus: &mut dyn Startup) -> Result<(), String> {
         let written = write_bytes(bus, self.index, self.sub, &self.bytes);
         match written {
-            Err(error) if self.not_taken == NotTaken::StopsTheStart => Err(format!("{}: {error}", self.what)),
+            Err(error) if self.if_refused == IfRefused::StopsTheStart => Err(format!("{}: {error}", self.what)),
             Err(error) => {
                 bus.log(Level::WARN, format_args!("{}: {error}", self.what));
                 Ok(())
@@ -79,7 +79,7 @@ impl Setting {
 
     /// Whether the drive holds the setting, where motion relies on it.
     pub fn holds(&self, bus: &mut dyn Startup) -> bool {
-        if self.not_taken != NotTaken::BlocksMotion {
+        if self.if_refused != IfRefused::BlocksMotion {
             return true;
         }
         let held = self.held(bus);
@@ -98,7 +98,7 @@ impl Setting {
 }
 
 /// Writes every setting, then reads back the ones motion relies on: whether they all hold.
-pub(crate) fn take(bus: &mut dyn Startup, settings: &[Setting]) -> Result<bool, String> {
+pub(crate) fn write_all(bus: &mut dyn Startup, settings: &[Setting]) -> Result<bool, String> {
     settings.iter().try_for_each(|setting| setting.write(bus))?;
     Ok(settings.iter().fold(true, |all, setting| setting.holds(bus) && all))
 }

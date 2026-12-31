@@ -124,7 +124,7 @@ the cycle sends the value with its next exchange, up to 10 ms later. Here the an
 ![](server-write.svg)
 
 - The command waits in the port until the next cycle starts: up to one period.
-- That cycle takes it in step 3. A rejection is published in step 6 of the same cycle, and so is a write to
+- That cycle reads it in step 3. A rejection is published in step 6 of the same cycle, and so is a write to
   a virtual signal.
 - A value for a device leaves with the exchange of the next cycle. When the devices acknowledged that
   exchange, that cycle publishes the outcome: applied. While exchanges fail the outcome waits, until control
@@ -255,7 +255,7 @@ pub enum Reason {                                          // each displays as a
     WrongValueKind,                                        // also a float for an integer, 40.0 included
     OutOfRange,
     NoSuchCommand,                                         // the axis does not have this command
-    Axis(AxisRefusal),                                     // the axis has it and does not take it now
+    Axis(AxisRefusal),                                     // the axis has it and refuses it now
     Device(&'static str),                                  // a reason of this device alone
 }
 
@@ -310,7 +310,7 @@ impl Commands {
     /// Never blocks. `Full`: the command was not queued and will not take effect.
     pub fn submit(&mut self, command: Command) -> Result<(), Full>;
 
-    /// Queues every one of the commands or none of them, as one group. One cycle takes them all,
+    /// Queues every one of the commands or none of them, as one group. One cycle reads them all,
     /// in this order. Each has an outcome of its own. When one is rejected, every later one of the
     /// group is rejected too, as `EarlierOfGroupRejected`, and does not reach its target; the ones
     /// before it stay applied.
@@ -400,7 +400,7 @@ pub struct Limits {
   config.limit(sled, Quantity::Speed, Limits { min: None, max: Some(400_000.0) });
   ```
 
-- A value that is not a finite number is rejected in the cycle, whether a client or a function block gives it.
+- A value that is not a finite number is rejected in the cycle, whether a client or a function block sends it.
 - The description shows, per quantity, what both sources hold. Limits that leave no value are a problem of the
   configuration, reported before the bus is touched.
 - A driver is told the limits of its targets before the start, in the device's values. A drive's own travel
@@ -420,15 +420,15 @@ What each channel does when the other side is slow or gone:
 
 | Channel | Mechanism | When the other side is slow or gone |
 |---|---|---|
-| Commands | Bounded queue, one writer, one reader. A cycle takes every command that is queued when its command step starts, so the queue's size is the most commands one cycle handles, and commands submitted together are taken together | A full queue: the front end has more than one cycle takes. Submitting returns "full" to the front end, which still has the command and submits it for the next cycle |
+| Commands | Bounded queue, one writer, one reader. A cycle reads every command that is queued when its command step starts, so the queue's size is the most commands one cycle handles, and commands submitted together are read together | A full queue: the front end has more than one cycle reads. Submitting returns "full" to the front end, which still has the command and submits it for the next cycle |
 | State | Latest value; the cycle never waits, the reader always gets one whole cycle | The reader skips cycles; it never sees half of one |
-| Events | Bounded queue, its size calculated: what a period can bring, times the periods the machine allows the front end to leave unprocessed; a slot is reserved for the outcome of every command taken | A full queue is an error: the front end fell further behind than the machine allows. An outcome always has its slot. A change that finds only reserved slots is dropped and counted. While there is no room for an outcome of every queued command, no command is taken |
+| Events | Bounded queue, its size calculated: what a period can bring, times the periods the machine allows the front end to leave unprocessed; a slot is reserved for the outcome of every command read | A full queue is an error: the front end fell further behind than the machine allows. An outcome always has its slot. A change that finds only reserved slots is dropped and counted. While there is no room for an outcome of every queued command, no command is taken |
 | Mailbox | Bounded requests, served one at a time off the cycle | The request is refused as "full"; the cycle is unaffected. While the ring is set up again, and between two tries of it, a request gets an error |
 
 For the port as a whole:
 
 - Every operation on the cycle's end neither waits nor allocates.
-- Every command the cycle takes gets exactly one outcome. Nothing is retried on its own.
+- Every command the cycle reads gets exactly one outcome. Nothing is retried on its own.
 - Loss is always visible: a full queue, a skipped cycle and a dropped change each have a signal.
 - An update is the port at one moment. It yields the events the cycle had reported when the update was
   taken; one reported later comes with the next update, also while these are still being read. A reader
@@ -458,7 +458,7 @@ in *The port* shows its threads.
 
 ```rust
 // Provisional names.
-let answer = clients.give(&[(flipper_down, Value::Boolean(true))]).await?.answer().await;
+let answer = clients.send(&[(flipper_down, Value::Boolean(true))]).await?.answer().await;
 let mut every_change = clients.follow(&[flipper_at_down], Duration::ZERO);      // its reading now, and every change
 let mut now_and_then = clients.follow(&[sled], Duration::from_millis(50));      // its reading, no more often than that
 while let Some(told) = every_change.next().await { /* the target, its reading and the period */ }
@@ -474,9 +474,9 @@ while let Some(told) = every_change.next().await { /* the target, its reading an
 - **`Clients`** is the way to the machine for everything above the port: a transport, a machine's own services and a
   test each hold one. A call has an answer and a follow has readings; no two of them share a queue.
 - **A command is submitted by its caller**, behind a lock that only threads above the port take, held for the
-  submit alone. Several commands given together are a group: one cycle takes them together, in the order given, and stops at the first it rejects, so that no later one of the group reaches its target; the ones before it stay applied. A group has one outcome, which says which command of the call a rejection is for. Commands that are to be taken whatever becomes of the others are given one by one. When the port's queue is full
+  submit alone. Several commands sent together are a group: one cycle carries them out together, in the order sent, and stops at the first it rejects, so that no later one of the group reaches its target; the ones before it stay applied. A group has one outcome, which says which command of the call a rejection is for. Commands that are to be taken whatever becomes of the others are given one by one. When the port's queue is full
   the caller waits, woken by the pump at each published state, up to a time the machine configures; then the
-  command is not given and the client is told. Commands given one after the other's return keep their order;
+  command is not queued and the client is told. Commands sent one after the other's return keep their order;
   between callers that wait at the same moment the order is not kept. No kind of command goes ahead of another. A client that
   leaves cancels no command it gave.
 - **Abstractions live above the port**, in code of the machine's crate: the light lift's two axes as one, for
@@ -532,9 +532,9 @@ Its proto file, `ethercat-grpc/proto/machine.proto`, is the source for every cal
 - **One service for every machine.** 0.0.5 has a service per device. Here a client names a target by its
   name, and what a machine has is in its description, which the client asks for.
 - **It carries what `Clients` offers**: describe, read, command and follow.
-- **A group of commands** is one call. One cycle takes it, in the order given, and it stops at its first
+- **A group of commands** is one call. One cycle carries it out, in the order sent, and it stops at its first
   rejection. The answer has the cycle that gave it, and the first rejection if there was one. Without a cycle
-  nothing of the call was given. A command to a name the machine does not have fails the call, and nothing of
+  nothing of the call was sent to the machine. A command to a name the machine does not have fails the call, and nothing of
   it is given.
 - **A rejection says why three ways**: as a value a program compares, as a sentence for a person, and with the
   place in the call of the command it is for. The sentences are the port's, so every client, 0.0.5's included, shows
@@ -586,7 +586,8 @@ An example of what function blocks can do, not a settled design: how clients are
 What follows works with what exists and may be replaced.
 
 Since 2026-12-24 the generic server has this as a function block type, `fallback`, that a machine file names
-with its outputs, their fallback levels and its axes (`functions/utility.rs`); the code below shows how such a
+with `set`, the outputs and their fallback values, `hold`, the outputs that keep what they have, and `stop`,
+the axes that are stopped (`functions/utility.rs`); the code below shows how such a
 block is made from what function blocks have.
 
 The generic server does nothing when a client goes quiet: outputs and virtual signals keep their values.
@@ -662,7 +663,7 @@ That is done once. Nothing old is left to return, so nothing has to be released:
 each output and each axis waits for its next command. A disturbance shorter than the limit changes nothing.
 
 Until then a command to a device is refused with `DevicesNotReached` and the cause, except an axis's `Stop` and
-`Disable`. Virtual signals take commands as always. Function blocks go on, in every period and at their place in it, and what
+`Disable`. Virtual signals accept commands as always. Function blocks go on, in every period and at their place in it, and what
 they set on an output stands, until a set-up of the ring (below). They read the number `bus.control_loss`: 0 while the server controls the machine, else the code of the cause. It is not 0 before the first whole exchange either,
 so that a start and a return look the same. What a machine wants beyond the rule is a function block's: cooling
 water that opens, a sequence that begins anew, a signal to another controller.
@@ -800,7 +801,7 @@ fn main() -> Result<(), Box<dyn Error>> {
 The arguments, parsed with `clap`, the same for every machine (`ethercat-server/src/arguments.rs`): the
 machine file's path; `--interface <name>` or `--sim`; `--address`; `--priority` and `--core` for the cycle
 thread; `--debug-objects` for access to the devices' objects and registers; `--record-in <directory>`, which records
-the ring in a file there (`ethercat-bus-recorder`; its README has the format); `--check`, which reports
+the ring in a compressed file there (`ethercat-bus-recorder`; its README has the format); `--check`, which reports
 everything the start would report before it touches the bus, and exits; and `--describe`, which writes the
 machine's description and exits.
 
@@ -828,16 +829,16 @@ machine's description and exits.
   - when a condition is raised or clears, an axis or a safety function block changes its state, an output of a device
     is switched, or a function block states something else than before, such as `Supervision.alive`. A drive fault comes
     with its code and what that means;
-  - for every call that gives commands, through whichever interface: who gave it, what it asks for and what came of
+  - for every call that sends commands, through whichever interface: who sent it, what it asks for and what came of
     it. The front end writes it; the interface opens the `tracing` span that says who. A rejected call is a warning.
-    What a client gives over and over, a heartbeat or a speed to follow, is only shown with
+    What a client sends over and over, a heartbeat or a speed to follow, is only shown with
     `info,ethercat_frontend=debug`. A call of the new interface that is refused before it reaches the front end, for
     an unknown target for instance, gets its line from the gRPC crate.
 
   A change of an input or a number is not logged. What repeats without end is held back and counted
   (`ethercat-frontend/src/log_allowance.rs`), so that it does not fill the log.
 - When the process is asked to end, the gRPC interface first takes no new call and ends its follows while
-  the cycle still runs, so a command that was given gets its answer; then the cycle takes the
+  the cycle still runs, so a command that was queued gets its answer; then the cycle takes the
   machine to its start state and stops (*When control is lost*). `run`'s
   comment has the whole order (`ethercat-server/src/running.rs`).
 
@@ -1133,21 +1134,20 @@ active_low = true                              # the level's conversion: Inverte
 
 [signal.Sled]
 device = 11
-unit = "mm"
-scale = { device = 40330 }                     # 40330 of the drive's units per mm
+scale = { unit = "mm", device = 40330 }        # 40330 of the drive's units per mm
 limits.position = { min = 5, max = 1206 }      # where it may be sent, in the signal's unit
 
 [signal.Light1]
 device = 10
 axis = 1
-unit = "um"
-scale = { device = -8000, units = 1000 }       # 8000 per 1000 um; negative: the drive counts down where the light goes up
+# 8000 per 1000 um; negative: the drive counts down where the light goes up
+scale = { unit = "um", device = -8000, units = 1000 }
 
 [signal.VisionLightTop]
 device = 6
 channel = 0
-unit = "%"
-scale = { points = [[0, 100], [32767, 35]] }   # the brightness at 0 V and at 10 V, straight between them
+# the brightness at 0 V and at 10 V, straight between them
+scale = { unit = "%", points = [[0, 100], [32767, 35]] }
 ```
 
 The same in code, for a machine that builds its configuration there (`config.convert(sled, Scale::ratio(..))` for
@@ -1189,7 +1189,7 @@ a number. For that a number's conversion only rises or only falls; one that make
   to it, and keeps no state. The realtime rules of a function block hold for it.
 - **An axis's scale applies to each quantity on its own:** to the position, the speed and the end of the last
   move that are read, to a move's position or distance, to a speed to follow and to the two settings of a
-  move. Every other command, a stop or a home for instance, reaches the drive as given. A rotary axis has its
+  move. Every other command, a stop or a home for instance, reaches the drive as sent. A rotary axis has its
   mode beside the scale.
 - **A torque is in percent of rated torque on every axis**, whatever the axis's scale: read, commanded
   and limited with decimals. A driver reports and takes it in steps of 0.1 %.
@@ -1286,8 +1286,9 @@ for every key; this section says what kinds of table there are and who defines t
 **A signal's mechanics** are the keys every device's signals share:
 
 - `active_low` on a level.
-- `unit` with `scale = { device = .., units = .. }` on a number, a measurement or an axis: so many of the
-  device's units per so many units. A negative `device` counts the other way.
+- `scale = { unit = .., device = .., units = .. }` on a number, a measurement or an axis: so many of the
+  device's units per so many of `unit`. A negative `device` counts the other way. `points` in place of the two
+  is a calibration, for a number (*Conversions*).
 - `limits.<quantity> = { min = .., max = .. }`, in the signal's unit.
 - On an axis its setup, by the fields of `AxisSetup` (`ethercat-realtime/src/start/config.rs`): the mode,
   whether it keeps its reference, the features it offers, how it finds its reference, its position window,
@@ -1357,10 +1358,10 @@ pub trait Device: Clone + Send + 'static {      // a set-up of the ring starts f
     /// The answer to an SDO transfer the device asked for in an earlier cycle.
     fn sdo_done(&mut self, index: u16, sub: u8, answer: Result<&[u8], SdoError>, io: &mut DeviceIo);
 
-    /// A command, or a function block's set, for one of its targets: taken, or refused with a reason.
+    /// A command, or a function block's set, for one of its targets: accepted, or refused with a reason.
     fn apply(&mut self, target: Local, value: Value, io: &mut DeviceIo) -> Result<(), Reason>;
 
-    /// Whether this command is taken although the last exchange failed, or control is lost.
+    /// Whether this command is accepted although the last exchange failed, or control is lost.
     fn accepts_without_exchange(&self, target: Local, value: &Value) -> bool;
 
     /// Every cycle: its state to output bytes for the next exchange.
@@ -1448,7 +1449,7 @@ pub enum AxisCommand {
 pub enum AxisState { Disabled, NotHomed, Idle, Homing, Moving, Error }
 ```
 
-**An axis is a target with parts.** The target itself takes the commands and reads as the state. Everything
+**An axis is a target with parts.** The target itself accepts the commands and reads as the state. Everything
 else it reports is a read-only part, named `<axis>.<part>` and tied to it in the description (`axis_part` in
 `ethercat-port/src/types.rs` has the names):
 
@@ -1528,17 +1529,17 @@ An axis that has a setup in the file is not configured in code as well: the star
 - **A move carries no speed of its own.** The speed and the acceleration of an axis's moves are two settings,
   parts of the axis that a client or a function block writes: `<axis>.move_speed` and
   `<axis>.move_acceleration`. The cycle keeps them, so every drive has them. They start at the machine's
-  highest and are held to the axis's limits. A client that wants a move at its own speed writes them and gives
-  the move in one group of commands, which one cycle takes together. A setting written during a move is for
+  highest and are held to the axis's limits. A client that wants a move at its own speed writes them and sends
+  the move in one group of commands, which one cycle carries out together. A setting written during a move is for
   the next move.
-- **A move given during a move replaces it**, at the settings of that moment, to the same end or another. One
-  given before the drive took the move before it is rejected as busy. Every axis driver passes one test of
+- **A move sent during a move replaces it**, at the settings of that moment, to the same end or another. One
+  sent before the drive acts on the move before it is rejected as busy. Every axis driver passes one test of
   this rule, with arbitrary moves at arbitrary moments. An axis whose
   travel is not stated has none, and the start refuses a travel whose upper limit is not above its lower. No driver brings a highest speed of its own.
 - **A move by a distance** (`MoveBy`) starts from where the axis's last move ends, or from where the axis
-  stands where it has no such end. Only an axis that states `RelativePositioning` takes it: one whose drive
+  stands where it has no such end. Only an axis that states `RelativePositioning` accepts it: one whose drive
   makes such a move itself. Neither driver of the draft states it, so both PolyMX drives and the light lift
-  reject one, and a client reads `move_end` or `position` and gives a `MoveTo`. Nothing works out a position
+  reject one, and a client reads `move_end` or `position` and sends a `MoveTo`. Nothing works out a position
   for a drive that cannot. For a driver that states it, the cycle scales the distance, holds the move's end
   to the axis's positions, gives it the axis's two settings and keeps where it ends.
 - **A rotary axis is stated in the interface and not built.** It starts its position over after every turn, and a
@@ -1563,10 +1564,10 @@ An axis that has a setup in the file is not configured in code as well: the star
   command of a feature an axis does not offer is rejected by the cycle before the driver sees it, the same way on
   every drive.
 - **A driver states only what its drive does itself.** The lights' drive has no halt that keeps its power stage on, so
-  the lights and the light lift take no hold; the sled does.
+  the lights and the light lift have no hold; the sled does.
 - **A hold brakes the axis and keeps its move; a resume goes on to the same target.** A homing and a followed speed
   or torque cannot be held: a hold is refused there, as where nothing is under way.
-- **An axis behaves the same on every CiA 402 drive** (`ethercat-devices-axis/src/axis.rs`): which commands it takes
+- **An axis behaves the same on every CiA 402 drive** (`ethercat-devices-axis/src/axis.rs`): which commands it accepts
   now, the steps of the handshake with the drive, its reference, a held move, the power stage and the deadlines. What a
   model does its own way is a table of values there (`Model`): how it brakes, its modes, units and highest values, and
   the numbers of its homing methods. A model's own module holds that table, the objects written at the start, and its
@@ -1578,10 +1579,10 @@ An axis that has a setup in the file is not configured in code as well: the star
   as busy, or the axis is stopped first and its power stage is switched off once it stands, or once it has
   not become slower for 1 s, or the power
   stage goes off at once. Left out, the axis is stopped first. The cycle carries it out, so no driver
-  implements it. While such a stop runs the axis takes a `Stop` and a `Disable`, which change nothing, and
+  implements it. While such a stop runs the axis accepts a `Stop` and a `Disable`, which change nothing, and
   rejects every other command as busy. An axis without a brake that is switched off in motion runs on and
   loses its reference: PolyMX's lights state `refuse`, which is what 0.0.5 does for them. An
-  axis that was told to stop and has not become slower for 1 s takes a `Disable` also there.
+  axis that was told to stop and has not become slower for 1 s accepts a `Disable` also there.
 - **A move that changes its speed on the way is a function block, not a command.** `move_profile`
   (`functions/utility.rs`) reads the axis every cycle and, when its position passes a point, gives the move
   again to the same end at another speed. The points and speeds are signals a client writes
@@ -1591,7 +1592,7 @@ An axis that has a setup in the file is not configured in code as well: the star
   axis, which nothing checks.
 - **Two kinds of `Error`.** A fault of the drive ends with `ResetFault`. A command the axis gave up ends with
   `Home`; `ResetFault` is refused there, as the drive has no fault.
-- **A command the drive does not take in time is given up**, with the condition `command_not_taken`. Its outcome
+- **A command the drive ignores is given up after a time**, with the condition `drive_ignored_command`. Its outcome
   was already applied: the drive received it and did not act on it. A client sees it in the axis's state and in
   this condition. The drive
   gets 1 s to answer a step of a homing, a move or a followed setpoint; the axis then stops and reads `Error`
@@ -1600,7 +1601,7 @@ An axis that has a setup in the file is not configured in code as well: the star
   come on unexpectedly, for instance once a safety circuit is closed again. How long a homing or a move takes
   has no deadline once the drive has started it. A homing it did not start shows as Target Reached that stays high. A stop the axis does not slow down for is given up on in the same way after 1 s: the axis
   goes on reading `Moving`, with the condition, until it stands.
-- **While exchanges fail or control is lost, an axis takes only `Stop` and `Disable`**, from a client and from a function block, and
+- **While exchanges fail or control is lost, an axis accepts only `Stop` and `Disable`**, from a client and from a function block, and
   the same one again is refused while the first waits. Nothing reaches the drive then. The first
   exchange that works carries the stop or the disable, and not the interrupted move. An outage past the limit
   stops every axis and switches it off (*When control is lost*).
@@ -1623,7 +1624,7 @@ An axis that has a setup in the file is not configured in code as well: the star
   `ethercat-devices-axis/src/axis.rs`); for a drive that does not report that input only the first half of the rule
   holds. While the input is open and the drive is not in a fault, a drive that is on is sent
   Shutdown, so that the power stage is off when the safety circuit closes. The stage then stays off
-  until an `Enable`, and an `Enable` or a motion command given while the circuit is open is refused with the
+  until an `Enable`, and an `Enable` or a motion command sent while the circuit is open is refused with the
   safe-torque-off reason. Both rest on a measurement on one iX7NH, which the manual does not state: with the
   input open, a halt holds the drive in its power state, and a drive that is still enabled when the input
   closes falls to Switched On at its next homing start. The record is 0.0.5's
@@ -1632,12 +1633,12 @@ An axis that has a setup in the file is not configured in code as well: the star
 - **A fault reset is held until the drive has left its fault.** It is sent from the period the drive shows
   its fault state, since a drive may look at the bit only now and then: the lights' drive cleared its fault
   on 2 of 14 resets of one period, and on every reset held for 200 ms. A drive that stays in its fault for
-  as long as a step of a command may take has not taken the reset: the bit is cleared and the axis's
-  condition `command_not_taken` is raised until the next reset or `Enable`. A second reset given while one
+  as long as a step of a command may take has ignored the reset: the bit is cleared and the axis's
+  condition `drive_ignored_command` is raised until the next reset or `Enable`. A second reset sent while one
   is under way is refused as busy. The sled's drive
   needs the bit for one period of 10 ms only, by a measurement on the machine with one alarm, and takes no harm
   from a longer one.
-- **One set of reasons and conditions.** Why an axis does not take a command now, and what it reports as
+- **One set of reasons and conditions.** Why an axis refuses a command now, and what it reports as
   going on, such as a fault or lost power, have the same names on every drive. A drive adds a name of its own
   only for what it alone has.
 - **A function block commands an axis** as a client does, held to the same limits, and seen by no guard.
@@ -1851,7 +1852,7 @@ See *In one page*.
 **Can a slow or stuck client delay the cycle?** No. Nothing the cycle thread does on the port waits for the
 other side. See the table of channels in *The port*.
 
-**Why does the answer to a write come later than in 0.0.5?** The cycle that takes the command gives it, because
+**Why does the answer to a write come later than in 0.0.5?** The cycle that carries out the command gives it, because
 only there is it known whether a guard rejects it. In 0.0.5 the handler answers at once. See *One cycle*.
 
 **Can a reader get half of a cycle's state?** No. A reader gets one whole cycle or skips cycles. See *The port*.

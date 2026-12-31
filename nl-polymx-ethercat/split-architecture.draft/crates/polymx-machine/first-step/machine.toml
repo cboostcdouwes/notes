@@ -129,7 +129,6 @@ diag = "0xF18C:15"
 [signal.Light1]
 device = 10
 axis = 1
-unit = "um"
 features = ["positioning"]
 keeps_reference = true
 disable_while_moving = "refuse"
@@ -139,6 +138,7 @@ input = 1
 normally_closed = false
 
 [signal.Light1.scale]
+unit = "um"
 device = -8000
 units = 1000
 
@@ -164,7 +164,6 @@ at_index_pulse = false
 [signal.Light2]
 device = 10
 axis = 2
-unit = "um"
 features = ["positioning"]
 keeps_reference = true
 disable_while_moving = "refuse"
@@ -174,6 +173,7 @@ input = 2
 normally_closed = false
 
 [signal.Light2.scale]
+unit = "um"
 device = -8000
 units = 1000
 
@@ -198,11 +198,11 @@ at_index_pulse = false
 
 [signal.Sled]
 device = 11
-unit = "um"
 features = ["positioning", "hold"]
 position_window = 247
 
 [signal.Sled.scale]
+unit = "um"
 device = 40330
 units = 1000
 
@@ -567,18 +567,18 @@ output = true
 device = 6
 channel = 0
 group = "Vision"
-unit = "%"
 
 [signal.VisionLightTop.scale]
+unit = "%"
 points = [[0, 100], [32767, 35]]
 
 [signal.VisionLightSide]
 device = 6
 channel = 1
 group = "Vision"
-unit = "%"
 
 [signal.VisionLightSide.scale]
+unit = "%"
 points = [[0, 100], [32767, 35]]
 
 [function.Interlock1]

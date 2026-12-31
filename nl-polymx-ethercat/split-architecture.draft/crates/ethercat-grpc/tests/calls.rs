@@ -169,12 +169,12 @@ fn one(target: &str, value: proto::Value) -> proto::Commands {
     proto::Commands { commands: vec![to(target, value)] }
 }
 
-/// What came of commands a client of the server's version gave.
+/// What came of commands a client of the server's version sent.
 async fn outcome(client: &mut Client, commands: proto::Commands) -> proto::Outcome {
     client.command(current(commands)).await.expect("the call is answered").into_inner()
 }
 
-/// Why commands a client of the server's version gave were rejected, or [`APPLIED`].
+/// Why commands a client of the server's version sent were rejected, or [`APPLIED`].
 async fn commanded(client: &mut Client, commands: proto::Commands) -> Option<rejection::Why> {
     outcome(client, commands).await.rejection.map(|rejection| rejection.why.expect("a reason"))
 }
@@ -283,7 +283,7 @@ async fn a_command_the_cycle_rejects_is_answered_with_its_reason() {
 }
 
 #[tokio::test]
-async fn commands_of_one_call_are_given_together_and_answered_once() {
+async fn commands_of_one_call_are_sent_together_and_answered_once() {
     let (mut client, cycle, sim) = lamps().await;
     let both = proto::Commands { commands: vec![to("Lamp0", boolean(true)), to("Lamp3", boolean(true))] };
     assert_eq!(commanded(&mut client, both).await, APPLIED);
@@ -388,14 +388,14 @@ async fn a_value_of_another_kind_than_the_targets_is_answered_as_the_wrong_kind_
 }
 
 #[tokio::test]
-async fn a_value_that_is_a_reading_is_not_given_and_answered_as_the_wrong_kind() {
+async fn a_value_that_is_a_reading_is_not_queued_and_answered_as_the_wrong_kind() {
     let (mut client, cycle, sim) = lamps().await;
     let measured = proto::Value { is: Some(value::Is::Axis(proto::AxisState::Idle.into())) };
     let wrong_kind = rejection::Why::Reason(proto::Reason::WrongValueKind.into());
     let alone = outcome(&mut client, one("Lamp0", measured.clone())).await;
     assert_eq!(alone.rejection.and_then(|rejection| rejection.why), Some(wrong_kind));
     assert_eq!(alone.period, None);
-    // In a group, the answer says which command it is, and the one before it is not given.
+    // In a group, the answer says which command it is, and the one before it is not queued.
     let group = proto::Commands { commands: vec![to("Lamp0", boolean(true)), to("Lamp1", measured)] };
     let answer = outcome(&mut client, group).await;
     assert_eq!((answer.period, answer.rejection.and_then(|rejection| rejection.command)), (None, Some(1)));
@@ -457,7 +457,7 @@ async fn a_caller_that_leaves_before_the_outcome_cancels_nothing() {
 
 // -- the log --
 
-/// A reading, which no target takes as a command.
+/// A reading, which no target accepts as a command.
 fn idle() -> proto::Value {
     proto::Value { is: Some(value::Is::Axis(proto::AxisState::Idle.into())) }
 }
@@ -487,7 +487,7 @@ async fn a_call_has_one_line_in_the_log_wherever_it_is_refused() {
     for refused in [
         // By the cycle.
         current(one(FAILED_EXCHANGES, boolean(true))),
-        // Before its commands are given.
+        // Before its commands are queued.
         Request::new(one("Lamp0", boolean(true))),
         current(one("Lamp9", boolean(true))),
         current(one("Lamp0", idle())),
@@ -508,7 +508,7 @@ async fn a_call_has_one_line_in_the_log_wherever_it_is_refused() {
 }
 
 #[tokio::test]
-async fn the_line_of_a_call_refused_before_its_commands_are_given_tells_which_command_and_what_the_client_is_told() {
+async fn the_line_of_a_call_refused_before_its_commands_are_queued_tells_which_command_and_what_the_client_is_told() {
     let log = ReadLog::start();
     let (mut client, cycle, _sim) = lamps().await;
     let call = group(&[to("Lamp0", boolean(true)), to("Lamp1", idle())]);
@@ -571,7 +571,7 @@ async fn a_call_with_more_commands_than_the_queue_holds_is_answered_before_its_c
     let answer = outcome(&mut client, proto::Commands { commands: vec![nowhere; 100_000] }).await;
     let rejection = answer.rejection.expect("rejected");
     assert_eq!(rejection.why, Some(rejection::Why::Reason(proto::Reason::QueueFull.into())));
-    // It is for the whole call, and no cycle was given any of it.
+    // It is for the whole call, and none of it reached a cycle.
     assert_eq!((rejection.command, answer.period), (None, None));
     stop(cycle);
 }
@@ -594,12 +594,12 @@ async fn with_a_full_queue() -> (Clients, CycleEnd) {
     let initial = State { period: 0, at: Instant::now(), readings: readings.into() };
     let (port, cycle, _mailbox) = ethercat_port::port(Arc::new(description), initial, Capacities::default());
     let clients = start(port, Vec::new(), ClientLimits::default().queue_wait(Duration::ZERO)).unwrap();
-    clients.give(&vec![(0, Value::Boolean(true)); clients.most_commands_together()]).await.unwrap();
+    clients.send(&vec![(0, Value::Boolean(true)); clients.most_commands_together()]).await.unwrap();
     (clients, cycle)
 }
 
 #[tokio::test]
-async fn a_command_that_finds_no_room_in_the_queue_in_time_is_not_given_and_answered_with_the_full_queue() {
+async fn a_command_that_finds_no_room_in_the_queue_in_time_is_not_queued_and_answered_with_the_full_queue() {
     let (clients, _cycle) = with_a_full_queue().await;
     let mut client = Served::new(clients, ServiceOptions::default()).connect(None).await;
     let answered = tokio::time::timeout(Duration::from_secs(10), outcome(&mut client, one("Switch", boolean(true))));
@@ -734,7 +734,7 @@ async fn an_axis_is_enabled_homed_and_moved_to_a_position_through_the_interface(
 }
 
 #[tokio::test]
-async fn an_axis_command_the_axis_does_not_take_now_is_answered_with_the_axis_refusal() {
+async fn an_axis_command_the_axis_refuses_now_is_answered_with_the_axis_refusal() {
     let (mut client, cycle, _sim) = lights(ServiceOptions::default()).await;
     let home = axis(axis_command::Is::Home(proto::Nothing {}));
     let rejected = outcome(&mut client, one("Light1", home)).await.rejection.expect("rejected");

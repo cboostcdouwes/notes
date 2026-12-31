@@ -67,8 +67,8 @@ impl Machine {
 
     /// One group of commands. Answered at its outcome.
     pub async fn command(&self, commands: Vec<TargetValue>) -> Result<Outcome, Status> {
-        let given = Machine::versioned(Commands { commands });
-        Ok(self.client.clone().command(given).await?.into_inner())
+        let requested = Machine::versioned(Commands { commands });
+        Ok(self.client.clone().command(requested).await?.into_inner())
     }
 
     pub async fn read(&self, targets: Vec<String>) -> Result<Readings, Status> {

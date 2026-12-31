@@ -10,7 +10,7 @@ package ethercat.v1;
 // The client's version of this interface travels as call metadata, `x-api-semver`, as
 // "major.minor.patch": the key 0.0.5's clients send already. `Command`, `WriteObject` and
 // `WriteRegister` need it, and a version compatible with the server's as semantic versioning defines it; without
-// either the call fails with FAILED_PRECONDITION and nothing is given to the machine. Every
+// either the call fails with FAILED_PRECONDITION and nothing is sent to the machine. Every
 // other call is open to every client, with or without it.
 service Machine {
   // What the machine is. Fixed for the life of the server process. Open to every client.
@@ -20,10 +20,10 @@ service Machine {
   // needs it first.
   rpc Hello(HelloRequest) returns (Welcome);
 
-  // One command, or a group of several. A group is always taken by one cycle, in the order
-  // given, and stops at its first rejection: every command after a rejected one is rejected
+  // One command, or a group of several. A group is always carried out by one cycle, in the order
+  // sent, and stops at its first rejection: every command after a rejected one is rejected
   // too and does not reach its target, while the ones before it stay applied. A client that
-  // does not need the one cycle, or that wants its later commands given whatever becomes of
+  // does not need the one cycle, or that wants its later commands carried out whatever becomes of
   // the earlier ones, sends them in calls of their own. Returns when the outcome is known. A
   // caller that leaves earlier cancels nothing.
   rpc Command(Commands) returns (Outcome);
@@ -75,7 +75,7 @@ message Description {
   repeated string function_blocks = 8;
   // Not empty: the ring differs from the configuration and every command is rejected.
   repeated string ring_mismatches = 9;
-  // Whether this server was started for debugging and takes the four calls that read and write
+  // Whether this server was started for debugging and accepts the four calls that read and write
   // a device's objects and registers.
   bool object_access = 10;
   // Simulated devices answer in place of a ring: nothing moves.
@@ -90,7 +90,7 @@ message Target {
   bool virtual = 3;
   // Ring position of the device it belongs to, where it has one.
   optional uint32 device = 4;
-  // Of an axis: what it can be used for beyond what every axis takes.
+  // Of an axis: what it can be used for beyond what every axis accepts.
   repeated AxisFeature features = 5;
   repeated Limit limits = 6;
   optional string unit = 7;
@@ -125,9 +125,9 @@ enum AxisFeature {
   AXIS_FEATURE_POSITIONING = 1;
   AXIS_FEATURE_SPEED = 2;
   AXIS_FEATURE_TORQUE = 3;
-  // The axis takes a move by a distance (`MoveBy`): its drive makes such a move itself.
+  // The axis accepts a move by a distance (`MoveBy`): its drive makes such a move itself.
   AXIS_FEATURE_RELATIVE_POSITIONING = 4;
-  // The axis takes `hold` and `resume`.
+  // The axis accepts `hold` and `resume`.
   AXIS_FEATURE_HOLD = 5;
 }
 
@@ -162,7 +162,7 @@ message Device {
 // ---- values ----
 
 message Value {
-  // A command gives a target its own kind of value: any other is rejected with
+  // A command carries its target's own kind of value: any other is rejected with
   // `REASON_WRONG_VALUE_KIND`, also a float without decimals for an integer.
   oneof is {
     bool boolean = 1;
@@ -177,7 +177,7 @@ message Value {
   }
 }
 
-// Absent while a sensor exchanges but has no measurement. A command gives it always.
+// Absent while a sensor exchanges but has no measurement. A command carries it always.
 message Float {
   optional double value = 1;
 }
@@ -212,7 +212,7 @@ message Nothing {}
 
 // A move is made at the speed and the acceleration the axis's two settings hold: its parts
 // `<axis>.move_speed` and `<axis>.move_acceleration`, values with decimals a client writes. A client that
-// wants a move at its own gives the writes and the move in one `Command`. Given while a move
+// wants a move at its own sends the writes and the move in one `Command`. Sent while a move
 // is under way, a move replaces it: the axis goes on to the new position without stopping.
 message MoveTo {
   double position = 1;
@@ -229,8 +229,8 @@ enum Direction {
 
 // A move by a distance, from where the axis's last move ends (`<axis>.move_end`), or from its
 // position where it has no such end. Only an axis that lists
-// `AXIS_FEATURE_RELATIVE_POSITIONING` takes it; a client of any other axis reads those two
-// parts and gives a `MoveTo`.
+// `AXIS_FEATURE_RELATIVE_POSITIONING` accepts it; a client of any other axis reads those two
+// parts and sends a `MoveTo`.
 message MoveBy {
   double distance = 1;
 }
@@ -252,7 +252,7 @@ message TargetValue {
 
 // What came of a `Command`.
 message Outcome {
-  // The cycle that gave the outcome. Absent where the commands were not given to one: none of
+  // The cycle that gave the outcome. Absent where the commands reached no cycle: none of
   // them took effect.
   optional uint64 period = 1;
   // The call's first rejection. Absent when every command was applied: the device on the ring
@@ -266,7 +266,7 @@ message Rejection {
     // A function block refused it.
     Refusal refused = 1;
     Reason reason = 2;
-    // The axis has the command and does not take it now.
+    // The axis has the command and refuses it now.
     AxisRefusal axis = 3;
     // A reason of this device alone.
     string device = 4;
@@ -294,7 +294,7 @@ enum Reason {
   REASON_WRONG_VALUE_KIND = 3;
   REASON_OUT_OF_RANGE = 4;
   REASON_NO_SUCH_COMMAND = 5;
-  // A command given before this one in the same call was rejected.
+  // An earlier command of the same call was rejected.
   REASON_EARLIER_OF_GROUP_REJECTED = 6;
   // The command queue had no room for the call's commands within the time the machine allows.
   REASON_QUEUE_FULL = 7;
@@ -302,7 +302,7 @@ enum Reason {
 
 // What keeps commands from the devices. While the target `bus.control_loss` is not 0 as well,
 // the devices' outputs are at the values they start with and the axes are switched off. The
-// command is to be given again once the target is 0. Where a function block holds the machine in
+// command is to be sent again once the target is 0. Where a function block holds the machine in
 // its start state, the rejection is that block's refusal.
 enum NotReached {
   NOT_REACHED_UNSPECIFIED = 0;
@@ -352,7 +352,7 @@ message TargetNames {
   repeated string targets = 1;
 }
 
-// In the order they are to be taken. What must hold before an action comes first: a move's
+// In the order they are to be carried out. What must hold before an action comes first: a move's
 // settings before the move.
 message Commands {
   repeated TargetValue commands = 1;

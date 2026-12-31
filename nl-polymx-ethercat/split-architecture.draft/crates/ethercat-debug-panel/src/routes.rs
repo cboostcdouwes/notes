@@ -12,7 +12,7 @@
 //! | `POST /api/object/read`, `/api/object/write` | An object of a device's dictionary. |
 //! | `GET /api/schematic` | The machine's drawing, where the program was given one. |
 
-use crate::json::{self, GivenCommand};
+use crate::json::{self, RequestedCommand};
 use crate::machine::Machine;
 use crate::pages::{NoSuchPage, Opened, Pages, STREAMS_OF_A_BROWSER, Told, TooManyOfABrowser};
 use crate::schematic::Schematic;
@@ -280,12 +280,12 @@ async fn readings(
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct GivenCommands {
-    commands: Vec<GivenCommand>,
+struct RequestedCommands {
+    commands: Vec<RequestedCommand>,
 }
 
-async fn commands(State(panel): State<Arc<Panel>>, Json(given): Json<GivenCommands>) -> Response {
-    let group = given.commands.iter().map(GivenCommand::message).collect();
+async fn commands(State(panel): State<Arc<Panel>>, Json(requested): Json<RequestedCommands>) -> Response {
+    let group = requested.commands.iter().map(RequestedCommand::message).collect();
     match panel.machine.command(group).await {
         Ok(outcome) => Json(json::outcome(&outcome)).into_response(),
         Err(status) => unanswered(&status),

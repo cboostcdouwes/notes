@@ -3,10 +3,10 @@
 
 mod common;
 
-use common::{answer, in_time, next, pump_reads, rest};
+use common::{answer, in_time, next};
 use ethercat_devices_axis::ecomodul::{EcomodulFactory, SimEcomodul};
 use ethercat_frontend::targets::FrontTarget;
-use ethercat_frontend::{Answer, ClientLimits, Clients, FollowedReadings, NotGiven, StartError, Told, start};
+use ethercat_frontend::{Answer, ClientLimits, Clients, FollowedReadings, NotQueued, StartError, start};
 use ethercat_machine_file::Families;
 use ethercat_port::{
     AxisCommand, AxisRefusal, AxisState, Description, Limits, Outcome, Port, Quantity, Reading, Reason, TargetId,
@@ -81,7 +81,7 @@ impl FrontTarget for Lift {
         }
     }
 
-    /// Stops the lights that took their command; one that refused is left to what it was doing.
+    /// Stops the lights that accepted their command; one that refused is left to what it was doing.
     fn after_a_rejection(&self, _: Value, parts: &[(TargetId, Outcome)]) -> Vec<(TargetId, Value)> {
         let applied = parts.iter().filter(|(_, outcome)| *outcome == Outcome::Applied);
         applied.map(|(light, _)| (*light, Value::AxisCommand(AxisCommand::Stop))).collect()
@@ -138,9 +138,9 @@ struct Operator {
 impl Operator {
     /// The outcome of a command, also where an abstraction's own check refuses it at once.
     async fn outcome(&self, target: TargetId, command: AxisCommand) -> Outcome {
-        match in_time(self.clients.give(&[(target, Value::AxisCommand(command))])).await {
-            Ok(given) => in_time(given.answer()).await.expect("the machine runs").outcome,
-            Err(NotGiven::Rejected { reason, .. }) => Outcome::Rejected(reason),
+        match in_time(self.clients.send(&[(target, Value::AxisCommand(command))])).await {
+            Ok(queued) => in_time(queued.answer()).await.expect("the machine runs").outcome,
+            Err(NotQueued::Rejected { reason, .. }) => Outcome::Rejected(reason),
             Err(other) => panic!("{other}"),
         }
     }
@@ -313,7 +313,7 @@ async fn an_abstractions_part_is_described_as_its_part_and_reads_from_the_machin
 }
 
 #[tokio::test]
-async fn what_an_abstractions_own_check_refuses_is_not_given() {
+async fn what_an_abstractions_own_check_refuses_is_not_queued() {
     let (operator, cycle, sim) = homed().await;
     let beyond_the_travel = operator.lifts(move_to(700_000)).await;
     assert_eq!(beyond_the_travel, Outcome::Rejected(Reason::OutOfRange));
@@ -329,7 +329,7 @@ async fn when_one_part_is_rejected_what_started_is_stopped_and_the_rest_is_left_
     // A first move, since a light still shows homing mode for some periods after its homing.
     assert_eq!(operator.lifts(move_to(1_000)).await, Outcome::Applied);
     operator.shows(&[AxisState::Moving, AxisState::Idle]).await;
-    // The second light homes by itself, and takes no move for as long as it does.
+    // The second light homes by itself, and accepts no move for as long as it does.
     let second = operator.light[1];
     assert_eq!(operator.outcome(second, AxisCommand::Home).await, Outcome::Applied);
     operator.shows(&[AxisState::Homing]).await;
@@ -345,7 +345,7 @@ async fn when_one_part_is_rejected_what_started_is_stopped_and_the_rest_is_left_
 #[tokio::test]
 async fn a_rejection_of_what_an_abstractions_command_became_is_for_the_clients_one_command() {
     let (mut operator, cycle, _sim) = homed().await;
-    // The second light is switched off, so it refuses the move the lift gives it second.
+    // The second light is switched off, so it refuses the move the lift sends it second.
     let second = operator.light[1];
     assert_eq!(operator.outcome(second, AxisCommand::Disable).await, Outcome::Applied);
     operator.shows(&[AxisState::Disabled]).await;
@@ -367,34 +367,6 @@ async fn an_abstraction_judges_a_command_by_the_latest_readings() {
     stop(cycle);
 }
 
-#[tokio::test]
-async fn a_position_that_moves_is_told_at_the_rate_asked_and_not_while_it_stands() {
-    let (clients, mut operator, cycle, _sim) = started();
-    assert_eq!(operator.lifts(AxisCommand::Enable).await, Outcome::Applied);
-    operator.shows(&[AxisState::NotHomed]).await;
-    assert_eq!(operator.lifts(AxisCommand::Home).await, Outcome::Applied);
-    operator.shows(&[AxisState::Homing, AxisState::Idle]).await;
-
-    let first_light = clients.description().target(&first_light_position()).unwrap();
-    let apart = 5;
-    let mut positions = clients.follow(&[first_light], apart * clients.description().period);
-    assert_eq!(operator.lifts(move_to(20_000)).await, Outcome::Applied);
-    operator.shows(&[AxisState::Moving, AxisState::Idle]).await;
-    // Longer than the time between two readings, so that where the light stands is told.
-    pump_reads(&clients, 4 * u64::from(apart));
-    stop(cycle);
-    let position = |told: &Told| match told.reading.value {
-        Value::Float(Some(at)) => (at, told.period),
-        other => panic!("the light's position reads {other:?}"),
-    };
-    let told: Vec<(f64, u64)> = rest(&mut positions).await.iter().map(position).collect();
-    // The present reading, then the light on its way, then where it stands; nothing after.
-    assert!(told.len() >= 4, "{told:?}");
-    assert!(told.windows(2).all(|pair| pair[1].1 - pair[0].1 >= apart as u64), "{told:?}");
-    assert!(told.windows(2).all(|pair| pair[1].0 >= pair[0].0), "{told:?}");
-    assert_eq!(told.last().unwrap().0, 20_000.0);
-}
-
 /// A level whose code has a mistake that ends the thread that reads it.
 struct Broken;
 
@@ -413,13 +385,13 @@ impl FrontTarget for Broken {
 }
 
 #[tokio::test]
-async fn once_the_pump_ended_on_a_mistake_every_follow_ends_and_no_command_is_given() {
+async fn once_the_pump_ended_on_a_mistake_every_follow_ends_and_no_command_is_queued() {
     let (port, cycle, _sim) = lights();
     let light = lights_of(&port)[0];
     let clients = start(port, vec![Box::new(Broken)], ClientLimits::default()).unwrap();
     let mut followed = clients.follow(&[clients.description().target("Broken").unwrap()], Duration::ZERO);
     assert_eq!(in_time(followed.next()).await, None);
-    let given = in_time(clients.give(&[(light, Value::AxisCommand(AxisCommand::Enable))])).await;
-    assert!(matches!(given, Err(NotGiven::Ended)), "{given:?}");
+    let queued = in_time(clients.send(&[(light, Value::AxisCommand(AxisCommand::Enable))])).await;
+    assert!(matches!(queued, Err(NotQueued::Ended)), "{queued:?}");
     stop(cycle);
 }

@@ -1,0 +1,890 @@
+diff -ruN -x build -x __pycache__ -x Cargo.lock gaps/crates/ethercat-frontend/Cargo.toml port-clients/crates/ethercat-frontend/Cargo.toml
+--- crates/ethercat-frontend/Cargo.toml	2026-12-30 22:27:14.134500018 +0100
++++ crates/ethercat-frontend/Cargo.toml	2026-12-31 16:00:38.775771124 +0100
+@@ -21,3 +21,4 @@
+ ethercat-devices-beckhoff = { path = "../ethercat-devices-beckhoff", features = ["simulated-ring"] }
+ ethercat-devices-axis = { path = "../ethercat-devices-axis", features = ["machine-file", "simulated-ring"] }
+ tokio = { version = "1", features = ["rt", "macros"] }
++proptest.workspace = true
+diff -ruN -x build -x __pycache__ -x Cargo.lock gaps/crates/ethercat-frontend/src/pump/histories.rs port-clients/crates/ethercat-frontend/src/pump/histories.rs
+--- crates/ethercat-frontend/src/pump/histories.rs	1970-01-01 01:00:00.000000000 +0100
++++ crates/ethercat-frontend/src/pump/histories.rs	2026-12-31 16:01:19.305787969 +0100
+@@ -0,0 +1,299 @@
++//! What clients that follow targets are told, for any history of a machine and its clients. The tests
++//! play both sides, the cycle and the clients, and run the pump one update at a time: there is
++//! no other thread and no clock but the tests' own.
++
++use super::*;
++use crate::client::FollowedReadings;
++use ethercat_port::{Capacities, CycleEnd, TargetKind};
++use proptest::prelude::*;
++use proptest::sample::Index;
++use std::pin::{Pin, pin};
++use std::task::{Context, Poll, Waker};
++use std::time::{Duration, Instant};
++
++const PERIOD: Duration = Duration::from_millis(2);
++
++/// The machine's own targets, all numbers that start at 0 and that no exchange has brought yet.
++const MACHINES: TargetId = 3;
++/// Then the front end's, which reads as the machine's first.
++const ABSTRACTION: TargetId = MACHINES;
++/// A target nobody has.
++const NOBODYS: TargetId = MACHINES + 1;
++
++struct ReadsAsTheFirst;
++
++impl FrontTarget for ReadsAsTheFirst {
++    fn info(&self, _: &Description) -> TargetInfo {
++        TargetInfo::new("Abstraction", TargetKind::Integer)
++    }
++
++    fn commands(&self, _: Value, _: &[Reading], _: &Description) -> Result<Vec<(TargetId, Value)>, Reason> {
++        Ok(Vec::new())
++    }
++
++    fn reading(&self, readings: &[Reading]) -> Reading {
++        readings[0]
++    }
++}
++
++/// The cycle's end of the port, and a front end over it whose pump runs when the test says so.
++struct Rig {
++    /// `None` once the realtime part has ended.
++    cycle: Option<CycleEnd>,
++    clients: Clients,
++    pump: Option<Pump>,
++    updates: Updates,
++}
++
++impl Rig {
++    fn new(limits: ClientLimits) -> Rig {
++        let targets = (0..MACHINES).map(|target| TargetInfo::new(format!("Target{target}"), TargetKind::Integer));
++        let description = Description {
++            machine: String::new(),
++            simulated: true,
++            boot_id: 0,
++            fingerprint: 0,
++            period: PERIOD,
++            targets: targets.collect(),
++            devices: vec![],
++            functions: vec![],
++            ring_mismatches: vec![],
++        };
++        let readings = [Reading { value: Value::Integer(0), fresh_at: None }; MACHINES as usize];
++        let initial = State { period: 0, at: Instant::now(), readings: readings.into() };
++        let capacities = Capacities { events: 10_000, ..Capacities::default() };
++        let (port, cycle, _mailbox) = ethercat_port::port(Arc::new(description), initial, capacities);
++        let own: Vec<Box<dyn FrontTarget>> = vec![Box::new(ReadsAsTheFirst)];
++        let (clients, pump, updates) = prepared(port, own, limits).unwrap();
++        Rig { cycle: Some(cycle), clients, pump: Some(pump), updates }
++    }
++
++    fn cycle(&mut self) -> &mut CycleEnd {
++        self.cycle.as_mut().expect("the realtime part runs")
++    }
++
++    /// The cycle publishes these readings, and the pump tells what came since its last update.
++    fn publish(&mut self, period: u64, readings: &[Reading]) {
++        let state = self.cycle().state_mut();
++        state.period = period;
++        state.readings.copy_from_slice(readings);
++        self.cycle().publish();
++        assert!(self.pump.as_mut().unwrap().update(&mut self.updates));
++    }
++
++    fn realtime_part_ends(&mut self) {
++        self.cycle = None;
++        assert!(!self.pump.as_mut().unwrap().update(&mut self.updates));
++        self.pump = None;
++    }
++}
++
++/// What the future gives when it is asked once.
++fn asked_once<F: Future + ?Sized>(future: Pin<&mut F>) -> Poll<F::Output> {
++    future.poll(&mut Context::from_waker(Waker::noop()))
++}
++
++// -- what a client that follows targets is told --
++
++/// How many readings a client may leave unread.
++const UNREAD: usize = 6;
++
++/// A value a target gets within a period.
++#[derive(Debug, Clone)]
++struct Change {
++    target: TargetId,
++    value: i64,
++    /// Whether the cycle reports it as a change. It does not for a position, nor for one the
++    /// port had no room for.
++    reported: bool,
++}
++
++#[derive(Debug, Clone)]
++struct CyclesPeriod {
++    changes: Vec<Change>,
++    /// Whether an exchange brings the readings, which are then as fresh as this period.
++    exchanged: bool,
++}
++
++#[derive(Debug, Clone)]
++enum ToFollowers {
++    /// A client asks to be told of targets, each no more often than this many milliseconds.
++    Follows(Vec<TargetId>, u64),
++    /// A client reads all it was told; one that never does leaves it unread.
++    Reads(Index),
++    Leaves(Index),
++    /// Periods pass before the pump looks again: more than one where it fell behind the cycle.
++    Pass(Vec<CyclesPeriod>),
++}
++
++fn to_followers() -> impl Strategy<Value = ToFollowers> {
++    let change = (0..MACHINES, 0..3i64, prop::bool::weighted(0.8));
++    let change = change.prop_map(|(target, value, reported)| Change { target, value, reported });
++    let period = (prop::collection::vec(change, 0..4), prop::bool::weighted(0.8));
++    let period = period.prop_map(|(changes, exchanged)| CyclesPeriod { changes, exchanged });
++    prop_oneof![
++        2 => (prop::collection::vec(0..=NOBODYS, 0..5), 0..12u64)
++            .prop_map(|(targets, at_most_every)| ToFollowers::Follows(targets, at_most_every)),
++        3 => any::<Index>().prop_map(ToFollowers::Reads),
++        1 => any::<Index>().prop_map(ToFollowers::Leaves),
++        6 => prop::collection::vec(period, 1..4).prop_map(ToFollowers::Pass),
++    ]
++}
++
++/// A client that follows, with what it has to be told.
++struct Following {
++    followed: FollowedReadings,
++    targets: Vec<TargetId>,
++    at_most_every: Duration,
++    /// By target, what it was told last; empty until its first readings.
++    last: BTreeMap<TargetId, Told>,
++    unread: Vec<Told>,
++    fell_behind: bool,
++}
++
++impl Following {
++    fn every_change(&self) -> bool {
++        self.at_most_every <= PERIOD
++    }
++
++    fn told(&mut self, told: Told) {
++        self.fell_behind |= self.unread.len() == UNREAD;
++        if !self.fell_behind {
++            self.unread.push(told);
++            self.last.insert(told.target, told);
++        }
++    }
++
++    /// The first readings: every target asked for, as it was in this state.
++    fn starts_from(&mut self, period: u64, readings: &[Reading]) {
++        for target in self.targets.clone().into_iter().filter(|target| *target != NOBODYS) {
++            self.told(Told { target, reading: reading_of(target, readings), period });
++        }
++    }
++
++    /// A reading it is told if it follows the target and was told something else last.
++    fn told_if_new(&mut self, now: Told) {
++        let Some(last) = self.last.get(&now.target) else { return };
++        let known = |told: &Told| told.reading.fresh_at.is_some();
++        if last.reading.value != now.reading.value || known(last) != known(&now) {
++            self.told(now);
++        }
++    }
++
++    /// It has exactly these readings to read, and then no more or, where it fell behind, the end.
++    fn reads(&mut self, ended: bool) -> Result<(), TestCaseError> {
++        let mut read = Vec::new();
++        let end = loop {
++            match asked_once(pin!(self.followed.next())) {
++                Poll::Ready(Some(told)) => read.push(told),
++                Poll::Ready(None) => break true,
++                Poll::Pending => break false,
++            }
++        };
++        prop_assert_eq!(&read, &self.unread, "what the client read (left) is not what it is to be told (right)");
++        prop_assert_eq!(end, ended || self.fell_behind, "whether its readings ended");
++        prop_assert_eq!(self.followed.fell_behind(), self.fell_behind, "whether it is told it fell behind");
++        self.unread.clear();
++        Ok(())
++    }
++}
++
++/// What a target reads, where the machine's own read this.
++fn reading_of(target: TargetId, readings: &[Reading]) -> Reading {
++    readings[if target == ABSTRACTION { 0 } else { usize::from(target) }]
++}
++
++proptest! {
++    #![proptest_config(ProptestConfig { failure_persistence: None, cases: 1000, ..ProptestConfig::default() })]
++
++    /// Every client is told the present reading of each target it asked for, and from then on:
++    /// - of every change where it asked for no time between readings, each reported change, one
++    ///   by one, also those that came and went between two updates;
++    /// - with a time, only how things are at an update, when that time is over;
++    /// - in both cases what differs from what it was told last, once, in the order it came, and
++    ///   what no change was reported of from the state;
++    /// - nothing once it left too many unread, which it learns after those.
++    ///
++    /// No client's rate, silence or leaving changes what another is told.
++    #[test]
++    fn a_client_is_told_the_present_readings_and_then_once_whatever_differs_as_often_as_it_asked(
++        history in prop::collection::vec(to_followers(), 1..40)
++    ) {
++        let mut rig = Rig::new(ClientLimits::default().unread(UNREAD));
++        let mut clients: Vec<Following> = Vec::new();
++        let mut asked: Vec<Following> = Vec::new();
++        let mut period = 0;
++        let mut readings = [Reading { value: Value::Integer(0), fresh_at: None }; MACHINES as usize];
++        for happens in history {
++            match happens {
++                ToFollowers::Follows(targets, at_most_every) => {
++                    let at_most_every = Duration::from_millis(at_most_every);
++                    let followed = rig.clients.follow(&targets, at_most_every);
++                    let (last, unread) = (BTreeMap::new(), Vec::new());
++                    asked.push(Following { followed, targets, at_most_every, last, unread, fell_behind: false });
++                }
++                ToFollowers::Reads(_) | ToFollowers::Leaves(_) if clients.is_empty() => {}
++                ToFollowers::Reads(client) => client.get_mut(&mut clients).reads(false)?,
++                ToFollowers::Leaves(client) => drop(clients.swap_remove(client.index(clients.len()))),
++                ToFollowers::Pass(periods) => {
++                    let (before, readings_before) = (period, readings);
++                    let mut changes = Vec::new();
++                    for CyclesPeriod { changes: made, exchanged } in periods {
++                        period += 1;
++                        for Change { target, value, reported } in made {
++                            let value = Value::Integer(value);
++                            readings[usize::from(target)].value = value;
++                            if reported {
++                                rig.cycle().changed(target, value, period);
++                                changes.push((target, value, period));
++                            }
++                        }
++                        if exchanged {
++                            readings.iter_mut().for_each(|reading| reading.fresh_at = Some(period));
++                        }
++                    }
++                    rig.publish(period, &readings);
++
++                    // Who wants every change starts from the state it asked in, so that it is told
++                    // those that came after; before the first state there is none to start from.
++                    let (after_these, with_these): (Vec<_>, Vec<_>) =
++                        asked.drain(..).partition(|client| !client.every_change() || before == 0);
++                    for mut client in with_these {
++                        client.starts_from(before, &readings_before);
++                        clients.push(client);
++                    }
++                    for (target, value, period) in changes {
++                        // As fresh as its target is, and no fresher than the period it came in.
++                        let fresh_at = readings[usize::from(target)].fresh_at.map(|fresh_at| fresh_at.min(period));
++                        let change = Told { target, reading: Reading { value, fresh_at }, period };
++                        let told = clients.iter_mut().filter(|client| client.every_change());
++                        told.for_each(|client| client.told_if_new(change));
++                    }
++                    for mut client in after_these {
++                        client.starts_from(period, &readings);
++                        clients.push(client);
++                    }
++                    for client in &mut clients {
++                        for (target, last) in client.last.clone() {
++                            let since = PERIOD * (period - last.period) as u32;
++                            if last.period < period && since >= client.at_most_every {
++                                let reading = reading_of(target, &readings);
++                                client.told_if_new(Told { target, reading, period });
++                            }
++                        }
++                    }
++                    let followed = clients.iter().filter(|client| !client.fell_behind).count();
++                    prop_assert_eq!(rig.pump.as_ref().unwrap().followers.len(), followed, "follows the pump keeps");
++                    let all: Vec<TargetId> = (0..=NOBODYS).collect();
++                    let read = |target: &TargetId| (*target != NOBODYS).then(|| reading_of(*target, &readings));
++                    prop_assert_eq!(rig.clients.readings(&all), (period, all.iter().map(read).collect()));
++                }
++            }
++        }
++        rig.realtime_part_ends();
++        prop_assert!(asked_once(pin!(rig.clients.ended())).is_ready());
++        for mut client in clients.into_iter().chain(asked) {
++            client.reads(true)?;
++        }
++    }
++}
+diff -ruN -x build -x __pycache__ -x Cargo.lock gaps/crates/ethercat-frontend/src/pump.rs port-clients/crates/ethercat-frontend/src/pump.rs
+--- crates/ethercat-frontend/src/pump.rs	2026-12-31 15:56:58.451300261 +0100
++++ crates/ethercat-frontend/src/pump.rs	2026-12-31 16:00:19.684642176 +0100
+@@ -233,6 +233,17 @@
+ /// machine's abstractions; they follow the machine's own targets in the description clients
+ /// get, which shows what each is made of as its parts.
+ pub fn start(port: Port, targets: Vec<Box<dyn FrontTarget>>, limits: ClientLimits) -> Result<Clients, StartError> {
++    let (clients, pump, updates) = prepared(port, targets, limits)?;
++    std::thread::Builder::new().name("pump".into()).spawn(move || pump.run(updates))?;
++    Ok(clients)
++}
++
++/// The front end before its thread runs.
++fn prepared(
++    port: Port,
++    targets: Vec<Box<dyn FrontTarget>>,
++    limits: ClientLimits,
++) -> Result<(Clients, Pump, Updates), StartError> {
+     let Port { description, commands, updates, mailbox } = port;
+     let described = described(&description, &targets)?;
+     let shared = Arc::new(Shared {
+@@ -252,8 +263,7 @@
+     let (requests, requested) = std::sync::mpsc::channel();
+     let clients = Clients { shared: shared.clone(), requests, described };
+     let pump = Pump { shared, requested, followers: Vec::new(), to_send: Vec::new() };
+-    std::thread::Builder::new().name("pump".into()).spawn(move || pump.run(updates))?;
+-    Ok(clients)
++    Ok((clients, pump, updates))
+ }
+ 
+ /// The way a client's readings go to it.
+@@ -385,33 +395,39 @@
+ 
+ impl Pump {
+     fn run(mut self, mut updates: Updates) {
+-        while let Some(update) = updates.wait() {
+-            let state = Arc::new(update.state.clone());
+-            let before = std::mem::replace(&mut *self.shared.state.lock().expect("no holder panics"), state.clone());
+-            let readings = &state.readings;
+-            self.shared.dropped_changes.fetch_add(update.events_lost, Ordering::Relaxed);
+-            // Read after the update was taken and before its events: who asked to follow before
+-            // one of these changes came is told it.
+-            while let Ok(request) = self.requested.try_recv() {
+-                self.follow(request, &before, &state);
+-            }
+-            for event in update.events {
+-                match event {
+-                    Event::Outcome { id, outcome, period, .. } => self.outcome(id, outcome, period),
+-                    Event::Changed { target, value, period, .. } => {
+-                        // No fresher than the period it came in, also where it is told later.
+-                        let fresh_at = readings[usize::from(target)].fresh_at.map(|fresh_at| fresh_at.min(period));
+-                        let change = Told { target, reading: Reading { value, fresh_at }, period };
+-                        self.followers.retain_mut(|follower| follower.changed(change));
+-                    }
+-                    _ => {}
++        while self.update(&mut updates) {}
++    }
++
++    /// Waits until the cycle has published a newer period and tells everyone what came with it.
++    /// Whether the realtime part goes on.
++    fn update(&mut self, updates: &mut Updates) -> bool {
++        let Some(update) = updates.wait() else { return false };
++        let state = Arc::new(update.state.clone());
++        let before = std::mem::replace(&mut *self.shared.state.lock().expect("no holder panics"), state.clone());
++        let readings = &state.readings;
++        self.shared.dropped_changes.fetch_add(update.events_lost, Ordering::Relaxed);
++        // Read after the update was taken and before its events: who asked to follow before
++        // one of these changes came is told it.
++        while let Ok(request) = self.requested.try_recv() {
++            self.follow(request, &before, &state);
++        }
++        for event in update.events {
++            match event {
++                Event::Outcome { id, outcome, period, .. } => self.outcome(id, outcome, period),
++                Event::Changed { target, value, period, .. } => {
++                    // No fresher than the period it came in, also where it is told later.
++                    let fresh_at = readings[usize::from(target)].fresh_at.map(|fresh_at| fresh_at.min(period));
++                    let change = Told { target, reading: Reading { value, fresh_at }, period };
++                    self.followers.retain_mut(|follower| follower.changed(change));
+                 }
++                _ => {}
+             }
+-            self.followers.retain_mut(|follower| follower.published(&self.shared, &state));
+-            self.send_own();
+-            // The cycle read what was queued before it published this state.
+-            self.shared.room.notify_waiters();
+         }
++        self.followers.retain_mut(|follower| follower.published(&self.shared, &state));
++        self.send_own();
++        // The cycle read what was queued before it published this state.
++        self.shared.room.notify_waiters();
++        true
+     }
+ 
+     /// Starts a follow. The changes that came with the state `present` have not been told yet,
+@@ -469,3 +485,6 @@
+         self.to_send.drain(..sent);
+     }
+ }
++
++#[cfg(test)]
++mod histories;
+diff -ruN -x build -x __pycache__ -x Cargo.lock gaps/crates/ethercat-frontend/tests/abstraction.rs port-clients/crates/ethercat-frontend/tests/abstraction.rs
+--- crates/ethercat-frontend/tests/abstraction.rs	2026-12-31 15:56:58.451300261 +0100
++++ crates/ethercat-frontend/tests/abstraction.rs	2026-12-31 16:01:04.961722226 +0100
+@@ -3,10 +3,10 @@
+ 
+ mod common;
+ 
+-use common::{answer, in_time, next, pump_reads, rest};
++use common::{answer, in_time, next};
+ use ethercat_devices_axis::ecomodul::{EcomodulFactory, SimEcomodul};
+ use ethercat_frontend::targets::FrontTarget;
+-use ethercat_frontend::{Answer, ClientLimits, Clients, FollowedReadings, NotQueued, StartError, Told, start};
++use ethercat_frontend::{Answer, ClientLimits, Clients, FollowedReadings, NotQueued, StartError, start};
+ use ethercat_machine_file::Families;
+ use ethercat_port::{
+     AxisCommand, AxisRefusal, AxisState, Description, Limits, Outcome, Port, Quantity, Reading, Reason, TargetId,
+@@ -367,34 +367,6 @@
+     stop(cycle);
+ }
+ 
+-#[tokio::test]
+-async fn a_position_that_moves_is_told_at_the_rate_asked_and_not_while_it_stands() {
+-    let (clients, mut operator, cycle, _sim) = started();
+-    assert_eq!(operator.lifts(AxisCommand::Enable).await, Outcome::Applied);
+-    operator.shows(&[AxisState::NotHomed]).await;
+-    assert_eq!(operator.lifts(AxisCommand::Home).await, Outcome::Applied);
+-    operator.shows(&[AxisState::Homing, AxisState::Idle]).await;
+-
+-    let first_light = clients.description().target(&first_light_position()).unwrap();
+-    let apart = 5;
+-    let mut positions = clients.follow(&[first_light], apart * clients.description().period);
+-    assert_eq!(operator.lifts(move_to(20_000)).await, Outcome::Applied);
+-    operator.shows(&[AxisState::Moving, AxisState::Idle]).await;
+-    // Longer than the time between two readings, so that where the light stands is told.
+-    pump_reads(&clients, 4 * u64::from(apart));
+-    stop(cycle);
+-    let position = |told: &Told| match told.reading.value {
+-        Value::Float(Some(at)) => (at, told.period),
+-        other => panic!("the light's position reads {other:?}"),
+-    };
+-    let told: Vec<(f64, u64)> = rest(&mut positions).await.iter().map(position).collect();
+-    // The present reading, then the light on its way, then where it stands; nothing after.
+-    assert!(told.len() >= 4, "{told:?}");
+-    assert!(told.windows(2).all(|pair| pair[1].1 - pair[0].1 >= apart as u64), "{told:?}");
+-    assert!(told.windows(2).all(|pair| pair[1].0 >= pair[0].0), "{told:?}");
+-    assert_eq!(told.last().unwrap().0, 20_000.0);
+-}
+-
+ /// A level whose code has a mistake that ends the thread that reads it.
+ struct Broken;
+ 
+diff -ruN -x build -x __pycache__ -x Cargo.lock gaps/crates/ethercat-frontend/tests/common/mod.rs port-clients/crates/ethercat-frontend/tests/common/mod.rs
+--- crates/ethercat-frontend/tests/common/mod.rs	2026-12-31 15:56:58.451300261 +0100
++++ crates/ethercat-frontend/tests/common/mod.rs	2026-12-31 16:04:43.599120705 +0100
+@@ -3,7 +3,7 @@
+ 
+ use ethercat_frontend::{Answer, Clients, FollowedReadings, Told};
+ use ethercat_port::{TargetId, Value};
+-use std::time::{Duration, Instant};
++use std::time::Duration;
+ 
+ const GIVES_UP_AFTER: Duration = Duration::from_secs(60);
+ 
+@@ -21,35 +21,3 @@
+ pub async fn next(followed: &mut FollowedReadings) -> Told {
+     in_time(followed.next()).await.expect("the follow goes on")
+ }
+-
+-pub async fn next_ones(followed: &mut FollowedReadings, readings: usize) -> Vec<Told> {
+-    let mut told = Vec::new();
+-    while told.len() < readings {
+-        told.push(next(followed).await);
+-    }
+-    told
+-}
+-
+-/// What is told until the readings end.
+-pub async fn rest(followed: &mut FollowedReadings) -> Vec<Told> {
+-    let mut told = Vec::new();
+-    while let Some(next) = in_time(followed.next()).await {
+-        told.push(next);
+-    }
+-    told
+-}
+-
+-/// Waits until the pump has read `periods` more of the cycle's periods, however long the
+-/// computer takes over them. Panics when the cycle has stopped publishing.
+-pub fn pump_reads(clients: &Clients, periods: u64) {
+-    pump_is_at(clients, clients.readings(&[]).0 + periods);
+-}
+-
+-/// Waits until the pump has come to this period of the cycle, as [`pump_reads`] does.
+-pub fn pump_is_at(clients: &Clients, period: u64) {
+-    let gives_up = Instant::now() + GIVES_UP_AFTER;
+-    while clients.readings(&[]).0 < period {
+-        assert!(Instant::now() < gives_up, "the cycle publishes its periods");
+-        std::thread::sleep(clients.description().period);
+-    }
+-}
+diff -ruN -x build -x __pycache__ -x Cargo.lock gaps/crates/ethercat-frontend/tests/delivery.rs port-clients/crates/ethercat-frontend/tests/delivery.rs
+--- crates/ethercat-frontend/tests/delivery.rs	2026-12-31 15:56:58.451300261 +0100
++++ crates/ethercat-frontend/tests/delivery.rs	2026-12-31 16:01:04.961722226 +0100
+@@ -2,9 +2,9 @@
+ 
+ mod common;
+ 
+-use common::{answer, in_time, next, pump_reads, rest};
++use common::{answer, in_time, next};
+ use ethercat_devices_beckhoff::{Channel, NoConfig, SimTerminal, Terminals};
+-use ethercat_frontend::{ClientLimits, Clients, NotQueued, Told, start};
++use ethercat_frontend::{ClientLimits, Clients, NotQueued, start};
+ use ethercat_port::{Outcome, Reason, TargetId, Value};
+ use ethercat_realtime::{Config, CycleThread, RealtimeConfig, Signal, SimBus, SimHandle};
+ use ethercat_testkit::{ring, wait_until_in_control};
+@@ -13,7 +13,6 @@
+ 
+ const PERIOD: Duration = Duration::from_millis(5);
+ const ON: Value = Value::Boolean(true);
+-const OFF: Value = Value::Boolean(false);
+ const OUTPUTS: u16 = 1;
+ const EVERY_CHANGE: Duration = Duration::ZERO;
+ 
+@@ -39,14 +38,6 @@
+     clients.description().target(&format!("Lamp{number}")).unwrap()
+ }
+ 
+-async fn applied(clients: &Clients, lamp: TargetId, level: Value) {
+-    assert_eq!(answer(clients, &[(lamp, level)]).await.outcome, Outcome::Applied);
+-}
+-
+-fn levels(told: &[Told]) -> Vec<Value> {
+-    told.iter().map(|told| told.reading.value).collect()
+-}
+-
+ /// A value no lamp accepts: a lamp is switched, not set to a number.
+ const NO_LEVEL: Value = Value::Integer(3);
+ 
+@@ -67,69 +58,6 @@
+ }
+ 
+ #[tokio::test]
+-async fn following_starts_with_the_present_reading_and_tells_each_change_once() {
+-    let (clients, cycle, _sim) = machine();
+-    let lamp = lamp(&clients, 0);
+-    let mut followed = clients.follow(&[lamp], EVERY_CHANGE);
+-    let present = next(&mut followed).await;
+-    assert_eq!((present.target, present.reading.value), (lamp, OFF));
+-    for level in [ON, OFF, ON] {
+-        applied(&clients, lamp, level).await;
+-    }
+-    // At its end the cycle switches the lamps off.
+-    stop(cycle);
+-    assert_eq!(levels(&rest(&mut followed).await), [ON, OFF, ON, OFF]);
+-}
+-
+-#[tokio::test]
+-async fn readings_asked_for_together_are_of_one_published_state_with_its_period() {
+-    let (clients, cycle, _sim) = machine();
+-    let lit = lamp(&clients, 1);
+-    let applied_in = answer(&clients, &[(lit, ON)]).await.period;
+-    let nobodys = clients.description().targets.len() as TargetId;
+-    let (period, readings) = clients.readings(&[lit, lamp(&clients, 0), nobodys]);
+-    let values: Vec<_> = readings.iter().map(|reading| reading.map(|reading| reading.value)).collect();
+-    assert_eq!(values, [Some(ON), Some(OFF), None]);
+-    assert!(period >= applied_in, "{period} before {applied_in}");
+-    stop(cycle);
+-}
+-
+-#[tokio::test]
+-async fn a_client_is_told_nothing_it_did_not_ask_for() {
+-    let (clients, cycle, _sim) = machine();
+-    let mut followed = clients.follow(&[lamp(&clients, 0)], EVERY_CHANGE);
+-    for number in [1, 2, 0] {
+-        applied(&clients, lamp(&clients, number), ON).await;
+-    }
+-    // At its end the cycle switches the lamps off.
+-    stop(cycle);
+-    let told: Vec<_> = rest(&mut followed).await.iter().map(|told| (told.target, told.reading.value)).collect();
+-    assert_eq!(told, [OFF, ON, OFF].map(|level| (lamp(&clients, 0), level)));
+-}
+-
+-#[tokio::test]
+-async fn with_a_time_between_readings_a_follower_gets_the_latest_value_when_the_time_is_over() {
+-    let (clients, cycle, _sim) = machine();
+-    let lamp = lamp(&clients, 2);
+-    let apart = 40;
+-    let mut followed = clients.follow(&[lamp], apart * PERIOD);
+-    // The present reading first, so that the commands below come after it.
+-    let first = next(&mut followed).await;
+-    // On, off, on, well within the time: only the last level is told, when the time is over.
+-    for level in [ON, OFF, ON] {
+-        applied(&clients, lamp, level).await;
+-    }
+-    let second = next(&mut followed).await;
+-    assert_eq!(levels(&[first, second]), [OFF, ON]);
+-    assert!(second.period - first.period >= u64::from(apart), "{first:?}, then {second:?}");
+-    // A value that stands is not told again.
+-    pump_reads(&clients, 2 * u64::from(apart));
+-    // At its end the cycle switches the lamps off.
+-    stop(cycle);
+-    assert_eq!(levels(&rest(&mut followed).await), [OFF]);
+-}
+-
+-#[tokio::test]
+ async fn commands_sent_together_reach_the_ring_in_one_exchange() {
+     let (clients, cycle, sim) = machine();
+     sim.record();
+@@ -187,26 +115,6 @@
+     stop(cycle);
+ }
+ 
+-#[tokio::test]
+-async fn a_follow_that_is_not_read_ends_as_fallen_behind_and_no_other_is_touched() {
+-    let unread = 4;
+-    let (clients, cycle, _sim) = started(ClientLimits::default().unread(unread), 64);
+-    let lamp = lamp(&clients, 1);
+-    let mut read = clients.follow(&[lamp], EVERY_CHANGE);
+-    let mut unread_follow = clients.follow(&[lamp], EVERY_CHANGE);
+-    next(&mut read).await;
+-    for round in 0..20 {
+-        let level = Value::Boolean(round % 2 == 0);
+-        applied(&clients, lamp, level).await;
+-        assert_eq!(next(&mut read).await.reading.value, level);
+-    }
+-    // What was in its mail is still there; then its readings end.
+-    assert_eq!(rest(&mut unread_follow).await.len(), unread);
+-    assert!(unread_follow.fell_behind());
+-    assert!(!read.fell_behind());
+-    stop(cycle);
+-}
+-
+ #[tokio::test]
+ async fn a_client_that_leaves_cancels_no_command_it_gave() {
+     let (clients, cycle, sim) = machine();
+diff -ruN -x build -x __pycache__ -x Cargo.lock gaps/crates/ethercat-frontend/tests/port_events.rs port-clients/crates/ethercat-frontend/tests/port_events.rs
+--- crates/ethercat-frontend/tests/port_events.rs	2026-12-31 15:56:58.451300261 +0100
++++ crates/ethercat-frontend/tests/port_events.rs	2026-12-31 16:01:04.961722226 +0100
+@@ -3,9 +3,9 @@
+ 
+ mod common;
+ 
+-use common::{answer, in_time, next, next_ones, pump_is_at};
++use common::{answer, in_time};
+ use ethercat_frontend::targets::FrontTarget;
+-use ethercat_frontend::{ClientLimits, Clients, FollowedReadings, NotQueued, StartError, start};
++use ethercat_frontend::{ClientLimits, Clients, NotQueued, StartError, start};
+ use ethercat_port::{
+     Capacities, CycleEnd, Description, Origin, Outcome, Port, Reading, Reason, State, TargetId, TargetInfo, TargetKind,
+     Value,
+@@ -65,84 +65,6 @@
+     cycle.publish();
+ }
+ 
+-#[tokio::test]
+-async fn several_changes_of_one_target_in_one_period_are_each_told_in_order() {
+-    let (port, mut cycle) = one_input();
+-    let clients = start(port, Vec::new(), ClientLimits::default()).unwrap();
+-    let mut followed = clients.follow(&[INPUT], Duration::ZERO);
+-    publish(&mut cycle, 1);
+-    next(&mut followed).await;
+-
+-    // A pulse that starts and ends within period 2: the state shows the input off, as before.
+-    cycle.changed(INPUT, ON, 2);
+-    cycle.changed(INPUT, OFF, 2);
+-    publish(&mut cycle, 2);
+-
+-    let told = next_ones(&mut followed, 2).await;
+-    let told: Vec<_> = told.iter().map(|told| (told.target, told.reading.value, told.period)).collect();
+-    assert_eq!(told, [(INPUT, ON, 2), (INPUT, OFF, 2)]);
+-}
+-
+-/// Follows the input and takes the present reading, which comes with period 1.
+-async fn following_the_input(port: Port, cycle: &mut CycleEnd) -> FollowedReadings {
+-    let clients = start(port, Vec::new(), ClientLimits::default()).unwrap();
+-    let mut followed = clients.follow(&[INPUT], Duration::ZERO);
+-    publish(cycle, 1);
+-    next(&mut followed).await;
+-    followed
+-}
+-
+-#[tokio::test]
+-async fn a_follower_is_told_when_a_value_becomes_known_though_the_value_stays_the_same() {
+-    let (port, mut cycle) = one_input_first_read_at(None);
+-    let mut followed = following_the_input(port, &mut cycle).await;
+-    cycle.state_mut().readings[0] = Reading { value: OFF, fresh_at: Some(2) };
+-    publish(&mut cycle, 2);
+-    assert_eq!(next(&mut followed).await.reading, Reading { value: OFF, fresh_at: Some(2) });
+-}
+-
+-#[tokio::test]
+-async fn a_change_that_is_told_late_is_as_fresh_as_the_period_it_came_in() {
+-    let (port, mut cycle) = one_input();
+-    let mut followed = following_the_input(port, &mut cycle).await;
+-    cycle.changed(INPUT, ON, 2);
+-    cycle.changed(INPUT, OFF, 5);
+-    cycle.state_mut().readings[0] = Reading { value: OFF, fresh_at: Some(5) };
+-    publish(&mut cycle, 5);
+-    let fresh: Vec<_> = next_ones(&mut followed, 2).await.iter().map(|told| told.reading.fresh_at).collect();
+-    assert_eq!(fresh, [Some(2), Some(5)]);
+-}
+-
+-#[tokio::test]
+-async fn a_new_follower_is_told_no_value_older_than_the_present_one() {
+-    let (clients, mut cycle, let_go_on) = with_the_pump_at_work(two_outputs).await;
+-    // The target goes on and off again before the client asks for it, in periods the pump has
+-    // not looked at yet.
+-    cycle.changed(OUTPUTS[0], ON, 2);
+-    cycle.changed(OUTPUTS[0], OFF, 3);
+-    publish(&mut cycle, 3);
+-    let mut second = clients.follow(&[OUTPUTS[0]], Duration::ZERO);
+-    let_go_on.send(()).unwrap();
+-    let told = next_ones(&mut second, 3).await;
+-    assert!(told.windows(2).all(|pair| pair[0].period < pair[1].period), "{told:?}");
+-}
+-
+-#[tokio::test]
+-async fn a_follow_from_the_first_published_state_is_told_no_change_that_led_to_it() {
+-    let (port, mut cycle) = one_input();
+-    let clients = start(port, Vec::new(), ClientLimits::default()).unwrap();
+-    let mut followed = clients.follow(&[INPUT], Duration::ZERO);
+-    cycle.changed(INPUT, ON, 1);
+-    cycle.changed(INPUT, OFF, 2);
+-    publish(&mut cycle, 2);
+-    let first = next(&mut followed).await;
+-    cycle.changed(INPUT, ON, 3);
+-    cycle.state_mut().readings[0].value = ON;
+-    publish(&mut cycle, 3);
+-    let told = [first, next(&mut followed).await].map(|told| (told.reading.value, told.period));
+-    assert_eq!(told, [(OFF, 2), (ON, 3)]);
+-}
+-
+ /// How long a command waits for room in the tests of that wait.
+ const QUEUE_WAIT: Duration = Duration::from_millis(100);
+ 
+@@ -276,22 +198,6 @@
+ }
+ 
+ #[tokio::test]
+-async fn a_follower_of_every_change_is_told_a_pulse_that_came_after_it_asked_while_the_pump_was_at_work() {
+-    let (clients, mut cycle, let_go_on) = with_the_pump_at_work(two_outputs).await;
+-
+-    // Meanwhile a second client asks for every change, and the target pulses within period 2.
+-    let mut second = clients.follow(&[OUTPUTS[0]], Duration::ZERO);
+-    cycle.changed(OUTPUTS[0], ON, 2);
+-    cycle.changed(OUTPUTS[0], OFF, 2);
+-    publish(&mut cycle, 2);
+-    let_go_on.send(()).unwrap();
+-
+-    let told: Vec<_> = next_ones(&mut second, 3).await.iter().map(|told| told.reading.value).collect();
+-    // The present reading, then the pulse.
+-    assert_eq!(told, [OFF, ON, OFF]);
+-}
+-
+-#[tokio::test]
+ async fn of_calls_in_the_queue_together_each_is_answered_with_the_outcomes_of_its_own_commands() {
+     let (port, mut cycle) = two_outputs();
+     let clients = start(port, Vec::new(), ClientLimits::default()).unwrap();
+@@ -412,41 +318,3 @@
+     let answer = answer(&clients, &[(AS_IT_IS, ON)]).await;
+     assert_eq!((answer.outcome, answer.rejected_command), (Outcome::Applied, None));
+ }
+-
+-#[tokio::test]
+-async fn a_follow_that_is_dropped_ends() {
+-    let (port, mut cycle) = two_outputs();
+-    let followed_level = AsItIs::default();
+-    let read = followed_level.read.clone();
+-    let clients = start(port, vec![Box::new(followed_level)], ClientLimits::default()).unwrap();
+-    let mut followed = clients.follow(&[AS_IT_IS], Duration::ZERO);
+-    publish(&mut cycle, 1);
+-    next(&mut followed).await;
+-    drop(followed);
+-    let read_before = read.load(Ordering::Relaxed);
+-    // The pump is done with period 2 when it comes to period 3.
+-    for period in [2, 3] {
+-        publish(&mut cycle, period);
+-        pump_is_at(&clients, period);
+-    }
+-    assert_eq!(read.load(Ordering::Relaxed), read_before);
+-}
+-
+-#[tokio::test]
+-async fn targets_followed_together_are_each_told_once_in_the_descriptions_order_also_one_named_twice() {
+-    let (port, mut cycle) = two_outputs();
+-    let clients = start(port, Vec::new(), ClientLimits::default()).unwrap();
+-    let [first, second] = OUTPUTS;
+-    let mut followed = clients.follow(&[second, first, second], Duration::ZERO);
+-    publish(&mut cycle, 1);
+-    // The present reading of each as it was asked for.
+-    let present: Vec<_> = next_ones(&mut followed, 3).await.iter().map(|told| told.target).collect();
+-    assert_eq!(present, [second, first, second]);
+-    for (period, value) in [(2, ON), (3, OFF)] {
+-        cycle.state_mut().readings.fill(Reading { value, fresh_at: Some(period) });
+-        publish(&mut cycle, period);
+-        pump_is_at(&clients, period);
+-    }
+-    let told: Vec<_> = next_ones(&mut followed, 4).await.iter().map(|told| (told.target, told.period)).collect();
+-    assert_eq!(told, [(first, 2), (second, 2), (first, 3), (second, 3)]);
+-}
+diff -ruN -x build -x __pycache__ -x Cargo.lock gaps/crates/ethercat-grpc/src/convert.rs port-clients/crates/ethercat-grpc/src/convert.rs
+--- crates/ethercat-grpc/src/convert.rs	2026-12-31 15:56:58.451300261 +0100
++++ crates/ethercat-grpc/src/convert.rs	2026-12-31 16:00:38.783990615 +0100
+@@ -292,29 +292,62 @@
+         }
+     }
+ 
++    /// The name of a value without what it carries, as the interface spells it: `NotHomed` is
++    /// `NOT_HOMED`.
++    fn spelled(of: &impl std::fmt::Debug) -> String {
++        let mut spelled = String::new();
++        for letter in format!("{of:?}").chars().take_while(|letter| letter.is_alphanumeric()) {
++            if letter.is_uppercase() && !spelled.is_empty() {
++                spelled.push('_');
++            }
++            spelled.extend(letter.to_uppercase());
++        }
++        spelled
++    }
++
+     #[test]
+-    fn every_value_of_the_ports_lists_has_a_counterpart_of_its_own_in_the_interface() {
++    fn every_value_of_the_port_goes_by_its_own_name_in_the_interface() {
+         for of in port::TargetKind::ALL {
+-            assert_ne!(kind(*of), proto::Kind::Unspecified, "{of:?}");
++            assert_eq!(kind(*of).as_str_name(), format!("KIND_{}", spelled(of)));
+         }
+         for of in port::AxisFeature::ALL {
+-            assert_ne!(axis_feature(*of), proto::AxisFeature::Unspecified, "{of:?}");
++            assert_eq!(axis_feature(*of).as_str_name(), format!("AXIS_FEATURE_{}", spelled(of)));
+         }
+         for of in port::Quantity::ALL {
+-            assert_ne!(quantity(*of), proto::Quantity::Unspecified, "{of:?}");
++            assert_eq!(quantity(*of).as_str_name(), format!("QUANTITY_{}", spelled(of)));
+         }
+         for of in port::AxisState::ALL {
+-            assert_ne!(axis_state(*of), proto::AxisState::Unspecified, "{of:?}");
+-        }
+-        for of in port::AxisRefusal::ALL {
+-            assert_ne!(axis_refusal(*of), proto::AxisRefusal::Unspecified, "{of:?}");
++            assert_eq!(axis_state(*of).as_str_name(), format!("AXIS_STATE_{}", spelled(of)));
+         }
+         for of in port::Value::ONE_OF_EACH {
+-            assert!(value(of).is.is_some(), "{of:?}");
++            assert_eq!(spelled(&value(of).is.expect("a value")), spelled(&of));
++        }
++        for of in port::AxisCommand::ONE_OF_EACH {
++            assert_eq!(spelled(&axis_command(of).is.expect("a command")), spelled(&of));
+         }
+-        let unspecified = proto::rejection::Why::Reason(proto::Reason::Unspecified.into());
+-        for of in port::Reason::ONE_OF_EACH {
+-            assert_ne!(rejection(of, None, &machine_with_blocks(&[])).why, Some(unspecified.clone()), "{of:?}");
++        for of in [port::Direction::Shortest, port::Direction::Positive, port::Direction::Negative] {
++            let to = port::AxisCommand::MoveTo { position: 0.0, direction: Some(of) };
++            let Some(proto::axis_command::Is::MoveTo(sent)) = axis_command(to).is else { panic!("another command") };
++            assert_eq!(sent.direction().as_str_name(), format!("DIRECTION_{}", spelled(&of)));
++            assert_eq!(through_the_interface(to), Ok(port::Value::AxisCommand(to)));
++        }
++        let axis = port::AxisRefusal::ALL.iter().map(|refusal| port::Reason::Axis(*refusal));
++        let not_reached = port::NotReached::ONE_OF_EACH.into_iter().map(port::Reason::DevicesNotReached);
++        for reason in port::Reason::ONE_OF_EACH.into_iter().chain(axis).chain(not_reached) {
++            use proto::rejection::Why;
++            let sent = match rejection(reason, None, &machine_with_blocks(&[])).why.expect("a reason") {
++                Why::Reason(sent) => proto::Reason::try_from(sent).unwrap().as_str_name(),
++                Why::Axis(sent) => proto::AxisRefusal::try_from(sent).unwrap().as_str_name(),
++                Why::NotReached(sent) => proto::NotReached::try_from(sent).unwrap().as_str_name(),
++                // Sent with the block's or the device's own words, not by a name.
++                Why::Refused(_) | Why::Device(_) => continue,
++            };
++            let named = match reason {
++                port::Reason::Axis(refusal) => format!("AXIS_REFUSAL_{}", spelled(&refusal)),
++                port::Reason::DevicesNotReached(cause) => format!("NOT_REACHED_{}", spelled(&cause)),
++                other => format!("REASON_{}", spelled(&other)),
++            };
++            assert_eq!(sent, named);
+         }
+     }
+ 

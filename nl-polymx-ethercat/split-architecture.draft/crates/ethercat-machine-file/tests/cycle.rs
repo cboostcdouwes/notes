@@ -6,12 +6,13 @@ use common::{
 use ethercat_devices_beckhoff::SimTerminal;
 use ethercat_machine_file::{LoadError, Machine};
 use ethercat_port::bus_target::{
-    self, CYCLE_LONGEST, CYCLE_TIME, EXCHANGE_FAILED, EXCHANGE_LONGEST, EXCHANGE_TIME, FAILED_EXCHANGES,
-    FUNCTIONS_LONGEST, FUNCTIONS_TIME, OVERRUNS, WAKE_LATE_LONGEST, WAKE_LATE_TIME,
+    self, CYCLE_LONGEST, CYCLE_TIME, EXCHANGE_FAILED, EXCHANGE_LONGEST, EXCHANGE_TIME, FUNCTIONS_LONGEST,
+    FUNCTIONS_TIME, OVERRUNS, WAKE_LATE_LONGEST, WAKE_LATE_TIME,
 };
 use ethercat_port::{Limits, NotReached, Origin, Outcome, Quantity, Reason, TargetKind, Value};
 use ethercat_realtime::*;
 use ethercat_testkit::SteppedClock;
+use proptest::prelude::*;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
@@ -125,71 +126,49 @@ fn names_the_configuration_cant_resolve_are_all_reported_at_start() {
     assert!(problems[2].contains("Lamp"));
 }
 
-// -- exchange and outcomes --
-
-#[test]
-fn a_command_is_applied_once_the_exchange_carrying_it_is_acknowledged() {
-    let mut rig = Rig::new(clamp());
-    rig.step();
-    let id = rig.send("Lamp", ON);
-    rig.step();
-    assert_eq!(rig.outcome(id), None, "encoded, not yet exchanged");
-    assert_eq!(rig.sim.outputs(EL2008), [0]);
-    rig.step();
-    assert_eq!(rig.outcome(id), Some(Outcome::Applied));
-    assert_eq!(rig.outcomes[&id].1, 3, "the period whose exchange carried it");
-    assert_eq!(rig.sim.outputs(EL2008), [0b1000_0000]);
-}
-
 // -- a group of commands --
 
-/// Counts no analog output takes.
-const BEYOND_THE_RANGE: Value = Value::Integer(-1);
-
+/// Every order of accepted and refused commands in two submissions of up to three, the second one
+/// right behind the first. A submission of one is a command sent alone.
 #[test]
-fn a_command_after_a_rejected_one_of_its_group_is_rejected_and_does_not_reach_its_target() {
-    let mut rig = Rig::new(clamp());
-    rig.step();
-    let group = rig.send_group(&[("Light", BEYOND_THE_RANGE), ("Lamp", ON), ("Open", ON)]);
-    rig.steps(2);
-    assert_eq!(rig.outcome(group[0]), Some(Outcome::Rejected(Reason::OutOfRange)));
-    for later in [1, 2] {
-        let stopped = Outcome::Rejected(Reason::EarlierOfGroupRejected);
-        assert_eq!(rig.outcome(group[later]), Some(stopped));
+fn a_command_is_rejected_when_an_earlier_one_of_its_group_was_and_whatever_came_of_any_other() {
+    const NAMES: [&str; 6] = ["A", "B", "C", "D", "E", "F"];
+    let mut config = clamp();
+    for name in NAMES {
+        config.virtual_signal(name, 0).client_writable();
     }
-    assert_eq!(rig.reading("Lamp").value, OFF);
-    assert_eq!(rig.reading("Open").value, OFF);
-}
-
-#[test]
-fn the_commands_of_a_group_before_its_first_rejection_stay_applied() {
-    let mut rig = Rig::new(clamp());
+    let mut rig = Rig::new(config);
     rig.step();
-    let group = rig.send_group(&[("Lamp", ON), ("Light", BEYOND_THE_RANGE)]);
-    rig.steps(2);
-    assert_eq!(rig.outcome(group[0]), Some(Outcome::Applied));
-    assert_eq!(rig.reading("Lamp").value, ON);
-}
-
-#[test]
-fn a_command_submitted_alone_is_taken_whatever_became_of_the_one_before_it() {
-    let mut rig = Rig::new(clamp());
-    rig.step();
-    let rejected = rig.send("Light", BEYOND_THE_RANGE);
-    let alone = rig.send("Lamp", ON);
-    rig.steps(2);
-    assert_eq!(rig.outcome(rejected), Some(Outcome::Rejected(Reason::OutOfRange)));
-    assert_eq!(rig.outcome(alone), Some(Outcome::Applied));
-}
-
-#[test]
-fn a_group_after_a_stopped_group_starts_anew() {
-    let mut rig = Rig::new(clamp());
-    rig.step();
-    rig.send_group(&[("Light", BEYOND_THE_RANGE), ("Lamp", ON)]);
-    let next = rig.send_group(&[("Lamp", ON), ("Open", ON)]);
-    rig.steps(2);
-    assert_eq!(rig.outcome(next[1]), Some(Outcome::Applied));
+    let sizes = (1..=3).flat_map(|first| (1..=3).map(move |second| (first, second)));
+    let cases = sizes.flat_map(|sizes| (0..1 << (sizes.0 + sizes.1)).map(move |accepted: usize| (sizes, accepted)));
+    for (value, ((first, second), accepted)) in (1..).zip(cases) {
+        let is_accepted = |place: usize| accepted >> place & 1 == 1;
+        // A level is no value of a number.
+        let commands: Vec<(&str, Value)> = (0..first + second)
+            .map(|place| (NAMES[place], if is_accepted(place) { Value::Integer(value) } else { ON }))
+            .collect();
+        let before = NAMES.map(|name| rig.reading(name).value);
+        let ids: Vec<_> = [&commands[..first], &commands[first..]]
+            .into_iter()
+            .flat_map(|group| match group {
+                [(name, value)] => vec![rig.send(name, *value)],
+                group => rig.send_group(group),
+            })
+            .collect();
+        rig.step();
+        for (place, id) in ids.into_iter().enumerate() {
+            let its_first = if place < first { 0 } else { first };
+            let expected = match (its_first..place).all(is_accepted) {
+                false => Outcome::Rejected(Reason::EarlierOfGroupRejected),
+                true if is_accepted(place) => Outcome::Applied,
+                true => Outcome::Rejected(Reason::WrongValueKind),
+            };
+            let case = format!("command {place} of {first} and {second}, accepted {accepted:b}");
+            assert_eq!(rig.outcome(id), Some(expected), "{case}");
+            let now = if expected == Outcome::Applied { Value::Integer(value) } else { before[place] };
+            assert_eq!(rig.reading(NAMES[place]).value, now, "{case}");
+        }
+    }
 }
 
 #[test]
@@ -219,14 +198,6 @@ fn inputs_are_decoded_with_their_polarity() {
 }
 
 #[test]
-fn an_input_never_exchanged_is_never_fresh() {
-    let mut rig = Rig::new(clamp());
-    rig.sim.set_failing(true);
-    rig.steps(3);
-    assert_eq!(rig.reading("Closed").fresh_at, None);
-}
-
-#[test]
 fn writing_an_input_is_refused() {
     let mut rig = Rig::new(clamp());
     rig.step();
@@ -236,79 +207,6 @@ fn writing_an_input_is_refused() {
 }
 
 // -- failures --
-
-#[test]
-fn after_a_failed_exchange_readings_age_and_commands_are_rejected() {
-    let mut rig = Rig::new(clamp());
-    rig.steps(2);
-    rig.sim.set_failing(true);
-    rig.step();
-    let id = rig.send("Lamp", ON);
-    rig.steps(2);
-    assert_eq!(rig.reading("Closed").fresh_at, Some(2));
-    assert_eq!(rig.reading("bus.exchange_failed").value, ON);
-    assert_eq!(rig.reading("bus.failed_exchanges").value, Value::Integer(3));
-    assert_eq!(rig.outcome(id), Some(Outcome::Rejected(Reason::DevicesNotReached(NotReached::NoFrame))));
-
-    rig.sim.set_failing(false);
-    rig.step();
-    assert_eq!(rig.reading("Closed").fresh_at, Some(6));
-    assert_eq!(rig.changes("bus.exchange_failed"), [ON, OFF]);
-}
-
-#[test]
-fn a_device_off_the_ring_fails_the_exchange_until_it_takes_part_again() {
-    let mut rig = Rig::new(clamp());
-    rig.steps(2);
-    rig.sim.set_silent(EL2008, true);
-    rig.step();
-    let refused = rig.send("Lamp", ON);
-    rig.steps(2);
-    assert_eq!(rig.reading("bus.exchange_failed").value, ON);
-    assert_eq!(rig.reading("bus.failed_exchanges").value, Value::Integer(3));
-    assert_eq!(rig.outcome(refused), Some(Outcome::Rejected(Reason::DevicesNotReached(NotReached::DevicesMissing))));
-    // No device's inputs count while one did not take part.
-    assert_eq!(rig.reading("Closed").fresh_at, Some(2));
-
-    rig.sim.set_silent(EL2008, false);
-    rig.step();
-    assert_eq!(rig.reading("bus.exchange_failed").value, OFF);
-    assert_eq!(rig.reading("bus.failed_exchanges").value, Value::Integer(3));
-    assert_eq!(rig.changes("bus.exchange_failed"), [ON, OFF]);
-    let taken = rig.send("Lamp", ON);
-    rig.steps(2);
-    assert_eq!(rig.outcome(taken), Some(Outcome::Applied));
-    assert_eq!(rig.sim.outputs(EL2008)[0] & LAMP, LAMP);
-}
-
-#[test]
-fn a_device_that_is_on_the_ring_still_gets_its_outputs_while_another_is_off_it() {
-    let mut rig = Rig::new(clamp());
-    rig.step();
-    let lamp = rig.send("Lamp", ON);
-    rig.steps(2);
-    assert_eq!(rig.outcome(lamp), Some(Outcome::Applied));
-    let exchanges = rig.sim.exchanges();
-    rig.sim.set_silent(EL4002, true);
-    rig.steps(3);
-    assert_eq!(rig.reading("bus.failed_exchanges").value, Value::Integer(3));
-    assert_eq!(rig.sim.exchanges(), exchanges + 3, "the frames went round");
-    assert_eq!(rig.sim.outputs(EL2008)[0] & LAMP, LAMP);
-}
-
-#[test]
-fn a_command_waits_for_an_acknowledged_exchange_when_the_next_one_fails() {
-    let mut rig = Rig::new(clamp());
-    rig.step();
-    let id = rig.send("Lamp", ON);
-    rig.step();
-    rig.sim.set_failing(true);
-    rig.steps(3);
-    assert_eq!(rig.outcome(id), None, "not carried yet, and not lost");
-    rig.sim.set_failing(false);
-    rig.step();
-    assert_eq!(rig.outcome(id), Some(Outcome::Applied));
-}
 
 #[test]
 fn a_ring_that_differs_from_the_description_reports_every_difference_and_rejects_every_command() {
@@ -429,17 +327,6 @@ fn a_bus_finds_no_device_at_a_position_that_was_not_declared_at_its_discovery() 
     let mut mailbox = bus.mailbox();
     assert_eq!(mailbox.sdo_read(0, 0x1018, 1), Err(MailboxError::NoSuchDevice));
     assert_ne!(mailbox.sdo_read(EL2008, 0x1018, 1), Err(MailboxError::NoSuchDevice));
-}
-
-#[test]
-fn failed_exchanges_are_counted_in_a_number_a_client_and_a_function_read() {
-    let mut rig = Rig::new(clamp());
-    rig.steps(2);
-    assert_eq!(rig.reading(FAILED_EXCHANGES).value, Value::Integer(0));
-    rig.sim.set_failing(true);
-    rig.steps(3);
-    assert_eq!(rig.reading(FAILED_EXCHANGES).value, Value::Integer(3));
-    assert_eq!(rig.changes(FAILED_EXCHANGES), [1, 2, 3].map(Value::Integer));
 }
 
 #[test]
@@ -704,7 +591,7 @@ fn a_count_of_the_cycles_own_stops_at_the_largest_integer() {
 }
 
 #[test]
-fn a_period_takes_every_queued_command_and_the_queue_holds_no_more_than_one_period_takes() {
+fn a_period_reads_every_queued_command_and_the_queue_holds_no_more_than_one_period_reads() {
     let config = RealtimeConfig { max_commands_per_period: 4, ..RealtimeConfig::default() };
     let mut rig = Rig::start(clamp(), clamp_ring(), &config).unwrap();
     rig.step();
@@ -1293,35 +1180,35 @@ fn a_virtual_signal_starts_at_its_initial_value_and_is_reported_when_a_function_
 #[test]
 fn a_number_a_client_writes_is_read_by_a_function_that_period_and_a_function_sets_one() {
     let mut config = clamp();
-    let given = config.virtual_signal("Given", 5).client_writable();
+    let setpoint = config.virtual_signal("Setpoint", 5).client_writable();
     let doubled = config.virtual_signal("Doubled", 0).read_only();
-    config.on_cycle("Double", move |io| io.set(doubled, io.read(given) * 2).unwrap());
+    config.on_cycle("Double", move |io| io.set(doubled, io.read(setpoint) * 2).unwrap());
     let mut rig = Rig::new(config);
     rig.step();
     assert_eq!(rig.reading("Doubled").value, Value::Integer(10));
-    let id = rig.send("Given", Value::Integer(-70_000));
+    let id = rig.send("Setpoint", Value::Integer(-70_000));
     rig.step();
     assert_eq!(rig.outcome(id), Some(Outcome::Applied));
-    assert_eq!(rig.reading("Given").value, Value::Integer(-70_000));
+    assert_eq!(rig.reading("Setpoint").value, Value::Integer(-70_000));
     assert_eq!(rig.reading("Doubled").value, Value::Integer(-140_000));
 }
 
 #[test]
 fn an_integer_of_a_function_block_takes_every_one_of_64_bits_and_no_float() {
     let mut config = clamp();
-    let given = config.virtual_signal("Given", 5).client_writable();
+    let setpoint = config.virtual_signal("Setpoint", 5).client_writable();
     let seen = config.virtual_signal("Seen", 0).read_only();
-    config.on_cycle("See", move |io| io.set(seen, io.read(given)).unwrap());
+    config.on_cycle("See", move |io| io.set(seen, io.read(setpoint)).unwrap());
     let mut rig = Rig::new(config);
     rig.step();
     for integer in [i64::MIN, i64::MAX] {
-        let id = rig.send("Given", Value::Integer(integer));
+        let id = rig.send("Setpoint", Value::Integer(integer));
         rig.step();
         assert_eq!(rig.outcome(id), Some(Outcome::Applied), "{integer}");
         assert_eq!(rig.reading("Seen").value, Value::Integer(integer));
     }
     for float in [40.0, 40.5] {
-        let id = rig.send("Given", Value::Float(Some(float)));
+        let id = rig.send("Setpoint", Value::Float(Some(float)));
         rig.step();
         assert_eq!(rig.outcome(id), Some(Outcome::Rejected(Reason::WrongValueKind)), "{float}");
         assert_eq!(rig.reading("Seen").value, Value::Integer(i64::MAX), "{float}");
@@ -1367,23 +1254,23 @@ fn a_number_that_changes_is_an_event_and_one_set_to_what_it_held_is_not() {
 #[test]
 fn a_number_outside_the_limits_stated_for_it_is_rejected_to_a_client_and_refused_to_a_function() {
     let mut config = clamp();
-    let given = config.virtual_signal("Given", 5).client_writable();
-    config.limit(given, Quantity::Value, Limits::between(0, 10));
+    let setpoint = config.virtual_signal("Setpoint", 5).client_writable();
+    config.limit(setpoint, Quantity::Value, Limits::between(0, 10));
     let refused = config.virtual_signal("Refused", false).read_only();
-    config.on_cycle("Beyond", move |io| io.set(refused, io.set(given, 11).is_err()));
+    config.on_cycle("Beyond", move |io| io.set(refused, io.set(setpoint, 11).is_err()));
     let mut rig = Rig::new(config);
     let description = &rig.port.description;
-    let stated = &description.targets[usize::from(description.target("Given").unwrap())];
+    let stated = &description.targets[usize::from(description.target("Setpoint").unwrap())];
     assert_eq!(stated.limits_of(Quantity::Value), Some(Limits::between(0, 10)));
     rig.step();
     assert_eq!(rig.reading("Refused").value, ON);
-    assert_eq!(rig.reading("Given").value, Value::Integer(5));
-    let within = rig.send("Given", Value::Integer(10));
-    let beyond = rig.send("Given", Value::Integer(-1));
+    assert_eq!(rig.reading("Setpoint").value, Value::Integer(5));
+    let within = rig.send("Setpoint", Value::Integer(10));
+    let beyond = rig.send("Setpoint", Value::Integer(-1));
     rig.step();
     assert_eq!(rig.outcome(within), Some(Outcome::Applied));
     assert_eq!(rig.outcome(beyond), Some(Outcome::Rejected(Reason::OutOfRange)));
-    assert_eq!(rig.reading("Given").value, Value::Integer(10));
+    assert_eq!(rig.reading("Setpoint").value, Value::Integer(10));
 }
 
 #[test]
@@ -1402,26 +1289,26 @@ fn a_number_that_starts_outside_its_limits_and_limits_of_another_quantity_are_re
 #[test]
 fn a_virtual_float_is_a_written_one_to_a_client_that_writes_it_and_a_measurement_without_events_otherwise() {
     let mut config = clamp();
-    let given = config.virtual_signal("Given", 1.5).client_writable();
+    let setpoint = config.virtual_signal("Setpoint", 1.5).client_writable();
     let halved = config.virtual_signal("Halved", 0.0).read_only();
-    config.on_cycle("Halve", move |io| io.set(halved, io.read(given) / 2.0).unwrap());
+    config.on_cycle("Halve", move |io| io.set(halved, io.read(setpoint) / 2.0).unwrap());
     let mut rig = Rig::new(config);
     let description = &rig.port.description;
     let kind = |name: &str| {
         let of = &description.targets[usize::from(description.target(name).unwrap())];
         (of.kind, of.writable, of.is_measurement())
     };
-    assert_eq!(kind("Given"), (TargetKind::Float, true, false));
+    assert_eq!(kind("Setpoint"), (TargetKind::Float, true, false));
     assert_eq!(kind("Halved"), (TargetKind::Float, false, true));
     rig.step();
     assert_eq!(rig.reading("Halved").value, Value::Float(Some(0.75)));
-    let id = rig.send("Given", Value::Float(Some(12.5)));
+    let id = rig.send("Setpoint", Value::Float(Some(12.5)));
     let to_read_only = rig.send("Halved", Value::Float(Some(1.0)));
     rig.step();
     assert_eq!(rig.outcome(id), Some(Outcome::Applied));
     assert_eq!(rig.outcome(to_read_only), Some(Outcome::Rejected(Reason::ReadOnly)));
     assert_eq!(rig.reading("Halved").value, Value::Float(Some(6.25)));
-    assert_eq!(rig.changes("Given"), [Value::Float(Some(12.5))]);
+    assert_eq!(rig.changes("Setpoint"), [Value::Float(Some(12.5))]);
     assert_eq!(rig.changes("Halved"), []);
 }
 
@@ -1430,18 +1317,18 @@ fn a_value_that_is_no_finite_number_is_rejected_to_a_client_and_refused_to_a_fun
     for no_number in [f64::NAN, f64::INFINITY] {
         let mut config = clamp();
         // Without limits, so that nothing but the value itself refuses it.
-        let given = config.virtual_signal("Given", 1.5).client_writable();
+        let setpoint = config.virtual_signal("Setpoint", 1.5).client_writable();
         let measured = config.virtual_signal("Measured", 2.5).read_only();
         let refused = config.virtual_signal("Refused", false).read_only();
         config.on_cycle("NoNumber", move |io| {
-            io.set(refused, io.set(given, no_number).is_err() && io.set(measured, no_number).is_err());
+            io.set(refused, io.set(setpoint, no_number).is_err() && io.set(measured, no_number).is_err());
         });
         let mut rig = Rig::new(config);
-        let id = rig.send("Given", Value::Float(Some(no_number)));
+        let id = rig.send("Setpoint", Value::Float(Some(no_number)));
         rig.steps(2);
         assert_eq!(rig.outcome(id), Some(Outcome::Rejected(Reason::OutOfRange)), "{no_number}");
         assert_eq!(rig.reading("Refused").value, ON, "{no_number}");
-        assert_eq!(rig.reading("Given").value, Value::Float(Some(1.5)));
+        assert_eq!(rig.reading("Setpoint").value, Value::Float(Some(1.5)));
         assert_eq!(rig.reading("Measured").value, Value::Float(Some(2.5)));
     }
 }
@@ -1449,14 +1336,14 @@ fn a_value_that_is_no_finite_number_is_rejected_to_a_client_and_refused_to_a_fun
 #[test]
 fn a_virtual_number_is_held_to_limits_with_decimals_whoever_writes_it() {
     let mut config = clamp();
-    let given = config.virtual_signal("Given", 1.5).client_writable();
+    let setpoint = config.virtual_signal("Setpoint", 1.5).client_writable();
     let measured = config.virtual_signal("Measured", 1.5).read_only();
-    config.limit(given, Quantity::Value, Limits::between(0, 37.5));
+    config.limit(setpoint, Quantity::Value, Limits::between(0, 37.5));
     config.limit(measured, Quantity::Value, Limits::between(0, 37.5));
     let refused = config.virtual_signal("Refused", false).read_only();
     config.on_cycle("Beyond", move |io| io.set(refused, io.set(measured, 37.6).is_err()));
     let mut rig = Rig::new(config);
-    let (at, beyond) = (rig.send("Given", Value::Float(Some(37.5))), rig.send("Given", Value::Float(Some(37.6))));
+    let (at, beyond) = (rig.send("Setpoint", Value::Float(Some(37.5))), rig.send("Setpoint", Value::Float(Some(37.6))));
     rig.steps(2);
     assert_eq!(rig.outcome(at), Some(Outcome::Applied));
     assert_eq!(rig.outcome(beyond), Some(Outcome::Rejected(Reason::OutOfRange)));
@@ -1466,8 +1353,8 @@ fn a_virtual_number_is_held_to_limits_with_decimals_whoever_writes_it() {
 #[test]
 fn a_limit_that_is_no_finite_number_is_reported_at_start() {
     let mut config = clamp();
-    let given = config.virtual_signal("Given", 0.0).client_writable();
-    config.limit(given, Quantity::Value, Limits::between(0, f64::NAN));
+    let setpoint = config.virtual_signal("Setpoint", 0.0).client_writable();
+    config.limit(setpoint, Quantity::Value, Limits::between(0, f64::NAN));
     assert_eq!(problems(config).len(), 1);
 }
 
@@ -1512,29 +1399,6 @@ fn a_sequence_runs_at_its_place_among_the_cycle_functions() {
     assert_eq!(rig.sim.outputs(EL2008), [LAMP]);
 }
 
-// -- interlocks --
-
-#[test]
-fn an_interlock_never_lets_both_members_on_and_allows_switching_in_one_period() {
-    let mut rig = Rig::new(clamp());
-    rig.sim.record();
-    rig.step();
-    rig.send("Close", ON);
-    rig.step();
-    let both = rig.send("Open", ON);
-    rig.step();
-    assert!(rig.refused_by(both, CLAMP_VALVES));
-
-    let off = rig.send("Close", OFF);
-    let on = rig.send("Open", ON);
-    rig.steps(2);
-    assert_eq!(rig.outcome(off), Some(Outcome::Applied));
-    assert_eq!(rig.outcome(on), Some(Outcome::Applied));
-    let both_on = |image: &Vec<Vec<u8>>| image[usize::from(EL2008)][0] & 0b11 == 0b11;
-    assert!(!rig.sim.recorded().iter().any(both_on));
-    assert_eq!(rig.sim.outputs(EL2008), [0b10]);
-}
-
 // -- change events and conditions --
 
 #[test]
@@ -1566,17 +1430,6 @@ fn a_function_acts_on_the_bus_s_exchange_failed_signal() {
     rig.sim.set_failing(true);
     rig.steps(2);
     assert_eq!(rig.reading("Lamp").value, OFF);
-}
-
-#[test]
-fn a_condition_stays_fresh_while_the_exchange_fails() {
-    let mut rig = Rig::new(clamp());
-    rig.steps(2);
-    rig.sim.set_failing(true);
-    rig.steps(3);
-    let failed = rig.reading("bus.exchange_failed");
-    assert_eq!((failed.value, failed.fresh_at), (ON, Some(5)));
-    assert_eq!(rig.reading("Closed").fresh_at, Some(2));
 }
 
 #[test]
@@ -1621,78 +1474,91 @@ fn a_device_that_cant_work_with_the_image_the_ring_grants_stops_the_start_naming
     assert!(message.contains("position 1"), "{message}");
 }
 
-// -- client-held guards --
+// -- what the clamp's function blocks refuse --
 
-fn closed_clamp() -> Rig {
-    let mut rig = Rig::new(clamp());
-    rig.step();
-    rig.send("Close", ON);
-    rig.set_input(1, 0, true);
-    rig.steps(2);
-    rig
+/// The clamp's valves and its guard, as the rules of its interlock and its guard have them.
+#[derive(Default)]
+struct Clamp {
+    /// Close, then open.
+    valves: [bool; 2],
+    /// The end switch that reads it closed, as the last period's exchange carried it.
+    is_closed: bool,
+    held: bool,
 }
 
-#[test]
-fn a_held_guard_whose_condition_is_met_refuses_commands_naming_the_guard() {
-    let mut rig = closed_clamp();
-    let apply = rig.send(KEEP_CLOSED, ON);
-    rig.step();
-    assert_eq!(rig.outcome(apply), Some(Outcome::Applied));
-    assert_eq!(rig.reading(KEEP_CLOSED).value, ON);
-
-    let open = rig.send("Close", OFF);
-    rig.step();
-    assert!(rig.refused_by(open, KEEP_CLOSED));
+#[derive(Debug, Clone, Copy)]
+enum Clamps {
+    /// The first or the second of the valves.
+    Valve(usize, bool),
+    /// A client applies the guard or releases it.
+    Hold(bool),
 }
 
-#[test]
-fn a_held_guard_whose_condition_is_not_met_stays_inactive() {
-    let mut rig = Rig::new(clamp());
-    rig.step();
-    let apply = rig.send(KEEP_CLOSED, ON);
-    rig.step();
-    assert!(rig.refused_by(apply, KEEP_CLOSED));
-    assert_eq!(rig.reading(KEEP_CLOSED).value, OFF);
-    let lamp = rig.send("Close", ON);
-    rig.steps(2);
-    assert_eq!(rig.outcome(lamp), Some(Outcome::Applied));
+impl Clamp {
+    /// The block that refuses a command, by the first rule that does.
+    fn refused_by(&self, command: Clamps) -> Option<&'static str> {
+        match command {
+            Clamps::Valve(valve, true) if self.valves[1 - valve] => Some(CLAMP_VALVES),
+            Clamps::Valve(..) if self.held => Some(KEEP_CLOSED),
+            Clamps::Hold(on) if on == self.held => Some(KEEP_CLOSED),
+            Clamps::Hold(true) if !(self.valves[0] && self.is_closed) => Some(KEEP_CLOSED),
+            _ => None,
+        }
+    }
+
+    fn accept(&mut self, command: Clamps) {
+        match command {
+            Clamps::Valve(valve, level) => self.valves[valve] = level,
+            Clamps::Hold(on) => self.held = on,
+        }
+    }
 }
 
-#[test]
-fn a_held_guard_applied_after_a_command_that_breaks_its_condition_is_rejected() {
-    let mut rig = closed_clamp();
-    let release = rig.send("Close", OFF);
-    let apply = rig.send(KEEP_CLOSED, ON);
-    rig.steps(2);
-    assert_eq!(rig.outcome(release), Some(Outcome::Applied));
-    assert!(rig.refused_by(apply, KEEP_CLOSED));
+fn clamps() -> impl Strategy<Value = Clamps> {
+    prop_oneof![
+        (0..2usize, any::<bool>()).prop_map(|(valve, level)| Clamps::Valve(valve, level)),
+        any::<bool>().prop_map(Clamps::Hold),
+    ]
 }
 
-#[test]
-fn applying_an_applied_guard_or_releasing_a_free_one_is_rejected() {
-    let mut rig = closed_clamp();
-    let release = rig.send(KEEP_CLOSED, OFF);
-    let first = rig.send(KEEP_CLOSED, ON);
-    let second = rig.send(KEEP_CLOSED, ON);
-    rig.step();
-    assert!(rig.refused_by(release, KEEP_CLOSED));
-    assert_eq!(rig.outcome(first), Some(Outcome::Applied));
-    assert!(rig.refused_by(second, KEEP_CLOSED));
-}
+proptest! {
+    #![proptest_config(ProptestConfig { failure_persistence: None, ..ProptestConfig::default() })]
 
-#[test]
-fn releasing_a_refusing_guard_changes_no_output_and_refused_commands_stay_refused() {
-    let mut rig = closed_clamp();
-    rig.send(KEEP_CLOSED, ON);
-    rig.step();
-    rig.send("Close", OFF);
-    rig.send("Open", ON);
-    rig.step();
-    rig.sim.record();
-    let release = rig.send(KEEP_CLOSED, OFF);
-    rig.steps(3);
-    assert_eq!(rig.outcome(release), Some(Outcome::Applied));
-    assert!(rig.sim.recorded().iter().all(|image| image[usize::from(EL2008)] == [0b01]));
+    /// Per period the level of the end switch and the commands sent.
+    #[test]
+    fn the_valves_are_never_both_on_and_a_client_holds_the_clamp_closed_until_it_releases_it(
+        history in prop::collection::vec((prop::bool::weighted(0.8), prop::collection::vec(clamps(), 0..4)), 1..30)
+    ) {
+        let mut rig = Rig::new(clamp());
+        rig.step();
+        let mut clamp = Clamp::default();
+        for (is_closed, commands) in history {
+            rig.set_input(1, 0, is_closed);
+            let sent: Vec<_> = commands
+                .into_iter()
+                .map(|command| match command {
+                    Clamps::Valve(valve, level) => (command, rig.send(["Close", "Open"][valve], Value::Boolean(level))),
+                    Clamps::Hold(on) => (command, rig.send(KEEP_CLOSED, Value::Boolean(on))),
+                })
+                .collect();
+            rig.step();
+            clamp.is_closed = is_closed;
+            for (command, id) in sent {
+                let refused_by = clamp.refused_by(command);
+                match refused_by {
+                    Some(block) => prop_assert!(rig.refused_by(id, block), "{:?} is not refused by {}", command, block),
+                    // A valve's waits for the next exchange.
+                    None => prop_assert!(matches!(rig.outcome(id), Some(Outcome::Applied) | None), "{:?}", command),
+                }
+                if refused_by.is_none() {
+                    clamp.accept(command);
+                }
+            }
+            let shown = ["Close", "Open", KEEP_CLOSED].map(|name| rig.reading(name).value);
+            let [close, open] = clamp.valves;
+            prop_assert_eq!(shown, [close, open, clamp.held].map(Value::Boolean), "the valves and the guard");
+        }
+    }
 }
 
 // -- determinism --

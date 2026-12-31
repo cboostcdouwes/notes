@@ -1,8 +1,8 @@
 //! The line in the log for the commands of each call, whatever interface the call came through:
-//! what was given to which targets, and what came of it. Who gave them is told by the `tracing`
-//! span they are given in, which the interface opens.
+//! what was sent to which targets, and what came of it. Who sent them is told by the `tracing`
+//! span they are sent in, which the interface opens.
 
-use crate::client::{Answer, NotGiven};
+use crate::client::{Answer, NotQueued};
 use crate::explanation::rejecting_block;
 use crate::log_allowance::{HeldBack, LogAllowances};
 use crate::pump::Shared;
@@ -18,7 +18,7 @@ pub(crate) struct AlikeCalls {
     rejected: bool,
 }
 
-/// Whether such a command is given over and over: a write of a virtual signal, as a heartbeat
+/// Whether such a command is sent over and over: a write of a virtual signal, as a heartbeat
 /// is, or a speed or a torque for an axis to follow.
 fn in_a_stream(target: &TargetInfo, value: Value) -> bool {
     let followed = matches!(value, Value::AxisCommand(AxisCommand::Speed { .. } | AxisCommand::Torque { .. }));
@@ -42,8 +42,8 @@ fn told(value: Value) -> String {
 pub(crate) struct CommandsLine {
     machine: Arc<Description>,
     allowances: Arc<LogAllowances<AlikeCalls>>,
-    /// The span the commands were given in. Their answer may be awaited outside it.
-    given_in: Span,
+    /// The span the commands were sent in. Their answer may be awaited outside it.
+    sent_in: Span,
     commands: Vec<(TargetId, Value)>,
     /// Of a rejected call: why, by the port's names, which do not change as a sentence does, the
     /// function block that rejected it, and the place of the command it was rejected for.
@@ -59,7 +59,7 @@ impl CommandsLine {
         CommandsLine {
             machine: shared.description.clone(),
             allowances: shared.log_allowances.clone(),
-            given_in: Span::current(),
+            sent_in: Span::current(),
             commands: commands.to_vec(),
             reason: None,
             function_block: None,
@@ -74,9 +74,9 @@ impl CommandsLine {
         self.rejected_command = command;
     }
 
-    pub fn not_given(mut self, why: NotGiven) {
+    pub fn not_queued(mut self, why: NotQueued) {
         match why {
-            NotGiven::Rejected { reason, command } => self.rejected(reason, Some(command)),
+            NotQueued::Rejected { reason, command } => self.rejected(reason, Some(command)),
             other => self.reason = Some(format!("{other:?}")),
         }
     }
@@ -141,7 +141,7 @@ impl Drop for CommandsLine {
         macro_rules! write_at {
             ($level:ident) => {
                 tracing::$level!(
-                    parent: &self.given_in,
+                    parent: &self.sent_in,
                     target = self.of_each(|target, _| self.name(target)),
                     value = %self.of_each(|_, value| told(value)),
                     position = has_a_device.then(|| tracing::field::display(self.of_each(|target, _| {

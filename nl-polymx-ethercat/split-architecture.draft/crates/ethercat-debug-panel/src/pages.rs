@@ -2,7 +2,7 @@
 //! has this program toggle in place of a client the machine expects (a heartbeat, for one).
 //! Both end when the page leaves; the levels also when the page stops saying that it is there.
 
-use crate::json::{Given, GivenCommand};
+use crate::json::{RequestedCommand, RequestedValue};
 use crate::machine::Machine;
 use ethercat_grpc::proto::value;
 use std::collections::HashMap;
@@ -176,8 +176,8 @@ async fn toggle(
             return;
         }
         level = !level;
-        let given = GivenCommand { target: target.clone(), value: Given::Boolean(level) };
-        let answered = machine.command(vec![given.message()]).await.ok();
+        let requested = RequestedCommand { target: target.clone(), value: RequestedValue::Boolean(level) };
+        let answered = machine.command(vec![requested.message()]).await.ok();
         let applied = answered.is_some_and(|outcome| outcome.rejection.is_none());
         if last_applied != Some(applied) {
             last_applied = Some(applied);

@@ -116,7 +116,7 @@ fn moves(command: AxisCommand) -> bool {
 ///   left its switch.
 /// - Every refusal names the bypass that lifts it, and the last also the signal it is for.
 /// - In every period an axis that moves while `confirms_clear` is not on, or `lowers` is, is
-///   stopped, whoever made it move. Add the block after every block that gives the axis a move,
+///   stopped, whoever made it move. Add the block after every block that sends the axis a move,
 ///   so that its stop is the last word of the period.
 ///
 /// The block never switches `lowers`.
@@ -210,22 +210,22 @@ struct MoveProfileSignals {
 
 /// A move of an axis that changes its speed at positions on its way, without stopping: when
 /// the axis passes a change's position, the block writes the change's speed to the axis's
-/// speed setting and gives the axis the same move again, which replaces the move under way. A
+/// speed setting and sends the axis the same move again, which replaces the move under way. A
 /// change starts the ramp to its speed; the speed is reached later. When the move ends the
-/// setting holds again what it held when the move was given.
+/// setting holds again what it held when the move was sent.
 ///
 /// It goes by the order of a travel and works on no rotary axis; the start does not check this.
 ///
 /// What a client writes and reads, each a virtual signal, in the axis's unit:
 /// - `name.at_1`, `name.speed_1`, `name.at_2`, `name.speed_2`: the changes, in the order the
 ///   axis passes them, held to the axis's travel and to the limits of its speed. They keep
-///   their values from move to move, and start at 0: a client gives them, the machine does
+///   their values from move to move, and start at 0: a client sends them, the machine does
 ///   not. A change whose speed is still 0 fits no move.
 /// - `name.count`: how many of them the next move has. A client writes it in one group with
 ///   that move: the changes, then the count, then the move. The block sets it back to 0 when
 ///   the move ends, however it ends, so the changes are for that one move.
 /// - `name.failed`, read-only: a change could not be made: the axis passed two of them within
-///   one period, passed one before the drive had taken the move before it, or reached its
+///   one period, passed one before the drive acted on the move before it, or reached its
 ///   target with changes left. The block stopped the axis, and refuses every command that
 ///   would move it until it is homed again.
 ///
@@ -233,7 +233,7 @@ struct MoveProfileSignals {
 /// and where the move ends, in travel order, or one of whose changes was written in vain; a
 /// move, and a write to the changes, their count or the axis's speed setting, while a move
 /// with changes is under way; a write to the count while the axis moves. These are checks
-/// of a client's commands: a move a function block gives the axis passes none of them. While
+/// of a client's commands: a move a function block sends the axis passes none of them. While
 /// the axis cannot be read, because the exchange failed, it counts as moving.
 ///
 /// A move with changes can be held: the changes still ahead are made after the resume, and
@@ -260,7 +260,7 @@ pub fn move_profile(config: &mut Config, name: &str, axis: &str) {
         speed,
         failed: config.virtual_signal(&format!("{name}.failed"), false).read_only(),
     };
-    // What a client last wrote to each change, until the move they are for is given.
+    // What a client last wrote to each change, until the move they are for is sent.
     let mut written = [[None; 2]; MOVE_PROFILE_CHANGES];
     config.on_command(name, move |io, command| signals.on_command(io, command.target, command.value, &mut written));
     config.sequence(name, async move |io| {
@@ -290,7 +290,7 @@ pub fn move_profile(config: &mut Config, name: &str, axis: &str) {
 }
 
 impl MoveProfileSignals {
-    /// How many changes the move under way, or the one about to be given, has.
+    /// How many changes the move under way, or the one about to be sent, has.
     fn armed(&self, io: &Io) -> usize {
         usize::try_from(io.read(self.count)).unwrap_or(0).min(MOVE_PROFILE_CHANGES)
     }
@@ -336,7 +336,7 @@ impl MoveProfileSignals {
         io.read(self.moved).filter(|axis| axis.state == AxisState::Moving || axis.held)
     }
 
-    /// Makes the armed changes of the move that was just given, and returns when that move is
+    /// Makes the armed changes of the move that was just sent, and returns when that move is
     /// over, or with an error once a change could not be made. Without a move there is nothing
     /// to do: no move followed the count in its period.
     async fn make_changes(&self, io: &SequenceIo) -> Result<(), ()> {
@@ -345,7 +345,7 @@ impl MoveProfileSignals {
         };
         let increasing = end > io.read(self.at[0]);
         let mut made = 0;
-        // The move was resumed, and the drive has yet to take it.
+        // The move was resumed, and the drive has yet to act on it.
         let mut resuming = false;
         while let Some(axis) = self.on_its_way(io).await
             && axis.target == Some(end)
@@ -369,7 +369,7 @@ impl MoveProfileSignals {
                 match io.set(self.moved, same_move) {
                     Ok(()) => (made, resuming) = (made + due, false),
                     Err(Reason::Axis(AxisRefusal::Busy)) if resuming => {}
-                    // Also where the drive has not yet taken the move before.
+                    // Also where the drive does not yet act on the move before.
                     Err(_) => return Err(()),
                 }
             }
@@ -397,8 +397,8 @@ impl MoveProfileSignals {
                     if armed > 0 && moving {
                         return Err(under_way);
                     }
-                    if let Value::Float(Some(given)) = value {
-                        *written = Some(given);
+                    if let Value::Float(Some(sent)) = value {
+                        *written = Some(sent);
                     }
                     return Ok(());
                 }
@@ -407,7 +407,7 @@ impl MoveProfileSignals {
         if target == self.count.id() {
             return match moving {
                 true if armed > 0 => Err(under_way),
-                true => Err(Refusal("speed changes are given with their move, not during one")),
+                true => Err(Refusal("speed changes are sent with their move, not during one")),
                 false => Ok(()),
             };
         }
@@ -435,13 +435,13 @@ impl MoveProfileSignals {
             return Err(under_way);
         };
         // A change a client wrote and the cycle rejected still holds its old value.
-        let taken = self.at.iter().zip(&self.speed).zip(written.iter()).take(armed);
-        let taken = taken.flat_map(|((at, speed), written)| [at, speed].into_iter().zip(written));
-        let all_taken =
-            taken.into_iter().all(|(signal, written)| written.is_none_or(|written| io.read(*signal) == written));
+        let changes = self.at.iter().zip(&self.speed).zip(written.iter()).take(armed);
+        let changes = changes.flat_map(|((at, speed), written)| [at, speed].into_iter().zip(written));
+        let all_accepted =
+            changes.into_iter().all(|(signal, written)| written.is_none_or(|written| io.read(*signal) == written));
         *written = Default::default();
         let refused = match end {
-            _ if !all_taken => Some("a speed change was not taken"),
+            _ if !all_accepted => Some("a speed change was not accepted"),
             Some(end) if self.fit(io, axis.position, end) => None,
             _ => Some("speed changes not on the way"),
         };
@@ -456,18 +456,6 @@ impl MoveProfileSignals {
     }
 }
 
-/// What an output is set to while the clients of a [`fallback`] block are quiet. A value is for an
-/// output of its own kind.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub enum FallbackTo {
-    /// It keeps what it has. A client's command to it is still refused while the clients are
-    /// quiet.
-    Hold,
-    Boolean(bool),
-    Integer(i64),
-    Float(f64),
-}
-
 /// What happens to outputs and axes when the clients that command them go quiet.
 ///
 /// The block makes two levels, named after it:
@@ -475,17 +463,20 @@ pub enum FallbackTo {
 /// - `name.alive`, read-only: true until the heartbeat kept one level for `quiet`. `quiet` is
 ///   counted in periods, at least two.
 ///
-/// While the clients are quiet, in every period each of `outputs` is set to its fallback, and a
-/// client's command to one of `outputs` or `axes` is refused with this block's name. In the
-/// period they go quiet each of `axes` is stopped, once; an axis that is not listed finishes
-/// what it does. When the heartbeat toggles again commands are taken again, from the command
+/// While the clients are quiet, in every period each output of `set` is set to its value there,
+/// and a client's command to a target of `set`, `hold` or `stop` is refused with this block's
+/// name: an output of `hold` keeps what it has. In the period they go quiet each axis of `stop`
+/// is stopped, once; an axis that is not listed finishes what it does. When the heartbeat toggles again commands are accepted again, from the command
 /// after the toggle in the same group on; the outputs stay where they are until a client
 /// commands them.
 ///
 /// It has the last word over the blocks added before it, and none over a block added after it:
-/// add it last. The start does not check the fallbacks: an output whose fallback is outside its
-/// limits keeps what it has.
-pub fn fallback(config: &mut Config, name: &str, quiet: Duration, outputs: &[(&str, FallbackTo)], axes: &[&str]) {
+/// add it last.
+///
+/// A value of `set` is of its output's own kind; a float output takes an integer too. The start
+/// does not check it against the output's limits: an output whose value is outside them keeps
+/// what it has.
+pub fn fallback(config: &mut Config, name: &str, quiet: Duration, set: &[(&str, Value)], hold: &[&str], stop: &[&str]) {
     let quiet_periods = quiet.as_nanos().div_ceil(config.period().as_nanos().max(1));
     let quiet_periods = u32::try_from(quiet_periods).unwrap_or(u32::MAX).max(2);
 
@@ -496,45 +487,57 @@ pub fn fallback(config: &mut Config, name: &str, quiet: Duration, outputs: &[(&s
     }
     let mut held = Vec::new();
     let mut supervised = Vec::new();
-    for (output, to) in outputs {
-        let declared = config.targets().find(|target| target.name == *output);
+    let to_set = set.iter().map(|(output, to)| (*output, Some(*to)));
+    for (output, to) in to_set.chain(hold.iter().map(|output| (*output, None))) {
+        let declared = config.targets().find(|target| target.name == output);
         let declared = declared.map(|target| (target.kind, target.writable));
         // Of an output that is missing this is the problem the start reports.
         let target = config.target(output);
-        match (declared, *to) {
+        if supervised.contains(&target) {
+            config.problem(format_args!("{name}: {output} is both set and held, or held twice"));
+            continue;
+        }
+        match (declared, to) {
             (None, _) => continue,
             (Some((_, false)), _) => {
                 config.problem(format_args!("{name}: {output} is read-only and has no fallback"));
                 continue;
             }
-            (Some((TargetKind::Boolean | TargetKind::Integer | TargetKind::Float, _)), FallbackTo::Hold) => {}
-            (Some((TargetKind::Boolean, _)), FallbackTo::Boolean(level)) => {
+            (Some((TargetKind::Boolean | TargetKind::Integer | TargetKind::Float, _)), None) => {}
+            (Some((TargetKind::Boolean, _)), Some(Value::Boolean(level))) => {
                 held.push(Held::Level(config.output(output), level));
             }
-            (Some((TargetKind::Integer, _)), FallbackTo::Integer(number)) => {
+            (Some((TargetKind::Integer, _)), Some(Value::Integer(number))) => {
                 held.push(Held::Integer(config.integer_output(output), number));
             }
-            (Some((TargetKind::Float, _)), FallbackTo::Float(number)) => {
+            (Some((TargetKind::Float, _)), Some(Value::Integer(number))) => {
+                held.push(Held::Float(config.float_output(output), number as f64));
+            }
+            (Some((TargetKind::Float, _)), Some(Value::Float(Some(number)))) => {
                 held.push(Held::Float(config.float_output(output), number));
             }
-            (Some((kind, _)), _) => {
+            (Some((kind, _)), Some(to)) => {
                 config.problem(format_args!(
-                    "{name}: {output} is of the kind {} and cannot fall back to {to:?}",
+                    "{name}: {output} is of the kind {} and cannot be set to {to:?}",
                     kind.name()
                 ));
+                continue;
+            }
+            (Some((kind, _)), None) => {
+                config.problem(format_args!("{name}: {output} is of the kind {} and is no output", kind.name()));
                 continue;
             }
         }
         supervised.push(target);
     }
-    let axes: Vec<Axis> = axes.iter().map(|axis| config.axis(axis)).collect();
+    let axes: Vec<Axis> = stop.iter().map(|axis| config.axis(axis)).collect();
     supervised.extend(axes.iter().map(|axis| axis.id()));
 
     let heartbeat = config.virtual_signal(&format!("{name}.heartbeat"), false).client_writable();
     let alive = config.virtual_signal(&format!("{name}.alive"), true).read_only();
 
     config.on_command(name, move |io, command| {
-        // A toggle revives at once, so that a command after it in the same group is taken.
+        // A toggle revives at once, so that a command after it in the same group is accepted.
         if command.target == heartbeat.id() {
             if command.value != Value::Boolean(io.read(heartbeat)) {
                 io.set(alive, true);

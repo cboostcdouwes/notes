@@ -123,8 +123,8 @@ impl Bench {
         self.get("/api/description").await.1
     }
 
-    /// What came of one command given through the panel.
-    async fn given(&self, target: &str, value: Value) -> Value {
+    /// What came of one command sent through the panel.
+    async fn outcome_of(&self, target: &str, value: Value) -> Value {
         self.post("/api/commands", json!({ "commands": [{ "target": target, "value": value }] })).await.1
     }
 
@@ -235,7 +235,7 @@ async fn each_device_is_described_at_its_place_in_the_ring_with_the_targets_it_c
 #[tokio::test]
 async fn a_command_the_machine_applies_is_answered_applied_in_a_period() {
     let bench = Bench::lamps(PanelOptions::default());
-    let outcome = bench.given(LONE, json!({ "boolean": true })).await;
+    let outcome = bench.outcome_of(LONE, json!({ "boolean": true })).await;
     assert_eq!(outcome["outcome"], "applied");
     assert!(outcome["period"].is_u64(), "{outcome}");
     bench.end().await;
@@ -246,8 +246,8 @@ async fn a_command_a_function_block_refuses_is_answered_rejected_with_the_blocks
     let bench = Bench::lamps(PanelOptions::default());
     // The block is named from the description the panel last gave.
     bench.description().await;
-    assert_eq!(bench.given(LEFT, json!({ "boolean": true })).await["outcome"], "applied");
-    let outcome = bench.given(RIGHT, json!({ "boolean": true })).await;
+    assert_eq!(bench.outcome_of(LEFT, json!({ "boolean": true })).await["outcome"], "applied");
+    let outcome = bench.outcome_of(RIGHT, json!({ "boolean": true })).await;
     assert_eq!(outcome["outcome"], "rejected");
     assert_eq!(outcome["by"], "function_block");
     assert_eq!(outcome["function_block"], ONE_OF_TWO);
@@ -258,7 +258,7 @@ async fn a_command_a_function_block_refuses_is_answered_rejected_with_the_blocks
 #[tokio::test]
 async fn a_command_an_axis_refuses_is_answered_with_the_interfaces_name_for_why() {
     let bench = Bench::lights(ServiceOptions::default());
-    let outcome = bench.given(LIGHT, json!({ "axis_command": { "move_to": { "position": 1000 } } })).await;
+    let outcome = bench.outcome_of(LIGHT, json!({ "axis_command": { "move_to": { "position": 1000 } } })).await;
     assert_eq!(outcome["outcome"], "rejected");
     assert_eq!(outcome["by"], "axis");
     assert_eq!(outcome["reason"], "not_enabled");
@@ -268,7 +268,7 @@ async fn a_command_an_axis_refuses_is_answered_with_the_interfaces_name_for_why(
 #[tokio::test]
 async fn a_command_to_a_target_the_machine_lacks_is_answered_as_failed_with_the_calls_code() {
     let bench = Bench::lamps(PanelOptions::default());
-    let outcome = bench.given("Nowhere", json!({ "boolean": true })).await;
+    let outcome = bench.outcome_of("Nowhere", json!({ "boolean": true })).await;
     assert_eq!(outcome["outcome"], "failed");
     assert_eq!(outcome["code"], "not_found");
     bench.end().await;
@@ -295,7 +295,7 @@ async fn a_pages_stream_opens_with_the_machines_boot_id_and_tells_a_change() {
     assert_eq!(first, "page");
     assert_eq!(page["boot_id"], description["boot_id"]);
     events.until("readings", LONE, |value| value["boolean"] == false).await;
-    assert_eq!(bench.given(LONE, json!({ "boolean": true })).await["outcome"], "applied");
+    assert_eq!(bench.outcome_of(LONE, json!({ "boolean": true })).await["outcome"], "applied");
     events.until("readings", LONE, |value| value["boolean"] == true).await;
     bench.end().await;
 }

@@ -196,8 +196,8 @@ impl Sessions {
     }
 
     /// Credits the session with the places a command of its reached. A place that a later
-    /// command reached stays with the session that gave that one: ids go up in the order the
-    /// commands were given, and their outcomes can be seen in another order.
+    /// command reached stays with the session that sent that one: ids go up in the order the
+    /// commands were queued, and their outcomes can be seen in another order.
     pub fn credit(
         &self,
         authority: &Authority,

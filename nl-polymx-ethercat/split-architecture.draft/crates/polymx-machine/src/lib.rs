@@ -166,10 +166,11 @@ fn limits(per_quantity: &[(&str, Option<Value>, Option<Value>)]) -> Value {
     limits.into()
 }
 
-/// `scale` of a signal's table: `device` of the drive's units per `units` units, `device`
+/// `scale` of a signal's table: `device` of the drive's units per `units` of `unit`, `device`
 /// negative for a drive that counts the other way round.
-fn scale(device: i64, units: i64) -> Value {
+fn scale(unit: &str, device: i64, units: i64) -> Value {
     let mut scale = Table::new();
+    scale.insert("unit".into(), unit.into());
     scale.insert("device".into(), device.into());
     scale.insert("units".into(), units.into());
     scale.into()
@@ -214,9 +215,8 @@ fn sled_mechanics(axis: &Table) -> Result<Vec<(&'static str, Value)>, String> {
     let method = ix7nh::homing_method(homing_number(homing)?);
     let homing = Homing::new(method, mm(homing, "switch_speed_uu")?).zero_speed(mm(homing, "zero_speed_uu")?);
     Ok(vec![
-        ("unit", SLED_UNIT.into()),
         ("features", features(&SLED_FEATURES)?),
-        ("scale", scale(uu_per_mm, 1)),
+        ("scale", scale(SLED_UNIT, uu_per_mm, 1)),
         (
             "limits",
             limits(&[
@@ -252,9 +252,8 @@ fn light_mechanics(lift: &Table) -> Result<Vec<(&'static str, Value)>, String> {
     run.acceleration = rate("acceleration_um_s2")?;
     let per_revolution = integer(lift, "increments_per_revolution")?;
     Ok(vec![
-        ("unit", LIGHTS_UNIT.into()),
         ("features", features(&LIGHTS_FEATURES)?),
-        ("scale", scale(-per_revolution, integer(lift, "um_per_revolution")?)),
+        ("scale", scale(LIGHTS_UNIT, -per_revolution, integer(lift, "um_per_revolution")?)),
         (
             "limits",
             limits(&[
@@ -314,7 +313,7 @@ fn sled_flipper_protection() -> Table {
     block
 }
 
-/// The sled's `move_profile` block. A client gives the changes with each move.
+/// The sled's `move_profile` block. A client sends the changes with each move.
 fn sled_profile() -> Table {
     let mut block = Table::new();
     block.insert("type".into(), "move_profile".into());
@@ -325,7 +324,7 @@ fn sled_profile() -> Table {
 /// The `fallback` block: every output 0.0.5 marks `supervised` with its `fallback`, and the
 /// axes as its `on_supervision_loss` says.
 fn supervision(machine: &Table) -> Result<Table, String> {
-    let mut outputs = Table::new();
+    let (mut set, mut hold) = (Table::new(), Vec::new());
     for section in ["output", "analog"] {
         for (name, output) in machine.get(section).and_then(Value::as_table).into_iter().flatten() {
             let output = output.as_table().ok_or("an output is not a table")?;
@@ -335,32 +334,32 @@ fn supervision(machine: &Table) -> Result<Table, String> {
             // 0.0.5's fallback where none is written: a level off, an analog output at zero.
             let unwritten = if section == "analog" { Value::Integer(0) } else { Value::Boolean(false) };
             let fallback = output.get("fallback").cloned().unwrap_or(unwritten);
+            if fallback.as_str() == Some("hold") {
+                hold.push(Value::from(name.as_str()));
+                continue;
+            }
             // 0.0.5's analog fallback is in per-mille of the range; the signal is a brightness.
             let fallback = match (section, &fallback) {
                 ("analog", Value::Integer(per_mille)) => Value::Float(brightness_at(*per_mille as f64)),
                 ("analog", Value::Float(per_mille)) => Value::Float(brightness_at(*per_mille)),
                 _ => fallback,
             };
-            outputs.insert(name.clone(), fallback);
+            set.insert(name.clone(), fallback);
         }
     }
     let on_loss = machine.get("axis").and_then(Value::as_table).and_then(|axis| axis.get("on_supervision_loss"));
-    let mut axes = Table::new();
-    match on_loss.and_then(Value::as_str) {
-        Some("stop") => {
-            for axis in [SLED].into_iter().chain(LIGHTS) {
-                axes.insert(axis.into(), "stop".into());
-            }
-        }
+    let stop: Vec<Value> = match on_loss.and_then(Value::as_str) {
+        Some("stop") => [SLED].into_iter().chain(LIGHTS).map(Value::from).collect(),
         // An axis the block does not list finishes what it does.
-        Some("continue") | None => {}
+        Some("continue") | None => Vec::new(),
         Some(other) => return Err(format!("axis.on_supervision_loss = {other:?} has no translation")),
-    }
+    };
     let mut block = Table::new();
     block.insert("type".into(), "fallback".into());
     block.insert("quiet_ms".into(), QUIET_MS.into());
-    block.insert("outputs".into(), outputs.into());
-    block.insert("axes".into(), axes.into());
+    block.insert("set".into(), set.into());
+    block.insert("hold".into(), hold.into());
+    block.insert("stop".into(), stop.into());
     Ok(block)
 }
 
@@ -546,10 +545,10 @@ pub fn translate(machine: &str, axis: &str, light_lift: &str, period_us: u64) ->
         if lowest != 0 {
             return Err(format!("{name}: a range of counts that starts at {lowest} has no translation"));
         }
-        out.insert("unit".into(), PERCENT.into());
         let points = [[0.0, BRIGHTNESS_AT_0_V], [highest.into(), BRIGHTNESS_AT_10_V]];
         let points = Value::try_from(points).map_err(|error| error.to_string())?;
-        out.insert("scale".into(), Table::from_iter([("points".to_owned(), points)]).into());
+        let scale = [("unit".to_owned(), PERCENT.into()), ("points".to_owned(), points)];
+        out.insert("scale".into(), Table::from_iter(scale).into());
         signals.insert(name.clone(), out.into());
     }
 
@@ -575,7 +574,7 @@ pub fn translate(machine: &str, axis: &str, light_lift: &str, period_us: u64) ->
     }
     functions.insert(SLED_VACUUM_INTERLOCK.into(), sled_vacuum_interlock().into());
     functions.insert(SLED_PROFILE.into(), sled_profile().into());
-    // After the profile, which gives the sled moves: the protection's stop of a period holds.
+    // After the profile, which sends the sled moves: the protection's stop of a period holds.
     functions.insert(SLED_FLIPPER_PROTECTION.into(), sled_flipper_protection().into());
     functions.insert(SUPERVISION.into(), supervision(&machine)?.into());
 

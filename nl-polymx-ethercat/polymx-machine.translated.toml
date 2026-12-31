@@ -123,7 +123,6 @@ diag = "0xF18C:15"
 [signal.Light1]
 device = 10
 axis = 1
-unit = "um"
 features = ["positioning"]
 keeps_reference = true
 disable_while_moving = "refuse"
@@ -133,6 +132,7 @@ input = 1
 normally_closed = false
 
 [signal.Light1.scale]
+unit = "um"
 device = -8000
 units = 1000
 
@@ -158,7 +158,6 @@ at_index_pulse = false
 [signal.Light2]
 device = 10
 axis = 2
-unit = "um"
 features = ["positioning"]
 keeps_reference = true
 disable_while_moving = "refuse"
@@ -168,6 +167,7 @@ input = 2
 normally_closed = false
 
 [signal.Light2.scale]
+unit = "um"
 device = -8000
 units = 1000
 
@@ -192,11 +192,11 @@ at_index_pulse = false
 
 [signal.Sled]
 device = 11
-unit = "mm"
 features = ["positioning", "hold"]
 position_window = 0.248
 
 [signal.Sled.scale]
+unit = "mm"
 device = 40330
 units = 1
 
@@ -561,21 +561,19 @@ output = true
 device = 6
 channel = 0
 group = "Vision"
-unit = "%"
 
 [signal.VisionLightTop.scale]
-device = 32767
-units = 100
+unit = "%"
+points = [[0.0, 100.0], [32767.0, 35.0]]
 
 [signal.VisionLightSide]
 device = 6
 channel = 1
 group = "Vision"
-unit = "%"
 
 [signal.VisionLightSide.scale]
-device = 32767
-units = 100
+unit = "%"
+points = [[0.0, 100.0], [32767.0, 35.0]]
 
 [function.Interlock1]
 type = "mutually_exclusive"
@@ -610,25 +608,19 @@ to = 1204
 [function.Supervision]
 type = "fallback"
 quiet_ms = 200
+hold = ["FlipperVacuum", "SledVacuum", "RobotVacuum"]
+stop = ["Sled", "Light1", "Light2"]
 
-[function.Supervision.outputs]
+[function.Supervision.set]
 FlipperUp = false
 FlipperDown = false
-FlipperVacuum = "hold"
 FlipperRelease = false
-SledVacuum = "hold"
-RobotVacuum = "hold"
 RobotRelease = false
 SledRelease = false
 BarcodeLaser = false
 SafetyErrorAcknowledge = false
 SafetyDumpValveTest = false
 SafetyEthercatSafe = false
-
-[function.Supervision.axes]
-Sled = "stop"
-Light1 = "stop"
-Light2 = "stop"
 
 [abstraction.LightLift]
 second_light_higher_by = 2000

@@ -7,5 +7,6 @@ for, and the function block types every machine has. [`example.toml`](example.to
     ethercat-stock-server example.toml --sim                # on simulated devices; needs the feature simulated-ring
     ethercat-stock-server example.toml --interface enp1s0   # on the real ring
 
-A machine needs a crate of its own, with this `main` as its start, once it has a device model, a function block, an
-abstraction or a gRPC service of its own. `polymx-machine` is one.
+It is also the template for a machine that needs code of its own: a device model, a function block, an abstraction or a
+gRPC service. Copy this crate, name it after the machine, keep only the device families it has, and add those steps to
+`main`. `polymx-machine` is such a crate, with its deployment in `deploy/`.

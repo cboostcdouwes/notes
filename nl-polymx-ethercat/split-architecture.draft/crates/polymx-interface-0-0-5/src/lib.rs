@@ -7,7 +7,7 @@
 //! - `sessions` and `session_metadata`: 0.0.5's sessions, which outputs and axes each is
 //!   credited with, and how a call and its answer carry that.
 //! - `supervision_stub`: which outputs a session is credited with.
-//! - `commands`: giving commands, and the status a refusal is answered with.
+//! - `commands`: sending commands, and the status a refusal is answered with.
 //! - `homing`: a homing that waits for the axis's power stage.
 //! - `on_change`: the streams that send a message on every change.
 //!
@@ -16,7 +16,7 @@
 //!   they are.
 //! - `LightLift.SetOffset` is refused, since the offset is the machine file's, and
 //!   `Faults.GetFaults` is not served. `Bus.ResetHealth` has nothing to reset.
-//! - A move given during a move replaces it, and a speed or an acceleration above the highest
+//! - A move sent during a move replaces it, and a speed or an acceleration above the highest
 //!   is refused.
 
 // Every call answers with tonic's `Status`, which is that large.

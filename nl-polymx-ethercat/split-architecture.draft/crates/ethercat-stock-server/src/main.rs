@@ -34,3 +34,44 @@ fn main() -> Result<(), Box<dyn Error>> {
     let simulated = SimulatedRing::of_the_file(&families);
     Ok(run(config, &file, &arguments, Vec::new(), |_| ExtraServices::default(), simulated)?)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ethercat_testkit::Rig;
+
+    /// A machine with a device of every family.
+    const POLYMX: &str = include_str!("../../polymx-machine/first-step/machine.toml");
+
+    /// The machine with one device more of each model that needs no table and is not in it.
+    fn with_every_model() -> Machine {
+        let mut text: toml::Table = POLYMX.parse().unwrap();
+        let devices = text["device"].as_array_mut().unwrap();
+        let has = |devices: &[toml::Value], model: &str| devices.iter().any(|of| of["model"].as_str() == Some(model));
+        for model in families().models() {
+            if !has(devices, model) {
+                let position = devices.len();
+                let device: toml::Table = format!("position = {position}\nmodel = \"{model}\"").parse().unwrap();
+                devices.push(device.into());
+            }
+        }
+        Machine::parse(&text.to_string()).unwrap()
+    }
+
+    /// With the ring turned by any number of positions, every device is at a position of each other model once.
+    #[test]
+    fn a_position_with_a_device_of_another_model_is_told_and_no_other() {
+        let machine = with_every_model();
+        let families = families();
+        let count = machine.devices.len();
+        for turned in 0..count {
+            let mut ring = families.simulated_ring(&machine).unwrap();
+            ring.rotate_left(turned);
+            let model = |at: usize| &machine.devices[at % count].model;
+            let another = (0..count).filter(|at| model(*at) != model(at + turned)).count();
+            let rig = Rig::new(machine.config(&families), ring);
+            let told = &rig.port.description.ring_mismatches;
+            assert_eq!(told.len(), another, "turned by {turned}: {told:?}");
+        }
+    }
+}

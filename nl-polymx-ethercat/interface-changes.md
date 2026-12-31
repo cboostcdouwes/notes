@@ -59,7 +59,7 @@ The port has the same changes, except G10, G11, G13 and G16, which the front end
 
 | Nr | Change | Reason, and your decision |
 |---|---|---|
-| P1 | `Taken`: a command the cycle takes says whether it follows in a group | G9 |
+| P1 | `QueuedCommand`: a command the cycle reads says whether it follows in a group | G9 |
 | P2 | `AxisCommand<Amount>` with `amount` and `try_map`: decimals from a client, whole numbers of the drive for a driver | G2 |
 | P3 | `Value::is_finite`, and `Limits` that hold no value that is not a number | G2: decimals can be infinite or not a number, and the cycle refuses those |
 | P4 | `axis_part`: the names of an axis's parts | G3, G4, G5 |
@@ -72,3 +72,5 @@ The port has the same changes, except G10, G11, G13 and G16, which the front end
 | P11 | `TargetInfo::new(name, kind)` | "put the function in the port if the TargetInfo definition would get smeared out otherwise": it was written out in nine places |
 | P12 | `Value::Integer(i64)` and `Value::Float(Option<f64>)` with `integer()` and `float()`, in place of `Number`, `whole` and `counts`; the field `TargetInfo::measured` is the function `is_measurement()`: a float that no client writes | G21 |
 | P13 | Every enum but `Event` lost `#[non_exhaustive]`: a new value is a breaking release of the port | "Yes, remove `#[non_exhaustive]` except on `Event`." (2026-12-31) |
+| P14 | Names: the condition `drive_ignored_command`, was `command_not_taken`; `QueuedCommand`, `TargetKind::accepts` and `CycleEnd::read_commands`, were `Taken`, `takes` and `take_commands`; the sentences of `WrongValueKind` and `ServerLate`. `machine.proto`: comments only | One word per meaning: a client sends, a command is queued, the server accepts or refuses, the drive acts or ignores. Approved by you, through the session on the simplifications (2026-12-31) |
+| P15 | `Quantity` and `Limits` can be read from a machine file, only with the feature `machine-file` | "Machine file read directly": "Acceptable." (2026-12-30) |

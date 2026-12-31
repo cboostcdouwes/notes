@@ -85,7 +85,7 @@ const panel = {
   inspected: null,
   inspectorScope: null,
   drawn: null,
-  /** The commands collected to be given as one group, in their order; null while each is given at once. */
+  /** The commands collected to be sent as one group, in their order; null while each is sent at once. */
   collected: null,
   /** The levels this page commanded last, by target. */
   commanded: new Map(),
@@ -245,15 +245,15 @@ const isReadLevel = (target) => target.kind === 'boolean' && !target.writable;
 const isWrittenLevel = (target) => target.kind === 'boolean' && target.writable;
 const isCondition = (target) => isReadLevel(target) && target.virtual && target.device !== null;
 const takesANumber = (target) => target.writable && ['integer', 'float'].includes(target.kind);
-/** A number that was typed as the value a target of its kind takes. */
-const givenAs = (target, number) => (target.kind === 'integer' ? { integer: String(number) } : { float: number });
+/** A number that was typed as the value a target of its kind accepts. */
+const asValue = (target, number) => (target.kind === 'integer' ? { integer: String(number) } : { float: number });
 const raised = (target) => isCondition(target) && levelOf(target.name) === true;
 /** What the code a target reads means; undefined for a number that is no code, or one without a name. */
 const meaningOf = (target) => target.codes.find((one) => one.code === numberOf(target.name))?.text;
 /** A device tells it by a code, as a safety block its state. An axis's fault code is said with the axis. */
 const isState = (target) => target.codes.length > 0 && !target.virtual && target.whole?.kind !== 'axis';
 
-// ---- giving commands ----
+// ---- sending commands ----
 
 /** Says beside a control what came of it. A function block named in it leads to the block's signals. */
 function show(feedback, state, text, block = null) {
@@ -276,7 +276,7 @@ function inWords(result) {
     case 'applied': return `✓ applied in cycle ${whole(result.period)}`;
     case 'done': return '✓ done';
     case 'rejected': return `✗ rejected: ${result.why}`;
-    case 'not_given': return `✗ not given: ${result.why}`;
+    case 'not_queued': return `✗ not queued: ${result.why}`;
     case 'aborted': return `✗ ${result.why}`;
     default: return `✗ ${result.why ?? 'no answer'}`;
   }
@@ -311,24 +311,24 @@ async function ask(path, body, { within = COMMAND_ANSWERED_WITHIN_MS, first = fa
 let unanswered = new AbortController();
 const isStop = ({ value }) => value.axis_command === 'stop';
 
-/** Gives a control's commands, or puts them with the others while a group is collected. A stop waits for no group. */
-function give(commands, feedback, what) {
+/** Sends a control's commands, or puts them with the others while a group is collected. A stop waits for no group. */
+function send(commands, feedback, what) {
   if (!panel.collected || commands.some(isStop)) {
-    giveNow(commands, [feedback], what);
+    sendNow(commands, [feedback], what);
     return;
   }
   panel.collected.push({ commands, feedback, what });
-  show(feedback, 'pending', NOT_GIVEN_YET);
-  logged(what, 'pending', NOT_GIVEN_YET);
+  show(feedback, 'pending', NOT_SENT_YET);
+  logged(what, 'pending', NOT_SENT_YET);
   touched('collected');
 }
-const NOT_GIVEN_YET = 'collected for one group, not given yet';
+const NOT_SENT_YET = 'collected for one group, not sent yet';
 
-/** Gives one group of commands, shows what came of it beside the controls and in the log. A stop
- *  goes ahead of what the browser keeps back, and nothing this page gave before it is sent after it. */
-async function giveNow(commands, feedbacks, what) {
+/** Sends one group of commands, shows what came of it beside the controls and in the log. A stop
+ *  goes ahead of what the browser keeps back, and nothing this page sent before it is sent after it. */
+async function sendNow(commands, feedbacks, what) {
   const tell = (...came) => feedbacks.forEach((feedback) => show(feedback, ...came));
-  tell('pending', 'given, waiting for its outcome…');
+  tell('pending', 'sent, waiting for its outcome…');
   for (const { target, value } of commands) if ('boolean' in value) panel.commanded.set(target, { level: value.boolean, at: Date.now() });
   const stops = commands.some(isStop);
   if (stops) {
@@ -344,12 +344,12 @@ async function giveNow(commands, feedbacks, what) {
   return result;
 }
 
-/** Gives what was collected, in one period. What is not applied is collected again, to be changed or given again. */
+/** Sends what was collected, in one period. What is not applied is collected again, to be changed or sent again. */
 async function giveCollected() {
   const group = panel.collected;
   panel.collected = [];
   touched('collected');
-  const result = await giveNow(group.flatMap((one) => one.commands), group.map((one) => one.feedback), group.map((one) => one.what).join(', '));
+  const result = await sendNow(group.flatMap((one) => one.commands), group.map((one) => one.feedback), group.map((one) => one.what).join(', '));
   if (result.outcome !== 'applied') panel.collected = [...group, ...(panel.collected ?? [])];
   else if (!panel.collected?.length) panel.collected = null;
   touched('collected');
@@ -442,7 +442,7 @@ const notCarriedOut = el('div', { class: 'not-carried-out', role: 'status', hidd
 // ---- moving an axis by pointing at where it is to go ----
 
 const moveTo = (axis, position, feedback) =>
-  give([{ target: axis.name, value: { axis_command: { move_to: { position } } } }], feedback, `${axis.name} ← move to ${measured(position)}`);
+  send([{ target: axis.name, value: { axis_command: { move_to: { position } } } }], feedback, `${axis.name} ← move to ${measured(position)}`);
 
 /** A position along a travel as a round number, as fine as one pixel of the travel tells apart, within the limits. */
 function neat(position, perPixel, limits) {
@@ -672,13 +672,13 @@ function notSendable(field) {
   return null;
 }
 
-/** A field with a button that gives what is typed; Enter gives it too. What cannot be sent is said beside it. */
-function giving(field, button, feedback, act) {
+/** A field with a button that sends what is typed; Enter sends it too. What cannot be sent is said beside it. */
+function sending(field, button, feedback, act) {
   const run = () => {
     const why = notSendable(field);
     field.setAttribute('aria-invalid', String(why !== null));
     if (why) {
-      show(feedback, 'not_given', `✗ not sent: ${why}`);
+      show(feedback, 'not_queued', `✗ not sent: ${why}`);
       return;
     }
     act(typedIn(field));
@@ -830,7 +830,7 @@ function conditionChip(scoped, target) {
   return chip;
 }
 
-/** The line of one target: what it reads, and what can be given to it. What belongs under the
+/** The line of one target: what it reads, and what can be sent to it. What belongs under the
  *  line is put in `under`. */
 /** A written level's switch. `data-switches` names the level for what switches it from elsewhere on the page. */
 function levelSwitch(scoped, target, feedback) {
@@ -838,7 +838,7 @@ function levelSwitch(scoped, target, feedback) {
   scoped.watch([target.name], () => flip.setAttribute('aria-checked', known(target.name) ? String(levelOf(target.name)) : 'mixed'));
   flip.addEventListener('click', () => {
     const to = !levelOf(target.name);
-    give([{ target: target.name, value: { boolean: to } }], feedback, `${target.name} ← ${to ? 'on' : 'off'}`);
+    send([{ target: target.name, value: { boolean: to } }], feedback, `${target.name} ← ${to ? 'on' : 'off'}`);
   });
   return flip;
 }
@@ -859,7 +859,7 @@ function controlFor(scoped, target, feedback, under = []) {
     const limits = target.limits.value;
     const field = numberField(limits, `A value for ${target.name}`, target.kind);
     const set = el('button', { class: 'btn small', type: 'button', text: 'Set', disabled: !may });
-    giving(field, set, feedback, (number) => give([{ target: target.name, value: givenAs(target, number) }], feedback, `${target.name} ← ${typed(number)}`));
+    sending(field, set, feedback, (number) => send([{ target: target.name, value: asValue(target, number) }], feedback, `${target.name} ← ${typed(number)}`));
     field.placeholder = 'a new value';
     const range = limitsHint(limits);
     under.push(el('div', { class: 'w-sub' }, field, set, range && el('span', { class: 'hint', text: `within ${range}${target.unit ? ` ${target.unit}` : ''}` })));
@@ -901,7 +901,7 @@ function axisWidget(scoped, axis) {
   const state = el('span', { class: 'state' });
   const command = (text, value, klass = '') => {
     const button = el('button', { class: `btn ${klass}`, type: 'button', text, disabled: !may });
-    button.addEventListener('click', () => give([{ target: axis.name, value: { axis_command: value } }], feedback, `${axis.name} ← ${words(typeof value === 'string' ? value : Object.keys(value)[0])}${typeof value === 'string' ? '' : ' ' + whole(Object.values(Object.values(value)[0])[0] ?? Object.values(value)[0])}`));
+    button.addEventListener('click', () => send([{ target: axis.name, value: { axis_command: value } }], feedback, `${axis.name} ← ${words(typeof value === 'string' ? value : Object.keys(value)[0])}${typeof value === 'string' ? '' : ' ' + whole(Object.values(Object.values(value)[0])[0] ?? Object.values(value)[0])}`));
     return button;
   };
   const buttons = {
@@ -918,7 +918,7 @@ function axisWidget(scoped, axis) {
   // An axis in error without a fault of its drive gave up a command: a homing ends that, not a reset.
   const driveFault = panel.targets.get(`${axis.name}.${panel.description.names.axis_condition.drive_fault}`);
   const endsError = () => (driveFault && levelOf(driveFault.name) === false ? 'home' : 'reset_fault');
-  const gaveUp = el('p', { class: 'muted', hidden: true, text: 'Its drive reports no fault and did not take the last command. Home it to go on.' });
+  const gaveUp = el('p', { class: 'muted', hidden: true, text: 'Its drive reports no fault and ignored the last command. Home it to go on.' });
   const position = the('position');
   const travel = axis.limits.position;
   const hasTravel = travel && travel.min !== null && travel.max !== null && travel.max > travel.min;
@@ -968,7 +968,7 @@ function axisWidget(scoped, axis) {
   const to = numberField(travel, `A position for ${axis.name}`);
   to.placeholder = limitsHint(travel) ?? 'position';
   const go = el('button', { class: 'btn primary', type: 'button', text: 'Move to', disabled: !may });
-  giving(to, go, feedback, (number) => moveTo(axis, number, feedback));
+  sending(to, go, feedback, (number) => moveTo(axis, number, feedback));
   const span = hasTravel ? travel.max - travel.min : 1000;
   if (bar && moves && may) {
     track.title = 'Click or drag: move it there';
@@ -981,7 +981,7 @@ function axisWidget(scoped, axis) {
     }));
   }
   const step = el('input', { class: 'num narrow', type: 'number', min: 0, step: 'any', value: Number((10 ** Math.floor(Math.log10(span / 20))).toPrecision(12)), 'aria-label': `The size of a step of ${axis.name}` });
-  // A step is a move to a position the page works out, since an axis need not take a move by
+  // A step is a move to a position the page works out, since an axis need not accept a move by
   // a distance: that far from where the axis's move ends, or from where the axis stands where
   // it has no such end.
   const measuredNow = (target) => (target && known(target.name) ? numberOf(target.name) : null);
@@ -990,7 +990,7 @@ function axisWidget(scoped, axis) {
     onclick: () => {
       const distance = sign * Math.abs(Number(step.value));
       const from = measuredNow(the('move_end')) ?? measuredNow(position);
-      if (!distance) show(feedback, 'not_given', '✗ not sent: type the size of a step first');
+      if (!distance) show(feedback, 'not_queued', '✗ not sent: type the size of a step first');
       else if (from === null) show(feedback, 'failed', '✗ where the axis is is not known');
       else moveTo(axis, from + distance, feedback);
     },
@@ -1003,14 +1003,14 @@ function axisWidget(scoped, axis) {
     field.placeholder = 'new';
     field.title = limitsHint(target.limits.value) ? `within ${limitsHint(target.limits.value)}` : '';
     const set = el('button', { class: 'btn small', type: 'button', text: 'Set', disabled: !may });
-    giving(field, set, feedback, (number) => give([{ target: target.name, value: givenAs(target, number) }], feedback, `${target.name} ← ${typed(number)}`));
+    sending(field, set, feedback, (number) => send([{ target: target.name, value: asValue(target, number) }], feedback, `${target.name} ← ${typed(number)}`));
     return el('div', { class: 'row setting' }, el('label', { text: label }), liveValue(scoped, target), field, set);
   };
   const following = (key, label, limits) => {
     const field = numberField(null, `${label} for ${axis.name} to follow`);
     field.placeholder = limits?.max ? `± ${measured(limits.max)}` : label;
     const follow = el('button', { class: 'btn small', type: 'button', text: `Follow ${label}`, disabled: !may });
-    giving(field, follow, feedback, (number) => give([{ target: axis.name, value: { axis_command: { [key]: number } } }], feedback, `${axis.name} ← follow ${label} ${measured(number)}`));
+    sending(field, follow, feedback, (number) => send([{ target: axis.name, value: { axis_command: { [key]: number } } }], feedback, `${axis.name} ← follow ${label} ${measured(number)}`));
     return el('div', { class: 'row' }, field, follow);
   };
 
@@ -1282,10 +1282,10 @@ function buildTop() {
     collected.hidden = group === null;
     if (!group) return;
     collected.replaceChildren(
-      el('span', { text: group.length ? 'To be given together, in this order:' : 'Collecting: what you command now is not given yet. A stop is given at once.' }),
+      el('span', { text: group.length ? 'To be sent together, in this order:' : 'Collecting: what you command now is not sent yet. A stop is given at once.' }),
       ...group.map((one) => el('button', { class: 'chip', type: 'button', text: `${one.what} ✕`, title: 'Take it out of the group', onclick: () => takeOut(one) })),
-      group.length ? el('button', { class: 'btn primary small', type: 'button', text: `Give ${group.length} together`, onclick: giveCollected }) : '',
-      el('button', { class: 'btn quiet small', type: 'button', text: 'Drop', title: 'Give nothing of it, and give each command at once again', onclick: () => collect(false) }));
+      group.length ? el('button', { class: 'btn primary small', type: 'button', text: `Send ${group.length} together`, onclick: giveCollected }) : '',
+      el('button', { class: 'btn quiet small', type: 'button', text: 'Drop', title: 'Send nothing of it, and send each command at once again', onclick: () => collect(false) }));
   });
 
   const strip = byId('raised');
@@ -1640,7 +1640,7 @@ function buildObjects() {
       show(feedback, 'failed', '✗ give the bytes as hexadecimal pairs, such as 01 00');
       return;
     }
-    show(feedback, 'pending', 'given, waiting for the device…');
+    show(feedback, 'pending', 'sent, waiting for the device…');
     const answer = await ask('/api/object/write', { ...which(), data: bytes }, { within: OBJECT_ANSWERED_WITHIN_MS });
     show(feedback, answer.outcome, inWords(answer));
     logged(`write ${named(which())} ← ${data.value.trim()}`, answer.outcome, inWords(answer));

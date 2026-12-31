@@ -29,7 +29,7 @@ pub struct Otherwise {
 pub struct Replayed {
     /// The process images compared, per driver.
     pub sent: BTreeMap<String, usize>,
-    /// The commands given, per driver and by name.
+    /// The commands sent, per driver and by name.
     pub commands: BTreeMap<String, BTreeMap<String, usize>>,
     pub otherwise: Vec<Otherwise>,
     /// Calls the recording says it lacks.
@@ -244,8 +244,8 @@ impl<'a> Line<'a> {
                 let (target, value) = (target.parse().ok()?, command_of(command)?);
                 let now = answer(&drivers.apply(driver.position, period, target, value, rates));
                 compare(Some(period), &format!("{asked} -> {recorded}"), &format!("{asked} -> {now}"));
-                let given = replayed.commands.entry(self.name.to_owned()).or_default();
-                *given.entry(command.first()?.to_string()).or_default() += 1;
+                let sent = replayed.commands.entry(self.name.to_owned()).or_default();
+                *sent.entry(command.first()?.to_string()).or_default() += 1;
                 return Some(format!("{asked} -> {now}"));
             }
             ["encode", outputs] => {
@@ -270,8 +270,8 @@ impl fmt::Display for Replayed {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         for (driver, sent) in &self.sent {
             write!(f, "{driver}: {sent} output images; commands:")?;
-            let given = self.commands.get(driver).into_iter().flatten();
-            given.into_iter().try_for_each(|(name, count)| write!(f, " {count} {name}"))?;
+            let sent = self.commands.get(driver).into_iter().flatten();
+            sent.into_iter().try_for_each(|(name, count)| write!(f, " {count} {name}"))?;
             writeln!(f)?;
         }
         if self.left_out > 0 {

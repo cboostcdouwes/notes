@@ -1,4 +1,4 @@
-//! One axis behind a CiA 402 drive, the same for every model: which commands it takes, what it
+//! One axis behind a CiA 402 drive, the same for every model: which commands it accepts, what it
 //! is doing, and what its drive is sent. Three rules hold it together:
 //!
 //! - [`Axis::command`] only decides and remembers;
@@ -117,8 +117,8 @@ enum Off {
     Asked,
     /// It went off without a `Disable` or a fault.
     Lost,
-    /// The drive did not take the last `Enable` or fault reset in time.
-    NotTaken,
+    /// The drive ignored the last `Enable` or fault reset for too long.
+    DriveIgnored,
 }
 
 /// The power stage, until the next command to it. The counts are periods waited for the drive.
@@ -186,7 +186,7 @@ pub(crate) const CONDITIONS: [&str; 4] = [
     axis_condition::DRIVE_FAULT,
     axis_condition::POWER_LOST,
     axis_condition::HOMING_FAILED,
-    axis_condition::COMMAND_NOT_TAKEN,
+    axis_condition::DRIVE_IGNORED_COMMAND,
 ];
 
 /// What the machine states of an axis, in the drive's values.
@@ -205,8 +205,8 @@ pub(crate) struct Stated {
 pub(crate) struct Axis {
     model: &'static Model,
     pub stated: Stated,
-    /// The drive took the settings a motion relies on, read back at the start. Without, the axis
-    /// takes no motion.
+    /// The drive holds the settings a motion relies on, read back at the start. Without, the axis
+    /// accepts no motion.
     pub setup_verified: bool,
     reported: Reported,
     stage: Stage,
@@ -215,7 +215,7 @@ pub(crate) struct Axis {
     at_target: bool,
     homed: bool,
     homing_failed: bool,
-    /// The drive did not take the last motion or its stop in time. Only a home recovers.
+    /// The drive ignored the last motion or its stop for too long. Only a home recovers.
     given_up: bool,
     /// The move under way or last made. Its acceleration is also the one a stop brakes at.
     to: Move,
@@ -262,7 +262,7 @@ impl Axis {
 
     // -- commands --
 
-    /// One command: taken, or refused with why. `rates` come with a move.
+    /// One command: accepted, or refused with why. `rates` come with a move.
     pub fn command(&mut self, command: DriveCommand, rates: Option<MoveRates>) -> Result<(), Reason> {
         let motion = match command {
             DriveCommand::Enable => return Ok(self.enable()?),
@@ -323,7 +323,7 @@ impl Axis {
         }
     }
 
-    /// Whether the axis takes motion from a reference.
+    /// Whether the axis accepts motion from a reference.
     fn ready(&self) -> Result<(), AxisRefusal> {
         if self.given_up {
             return Err(AxisRefusal::Faulted);
@@ -336,7 +336,7 @@ impl Axis {
         if self.reported.fault() {
             return Err(AxisRefusal::Faulted);
         }
-        // A drive takes no power command while its circuit is open.
+        // A drive acts on no power command while its circuit is open.
         if self.reported.circuit_open() {
             return Err(AxisRefusal::SafeTorqueOff);
         }
@@ -378,7 +378,7 @@ impl Axis {
         Ok(())
     }
 
-    /// Makes a motion from standstill, or in place of one of its kind that the drive has taken.
+    /// Makes a motion from standstill, or in place of one of its kind that the drive acts on.
     fn start(&mut self, motion: Motion) -> Result<(), AxisRefusal> {
         use Motion::{Home, Move, Speed, Torque};
         let step = match (self.doing, motion) {
@@ -485,12 +485,12 @@ impl Axis {
             Stage::Resetting { in_fault, waited } => match state {
                 Some(DriveState::Fault) if !in_fault => Stage::Resetting { in_fault: true, waited: 0 },
                 Some(state) if !state.is_fault() => Stage::Off(Off::Asked),
-                _ if waited + 1 >= self.command_periods => Stage::Off(Off::NotTaken),
+                _ if waited + 1 >= self.command_periods => Stage::Off(Off::DriveIgnored),
                 _ => Stage::Resetting { in_fault, waited: waited + 1 },
             },
             _ if self.reported.fault() => Stage::Off(Off::Asked),
             Stage::ComingOn { .. } if on => Stage::On,
-            Stage::ComingOn { waited } if waited + 1 >= self.enable_periods => Stage::Off(Off::NotTaken),
+            Stage::ComingOn { waited } if waited + 1 >= self.enable_periods => Stage::Off(Off::DriveIgnored),
             Stage::ComingOn { waited } => Stage::ComingOn { waited: waited + 1 },
             Stage::On if !on => Stage::Off(Off::Lost),
             Stage::GoingOff { on_again: true } if !on => Stage::ComingOn { waited: 0 },
@@ -585,18 +585,18 @@ impl Axis {
         self.reported.speed == 0 && off.abs() <= window.into()
     }
 
-    /// Whether a stop is over. The axis can stand while the drive has not taken the stop yet: one
+    /// Whether a stop is over. The axis can stand while the drive does not act on the stop yet: one
     /// that brakes by Quick Stop has to show it.
     fn stands(&self) -> bool {
-        let taken = match self.model.brake {
+        let acts_on_it = match self.model.brake {
             Brake::Halt => true,
             Brake::QuickStop => self.reported.state() == Some(DriveState::QuickStopActive),
         };
-        taken && self.reported.speed == 0
+        acts_on_it && self.reported.speed == 0
     }
 
     /// A stop during which the axis does not slow down for as long as a step may take is one the
-    /// drive did not take. It is asked for all the same until the axis stands.
+    /// drive ignores. It is asked for all the same until the axis stands.
     fn watch_the_stop(&mut self) {
         let speed = self.reported.speed.unsigned_abs();
         self.waited = if speed < self.slowest { 0 } else { self.waited.saturating_add(1) };
@@ -707,8 +707,8 @@ impl Axis {
 
     /// The levels of [`CONDITIONS`].
     pub fn conditions(&self) -> [bool; CONDITIONS.len()] {
-        let not_taken = self.given_up || self.stage == Stage::Off(Off::NotTaken);
-        [self.reported.fault(), self.stage == Stage::Off(Off::Lost), self.homing_failed, not_taken]
+        let ignored = self.given_up || self.stage == Stage::Off(Off::DriveIgnored);
+        [self.reported.fault(), self.stage == Stage::Off(Off::Lost), self.homing_failed, ignored]
     }
 }
 
@@ -754,7 +754,7 @@ mod tests {
             self.conditions()[2]
         }
 
-        fn command_not_taken(&self) -> bool {
+        fn drive_ignored_command(&self) -> bool {
             self.conditions()[3]
         }
     }
@@ -856,7 +856,7 @@ mod tests {
         for model in MODELS {
             let mut axis = homing(model, ENABLED | TARGET_REACHED);
             axis.hears_until(ENABLED | TARGET_REACHED, 0, |axis| axis.shows(AxisState::Error));
-            assert!(axis.command_not_taken() && !axis.reading().referenced);
+            assert!(axis.drive_ignored_command() && !axis.reading().referenced);
         }
     }
 
@@ -886,14 +886,14 @@ mod tests {
     }
 
     #[test]
-    fn a_stop_the_drive_does_not_slow_down_for_is_not_taken_and_goes_on_being_asked() {
+    fn a_stop_the_drive_does_not_slow_down_for_is_ignored_and_goes_on_being_asked() {
         for model in MODELS {
             let mut axis = stopping(model);
             let asked = axis.sent();
             for _ in 0..=axis.command_periods {
                 assert_eq!(axis.hears(ENABLED, 64_000), asked);
             }
-            assert!(axis.command_not_taken());
+            assert!(axis.drive_ignored_command());
         }
     }
 
@@ -904,7 +904,7 @@ mod tests {
             for speed in (1..3 * axis.command_periods as i32).rev() {
                 axis.hears(ENABLED, -speed);
             }
-            assert!(!axis.command_not_taken());
+            assert!(!axis.drive_ignored_command());
         }
     }
 

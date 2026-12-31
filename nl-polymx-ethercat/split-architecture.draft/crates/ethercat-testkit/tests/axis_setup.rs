@@ -269,7 +269,7 @@ fn a_move_is_refused_while_a_setting_holds_none_and_made_once_both_are_written()
 }
 
 #[test]
-fn an_axis_that_takes_no_moves_has_its_two_settings_read_only() {
+fn an_axis_that_accepts_no_moves_has_its_two_settings_read_only() {
     let mut rig = start(&[Speed], &[]).unwrap();
     for part in [MOVE_SPEED, MOVE_ACCELERATION] {
         let description = &rig.port.description;
@@ -333,7 +333,7 @@ fn limits_stated_for_a_setting_of_an_axis_narrow_those_of_the_axis() {
 }
 
 #[test]
-fn a_function_reads_the_move_settings_of_an_axis_that_takes_no_moves() {
+fn a_function_reads_the_move_settings_of_an_axis_that_accepts_no_moves() {
     let mut config = stating(&[Speed], &[], &HIGHEST);
     let speed = config.float_output(&setting(MOVE_SPEED));
     let seen = config.virtual_signal("SpeedSeen", -1.0).read_only();

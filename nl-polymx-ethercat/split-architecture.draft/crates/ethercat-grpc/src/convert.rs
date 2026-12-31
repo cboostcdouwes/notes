@@ -1,7 +1,7 @@
 //! The port's types as the interface's messages, and a command's message as a port value.
 
 use crate::proto;
-use ethercat_frontend::{Answer, NotGiven, block_name, explanation};
+use ethercat_frontend::{Answer, NotQueued, block_name, explanation};
 use ethercat_port as port;
 
 /// `display_group` gives the group a target is shown in, by its place in the description.
@@ -145,7 +145,7 @@ fn axis_command(of: port::AxisCommand) -> proto::AxisCommand {
     proto::AxisCommand { is: Some(is) }
 }
 
-/// What came of commands that were given. `machine` is the description of the machine the
+/// What came of commands that were queued. `machine` is the description of the machine the
 /// answer is of.
 pub(crate) fn outcome(of: Answer, machine: &port::Description) -> proto::Outcome {
     let rejection = match of.outcome {
@@ -155,8 +155,8 @@ pub(crate) fn outcome(of: Answer, machine: &port::Description) -> proto::Outcome
     proto::Outcome { period: Some(of.period), rejection }
 }
 
-/// The outcome of commands that were not given to the machine.
-pub(crate) fn not_given(rejection: proto::Rejection) -> proto::Outcome {
+/// The outcome of commands that were not queued.
+pub(crate) fn not_queued(rejection: proto::Rejection) -> proto::Outcome {
     proto::Outcome { period: None, rejection: Some(rejection) }
 }
 
@@ -164,7 +164,7 @@ pub(crate) fn not_given(rejection: proto::Rejection) -> proto::Outcome {
 pub(crate) fn queue_full() -> proto::Rejection {
     proto::Rejection {
         why: Some(proto::rejection::Why::Reason(proto::Reason::QueueFull.into())),
-        explanation: NotGiven::QueueFull.to_string(),
+        explanation: NotQueued::QueueFull.to_string(),
         command: None,
     }
 }
@@ -230,7 +230,7 @@ pub(crate) enum NotACommand {
     /// The message says no value, or one this interface does not have: the name of the field
     /// that is missing or wrong.
     Malformed(&'static str),
-    /// A value no target takes as a command.
+    /// A value no target accepts as a command.
     Rejected(port::Reason),
 }
 
@@ -292,29 +292,62 @@ mod tests {
         }
     }
 
+    /// The name of a value without what it carries, as the interface spells it: `NotHomed` is
+    /// `NOT_HOMED`.
+    fn spelled(of: &impl std::fmt::Debug) -> String {
+        let mut spelled = String::new();
+        for letter in format!("{of:?}").chars().take_while(|letter| letter.is_alphanumeric()) {
+            if letter.is_uppercase() && !spelled.is_empty() {
+                spelled.push('_');
+            }
+            spelled.extend(letter.to_uppercase());
+        }
+        spelled
+    }
+
     #[test]
-    fn every_value_of_the_ports_lists_has_a_counterpart_of_its_own_in_the_interface() {
+    fn every_value_of_the_port_goes_by_its_own_name_in_the_interface() {
         for of in port::TargetKind::ALL {
-            assert_ne!(kind(*of), proto::Kind::Unspecified, "{of:?}");
+            assert_eq!(kind(*of).as_str_name(), format!("KIND_{}", spelled(of)));
         }
         for of in port::AxisFeature::ALL {
-            assert_ne!(axis_feature(*of), proto::AxisFeature::Unspecified, "{of:?}");
+            assert_eq!(axis_feature(*of).as_str_name(), format!("AXIS_FEATURE_{}", spelled(of)));
         }
         for of in port::Quantity::ALL {
-            assert_ne!(quantity(*of), proto::Quantity::Unspecified, "{of:?}");
+            assert_eq!(quantity(*of).as_str_name(), format!("QUANTITY_{}", spelled(of)));
         }
         for of in port::AxisState::ALL {
-            assert_ne!(axis_state(*of), proto::AxisState::Unspecified, "{of:?}");
-        }
-        for of in port::AxisRefusal::ALL {
-            assert_ne!(axis_refusal(*of), proto::AxisRefusal::Unspecified, "{of:?}");
+            assert_eq!(axis_state(*of).as_str_name(), format!("AXIS_STATE_{}", spelled(of)));
         }
         for of in port::Value::ONE_OF_EACH {
-            assert!(value(of).is.is_some(), "{of:?}");
+            assert_eq!(spelled(&value(of).is.expect("a value")), spelled(&of));
         }
-        let unspecified = proto::rejection::Why::Reason(proto::Reason::Unspecified.into());
-        for of in port::Reason::ONE_OF_EACH {
-            assert_ne!(rejection(of, None, &machine_with_blocks(&[])).why, Some(unspecified.clone()), "{of:?}");
+        for of in port::AxisCommand::ONE_OF_EACH {
+            assert_eq!(spelled(&axis_command(of).is.expect("a command")), spelled(&of));
+        }
+        for of in [port::Direction::Shortest, port::Direction::Positive, port::Direction::Negative] {
+            let to = port::AxisCommand::MoveTo { position: 0.0, direction: Some(of) };
+            let Some(proto::axis_command::Is::MoveTo(sent)) = axis_command(to).is else { panic!("another command") };
+            assert_eq!(sent.direction().as_str_name(), format!("DIRECTION_{}", spelled(&of)));
+            assert_eq!(through_the_interface(to), Ok(port::Value::AxisCommand(to)));
+        }
+        let axis = port::AxisRefusal::ALL.iter().map(|refusal| port::Reason::Axis(*refusal));
+        let not_reached = port::NotReached::ONE_OF_EACH.into_iter().map(port::Reason::DevicesNotReached);
+        for reason in port::Reason::ONE_OF_EACH.into_iter().chain(axis).chain(not_reached) {
+            use proto::rejection::Why;
+            let sent = match rejection(reason, None, &machine_with_blocks(&[])).why.expect("a reason") {
+                Why::Reason(sent) => proto::Reason::try_from(sent).unwrap().as_str_name(),
+                Why::Axis(sent) => proto::AxisRefusal::try_from(sent).unwrap().as_str_name(),
+                Why::NotReached(sent) => proto::NotReached::try_from(sent).unwrap().as_str_name(),
+                // Sent with the block's or the device's own words, not by a name.
+                Why::Refused(_) | Why::Device(_) => continue,
+            };
+            let named = match reason {
+                port::Reason::Axis(refusal) => format!("AXIS_REFUSAL_{}", spelled(&refusal)),
+                port::Reason::DevicesNotReached(cause) => format!("NOT_REACHED_{}", spelled(&cause)),
+                other => format!("REASON_{}", spelled(&other)),
+            };
+            assert_eq!(sent, named);
         }
     }
 
@@ -374,7 +407,7 @@ mod tests {
     }
 
     #[test]
-    fn an_integer_and_a_float_are_told_and_taken_as_they_are_each_as_its_own_kind() {
+    fn an_integer_and_a_float_are_told_and_accepted_as_they_are_each_as_its_own_kind() {
         use proto::value::Is;
         for number in [i64::MIN, (1 << 53) + 1, i64::MAX] {
             let told = value(port::Value::Integer(number));
@@ -389,7 +422,7 @@ mod tests {
     }
 
     #[test]
-    fn a_reading_given_as_a_command_is_rejected_as_the_wrong_kind_of_value() {
+    fn a_reading_sent_as_a_command_is_rejected_as_the_wrong_kind_of_value() {
         let read = value(port::Value::Axis(port::AxisState::Idle));
         assert_eq!(command_value(Some(read)), Err(NotACommand::Rejected(port::Reason::WrongValueKind)));
     }

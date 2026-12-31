@@ -9,6 +9,8 @@ mod axis;
 mod cia402;
 mod drive;
 pub mod ecomodul;
+#[cfg(feature = "simulated-ring")]
+mod homing_sim;
 pub mod ix7nh;
 mod limits;
 mod objects;

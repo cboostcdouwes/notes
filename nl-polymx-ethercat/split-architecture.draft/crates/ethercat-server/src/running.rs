@@ -114,7 +114,7 @@ fn start_on_interface(
 /// runs, and prints the address it listens on.
 ///
 /// How it ends, once the process is asked to or the realtime part is gone:
-/// 1. The gRPC interface takes no new call, ends every stream of readings, and gives the calls
+/// 1. The gRPC interface accepts no new call, ends every stream of readings, and gives the calls
 ///    under way their time (`ethercat_grpc::serve`). The cycle still runs, so a command that
 ///    was given gets its answer.
 /// 2. The cycle puts the machine in its start state, as after a loss of control: every output
@@ -124,7 +124,7 @@ fn start_on_interface(
 /// 3. The cycle ends. Nothing takes the ring out of OP: the exchange stops, and the devices'
 ///    watchdogs let go of what is still on.
 /// 4. With the cycle the port ends, and with the port the front end, which has no stop of its
-///    own: its pump thread ends, every client's messages end and its commands are not given
+///    own: its pump thread ends, every client's messages end and its commands are not queued
 ///    any more. The mailbox thread ends once the last client is dropped. These threads are
 ///    not waited for: `run` returns, and the process ends with `main`.
 pub fn run(
@@ -186,8 +186,8 @@ fn clients(port: Port, file: &Machine, abstractions: Vec<Box<dyn FrontTarget>>) 
     if let Some(unread) = file.client_limits.unread {
         limits = limits.unread(unread);
     }
-    if let Some(queue_wait) = file.client_limits.queue_wait {
-        limits = limits.queue_wait(queue_wait);
+    if let Some(milliseconds) = file.client_limits.queue_wait_ms {
+        limits = limits.queue_wait(std::time::Duration::from_millis(milliseconds));
     }
     let clients = ethercat_frontend::start(port, abstractions, limits)?;
     let clients = clients.with_display_groups(&file.display_groups());
@@ -210,7 +210,7 @@ pub(crate) fn described_without_a_ring(
 
 /// Serves the gRPC interface until the process is asked to end or the realtime part ends.
 /// `serve` then ends the clients' streams of readings and lets the calls under way end, while
-/// the cycle still runs: a command that was given gets its answer. An end nobody asked for is
+/// the cycle still runs: a command that was queued gets its answer. An end nobody asked for is
 /// an error, so that whoever supervises the process starts it again.
 fn serving(
     clients: Clients,

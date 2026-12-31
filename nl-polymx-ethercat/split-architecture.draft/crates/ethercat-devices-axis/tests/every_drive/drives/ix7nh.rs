@@ -14,7 +14,15 @@ impl DriveUnderTest for Ix7nh {
     }
 
     const DEVICE: &'static str = r#"model = "iX7NH""#;
-    const SIGNAL: &'static str = "stopper = { torque_percent = 30, hold_ms = 100 }";
+    const WIRED: &'static [&'static str] = &[
+        "positive_limit = { input = 1, normally_closed = false }",
+        "negative_limit = { input = 2, normally_closed = false }",
+    ];
+    const SIGNAL: &'static [&'static str] = &["stopper = { torque_percent = 30, hold_ms = 100 }"];
+    const SIGNAL_OF_ITS_HOMING: &'static [&'static str] = Self::SIGNAL;
+
+    /// None at a home switch that is on to the end of the travel.
+    const KINDS_OF_HOMING: usize = HomingMethod::KINDS - 1;
 
     fn setup() -> AxisSetup {
         let homing = Homing::new(HomingMethod::Stop { at: Side::Negative, at_index_pulse: false }, 50_000.0);

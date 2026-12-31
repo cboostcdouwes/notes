@@ -143,15 +143,13 @@ const QUIET_PERIODS: usize = 5;
 /// What the light falls back to, in counts.
 const DIMMED: i64 = 1000;
 
-fn fallback(outputs: &str) -> String {
-    clamp_with(&format!(
-        "[function.{SUPERVISION}]\ntype = \"fallback\"\nquiet_ms = {QUIET_PERIODS}\noutputs = {outputs}\n"
-    ))
+fn fallback(keys: &str) -> String {
+    clamp_with(&format!("[function.{SUPERVISION}]\ntype = \"fallback\"\nquiet_ms = {QUIET_PERIODS}\n{keys}\n"))
 }
 
 /// The clamp with a fallback for its close valve and its light, and its lamp held.
 fn supervised() -> Rig {
-    started(&fallback(&format!("{{ Close = false, Light = {DIMMED}, Lamp = \"hold\" }}")))
+    started(&fallback(&format!("set = {{ Close = false, Light = {DIMMED} }}\nhold = [\"Lamp\"]")))
 }
 
 /// Steps until the clients count as quiet.
@@ -193,7 +191,7 @@ fn the_clients_are_alive_until_the_heartbeat_kept_one_level_for_the_quiet_time()
 
 #[test]
 fn a_quiet_time_below_two_periods_counts_as_two() {
-    let mut rig = started(&fallback("{}").replace(&format!("quiet_ms = {QUIET_PERIODS}"), "quiet_ms = 0"));
+    let mut rig = started(&fallback("").replace(&format!("quiet_ms = {QUIET_PERIODS}"), "quiet_ms = 0"));
     rig.step();
     assert_eq!(rig.reading(ALIVE).value, ON);
     rig.step();
@@ -228,7 +226,7 @@ fn an_output_the_block_does_not_list_is_commanded_while_the_clients_are_quiet() 
 }
 
 #[test]
-fn after_a_toggle_commands_are_taken_again_and_the_outputs_stay_where_they_fell_back_to() {
+fn after_a_toggle_commands_are_accepted_again_and_the_outputs_stay_where_they_fell_back_to() {
     let mut rig = quiet_after_everything_was_on();
     beat(&mut rig);
     rig.step();
@@ -282,7 +280,7 @@ fn clients_that_go_quiet_while_control_is_lost_leave_each_output_at_its_fallback
 }
 
 #[test]
-fn a_command_after_the_toggle_in_one_group_is_taken() {
+fn a_command_after_the_toggle_in_one_group_is_accepted() {
     let mut rig = quiet_after_everything_was_on();
     let group = rig.send_group(&[(HEARTBEAT, ON), ("Close", ON)]);
     rig.steps(2);
@@ -301,23 +299,29 @@ fn a_heartbeat_written_at_the_level_it_has_does_not_revive() {
 
 #[test]
 fn a_fallback_its_output_cannot_take_stops_the_start() {
-    // A number for a level, a level for a number, an input, and a signal the machine lacks.
-    for outputs in [
-        "{ Close = 5 }",
-        "{ Light = true }",
-        // The light takes integers.
-        "{ Light = 0.5 }",
-        "{ Light = 40.0 }",
-        "{ Closed = false }",
-        "{ Clsoe = false }",
+    for keys in [
+        // Of another kind than the output; the light takes integers.
+        "set = { Close = 5 }",
+        "set = { Close = \"release\" }",
+        "set = { Light = true }",
+        "set = { Light = 0.5 }",
+        "set = { Light = 40.0 }",
+        // An input, and a signal the machine lacks.
+        "set = { Closed = false }",
+        "hold = [\"Closed\"]",
+        "set = { Clsoe = false }",
+        "hold = [\"Clsoe\"]",
+        // Two answers for one output, and no axis.
+        "set = { Close = false }\nhold = [\"Close\"]",
+        "stop = [\"Close\"]",
     ] {
-        assert!(refused(&fallback(outputs)), "{outputs}");
+        assert!(refused(&fallback(keys)), "{keys}");
     }
 }
 
 #[test]
 fn a_fallback_of_another_kind_than_its_outputs_is_refused_naming_the_block_and_the_output() {
-    let config = config_with(&fallback("{ Light = 40.0 }"), &FunctionBlockTypes::every_machines());
+    let config = config_with(&fallback("set = { Light = 40.0 }"), &FunctionBlockTypes::every_machines());
     let Err(StartError::Config(problems)) = Rig::start(config, clamp_ring(), &RealtimeConfig::default()) else {
         panic!("the machine starts");
     };
@@ -335,7 +339,7 @@ fn an_output_whose_fallback_is_outside_its_limits_keeps_what_it_has() {
 ",
         DIMMED - 1
     );
-    let file = fallback(&format!("{{ Light = {DIMMED} }}")).replace(LIGHT, &format!("{LIGHT}{limits}"));
+    let file = fallback(&format!("set = {{ Light = {DIMMED} }}")).replace(LIGHT, &format!("{LIGHT}{limits}"));
     let mut rig = started(&file);
     rig.step();
     let given = rig.send("Light", Value::Integer(DIMMED - 1));
@@ -347,18 +351,13 @@ fn an_output_whose_fallback_is_outside_its_limits_keeps_what_it_has() {
 
 #[test]
 fn a_scaled_output_falls_back_to_a_float_also_where_the_file_writes_it_without_decimals() {
-    let in_volts = "unit = \"V\"\nscale = { device = 3000 }\n";
+    let in_volts = "scale = { unit = \"V\", device = 3000 }\n";
     for (written, volts) in [("4.5", 4.5), ("4", 4.0)] {
-        let file = fallback(&format!("{{ Light = {written} }}")).replace(LIGHT, &format!("{LIGHT}{in_volts}"));
+        let file = fallback(&format!("set = {{ Light = {written} }}")).replace(LIGHT, &format!("{LIGHT}{in_volts}"));
         let mut rig = started(&file);
         rig.steps(2 * QUIET_PERIODS as usize);
         assert_eq!(rig.reading("Light").value, Value::Float(Some(volts)), "{written}");
     }
-}
-
-#[test]
-fn a_fallback_that_is_neither_a_level_a_number_nor_hold_stops_the_start() {
-    assert!(refused(&fallback("{ Close = \"release\" }")));
 }
 
 #[test]

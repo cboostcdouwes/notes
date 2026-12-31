@@ -12,12 +12,12 @@ pub use faults::ERRORS;
 pub use sim::{FAULT_RESET_HELD_FOR, LEAVES_HOMING_AFTER, SimEcomodul};
 
 use crate::axis::{Brake, Model};
-use crate::cia402::HomingNumbers;
+use crate::cia402::{HomingNumbers, Switches};
 use crate::drive::{Drive, Drives, Setup, Slot};
-use crate::objects::{NotTaken, Setting, read, setting, write};
+use crate::objects::{IfRefused, Setting, read, setting, write};
 use crate::process_data::Entry;
 use ethercat_port::AxisFeature;
-use ethercat_realtime::{Binder, Device, Factory, Homing, HomingMethod, Identity, Side, Startup};
+use ethercat_realtime::{Binder, Device, Factory, Homing, HomingMethod, Identity, Startup};
 use std::collections::BTreeMap;
 
 /// The name the module reports on the ring.
@@ -168,29 +168,6 @@ impl InputSwitches {
         }
         Ok(())
     }
-
-    /// A switch a homing method uses that is not configured, by name (manual 5.14.1): a
-    /// method on a limit switch uses that switch, one on a home switch the reference switch,
-    /// and one that searches a home switch in the travel also the limit switch it turns
-    /// around at.
-    fn missing_for(&self, method: HomingMethod) -> Option<&'static str> {
-        let reference = ("reference", self.reference);
-        let positive_limit = ("positive_limit", self.positive_limit);
-        let negative_limit = ("negative_limit", self.negative_limit);
-        let limit_at = |side: Side| match side {
-            Side::Negative => negative_limit,
-            Side::Positive => positive_limit,
-        };
-        let used = match method {
-            HomingMethod::LimitSwitch { at, .. } => vec![limit_at(at)],
-            HomingMethod::HomeSwitchToEnd { .. } => vec![reference],
-            HomingMethod::HomeSwitchInTravel { search_towards, .. } => {
-                vec![reference, limit_at(search_towards)]
-            }
-            _ => vec![],
-        };
-        used.into_iter().find(|(_, switch)| switch.is_none()).map(|(name, _)| name)
-    }
 }
 
 /// What the module's table states of one of its axes: how the axis's channel of the drive is
@@ -238,20 +215,20 @@ impl Ecomodul {
             // (motor revolutions) is not written: the manual (5.11.8) gives subindex 1 as
             // increments per one revolution, and the bench confirmed it on an axis whose
             // subindex 2 reads 2.
-            setting(0x608F, 1, channel.increments_per_revolution, "position scale").or(NotTaken::BlocksMotion),
+            setting(0x608F, 1, channel.increments_per_revolution, "position scale").or(IfRefused::BlocksMotion),
             // Brake on the profile deceleration and keep the power stage on. Every Halt option
             // (0x605D) switches it off.
-            setting(0x605A, 0, 5i16, "Quick Stop option").or(NotTaken::BlocksMotion),
+            setting(0x605A, 0, 5i16, "Quick Stop option").or(IfRefused::BlocksMotion),
         ];
         // An axis without a travel gets both limits at 0, with which the drive uses none (manual
         // 5.12.7): limits left in the drive are another machine's.
-        own.extend(setup.settings(&MODEL, NotTaken::StopsTheStart, setup.travel.or(Some((0, 0)))));
+        own.extend(setup.settings(&MODEL, IfRefused::StopsTheStart, setup.travel.or(Some((0, 0)))));
         let own = own.into_iter().map(|setting| setting.of_axis(axis)).collect();
         // Written at every start because the drive may not keep the input functions across a power
         // cycle (the manual does not mark 0x2169 as stored).
         let mut switched = vec![
-            setting(0x2169, 1, wiring.inputs.functions(), "input functions").or(NotTaken::BlocksMotion),
-            setting(0x2170, 1, wiring.inputs.polarity(), "input polarity").or(NotTaken::BlocksMotion),
+            setting(0x2169, 1, wiring.inputs.functions(), "input functions").or(IfRefused::BlocksMotion),
+            setting(0x2170, 1, wiring.inputs.polarity(), "input polarity").or(IfRefused::BlocksMotion),
         ];
         if let Some(end_stop) = wiring.end_stop {
             switched.push(setting(0x2699, 1, end_stop.current, "end stop current"));
@@ -287,10 +264,13 @@ impl Drive for Ecomodul {
 
     fn check_homing(&self, axis: usize, homing: &Homing<u32>) -> Result<(), String> {
         homing.acceleration.ok_or("the homing needs an acceleration")?;
-        match self.wiring(axis).and_then(|wiring| wiring.inputs.missing_for(homing.method)) {
-            Some(switch) => Err(format!("{:?} needs a {switch} input", homing.method)),
-            None => Ok(()),
+        let inputs = self.wiring(axis).map(|wiring| wiring.inputs).unwrap_or_default();
+        Switches {
+            positive_limit: inputs.positive_limit.is_some(),
+            negative_limit: inputs.negative_limit.is_some(),
+            reference: inputs.reference.is_some(),
         }
+        .check(homing.method)
     }
 
     /// The ring name does not tell the 2-, 4- and 8-axis variants apart.
@@ -429,7 +409,7 @@ impl Factory for EcomodulFactory {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ethercat_realtime::SwitchReference;
+    use ethercat_realtime::Side;
 
     const fn switch(input: u8) -> Option<InputSwitch> {
         Some(InputSwitch { input, normally_closed: false })
@@ -464,17 +444,6 @@ mod tests {
         for lacked in [31, -19] {
             assert!(MODEL.homing.number(HomingMethod::DriveSpecific(lacked)).is_err(), "{lacked}");
         }
-    }
-
-    #[test]
-    fn homing_at_a_switch_needs_that_switch_to_be_wired() {
-        let at_the_limit = HomingMethod::LimitSwitch { at: Side::Positive, at_index_pulse: false };
-        assert_eq!(NONE.missing_for(at_the_limit), Some("positive_limit"));
-        assert_eq!(InputSwitches { positive_limit: switch(1), ..NONE }.missing_for(at_the_limit), None);
-        let passing = SwitchReference::Passing(Side::Negative);
-        let at_the_reference = HomingMethod::HomeSwitchToEnd { on_side: Side::Positive, reference: passing };
-        assert_eq!(NONE.missing_for(at_the_reference), Some("reference"));
-        assert_eq!(InputSwitches { reference: switch(1), ..NONE }.missing_for(at_the_reference), None);
     }
 
     #[test]

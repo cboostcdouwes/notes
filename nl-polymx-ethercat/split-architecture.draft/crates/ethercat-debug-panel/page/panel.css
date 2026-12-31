@@ -245,7 +245,7 @@ button.chip { cursor: pointer; }
 .fb[data-state] { display: block; }
 .fb[data-state="pending"] { color: var(--muted); }
 .fb[data-state="applied"] { color: var(--on); }
-.fb[data-state="rejected"], .fb[data-state="not_given"], .fb[data-state="failed"], .fb[data-state="aborted"] { color: var(--fault); }
+.fb[data-state="rejected"], .fb[data-state="not_queued"], .fb[data-state="failed"], .fb[data-state="aborted"] { color: var(--fault); }
 .fb[data-state="done"] { color: var(--on); }
 /* What is under way or went well is said over what is below it and goes by itself. What did not
    stays and takes its place. */
@@ -386,7 +386,7 @@ body[data-full] .schematic-full { position: fixed; z-index: 3; }
 .log-bar { display: flex; align-items: center; gap: .8rem; width: 100%; padding: .5rem 1rem; border: 0; background: none; cursor: pointer; text-align: left; }
 .log-title { font-weight: 650; }
 .log-last { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--mono); font-size: .88rem; color: var(--muted); }
-.log-last[data-state="rejected"], .log-last[data-state="failed"], .log-last[data-state="not_given"], .log-last[data-state="aborted"], .log-last[data-state="raised"] { color: var(--fault); }
+.log-last[data-state="rejected"], .log-last[data-state="failed"], .log-last[data-state="not_queued"], .log-last[data-state="aborted"], .log-last[data-state="raised"] { color: var(--fault); }
 .log[data-open="true"] .log-chevron { transform: rotate(180deg); }
 .log-lines { display: none; margin: 0; padding: 0 1rem .6rem; list-style: none; max-height: 38vh; overflow: auto; font-family: var(--mono); font-size: .86rem; }
 .log[data-open="true"] .log-lines { display: block; }
@@ -398,7 +398,7 @@ body:has(.log[data-open="true"]) { padding-bottom: calc(38vh + 3.4rem); }
 .log-lines .came { overflow-wrap: anywhere; }
 .log-lines li[data-state="applied"] .came, .log-lines li[data-state="done"] .came { color: var(--on); }
 .log-lines li[data-state="rejected"] .came, .log-lines li[data-state="failed"] .came,
-.log-lines li[data-state="not_given"] .came, .log-lines li[data-state="aborted"] .came, .log-lines li[data-state="raised"] .came { color: var(--fault); }
+.log-lines li[data-state="not_queued"] .came, .log-lines li[data-state="aborted"] .came, .log-lines li[data-state="raised"] .came { color: var(--fault); }
 .log-lines li[data-state="note"] .came { color: var(--muted); }
 
 dialog { border: 1px solid var(--line-strong); border-radius: 10px; background: var(--surface); color: var(--text); padding: 1.2rem 1.4rem; max-width: 30rem; }

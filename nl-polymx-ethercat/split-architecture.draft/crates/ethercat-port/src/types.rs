@@ -67,7 +67,7 @@ pub struct TargetInfo {
     /// configuration and for the cycle's own. A condition a function block reports of a
     /// device's target has that target's device.
     pub device: Option<u16>,
-    /// What an axis can be used for beyond what every axis takes; a command of another feature
+    /// What an axis can be used for beyond what every axis accepts; a command of another feature
     /// is rejected. Empty for a target of another kind.
     pub features: Vec<AxisFeature>,
     /// The limits of the target's quantities. A quantity that is not listed has none, as the
@@ -133,6 +133,8 @@ impl TargetInfo {
 
 /// What of a target's value a limit bounds.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, strum::VariantArray)]
+#[cfg_attr(feature = "machine-file", derive(serde::Deserialize))]
+#[cfg_attr(feature = "machine-file", serde(rename_all = "snake_case"))]
 pub enum Quantity {
     /// The value itself, where a target has one number: an analog output's counts, the range
     /// an axis's position part reads within.
@@ -150,9 +152,11 @@ pub enum Quantity {
 /// The bounds of one quantity, both included, in the target's unit, with decimals where that
 /// unit has them. A side that is `None` is not bounded.
 ///
-/// On a target that takes commands they bound what is commanded: the cycle rejects a value
+/// On a target that accepts commands they bound what is commanded: the cycle rejects a value
 /// outside them as [`Reason::OutOfRange`] before it reaches the device.
 #[derive(Debug, Clone, Copy, PartialEq)]
+#[cfg_attr(feature = "machine-file", derive(serde::Deserialize))]
+#[cfg_attr(feature = "machine-file", serde(deny_unknown_fields))]
 pub struct Limits {
     pub min: Option<f64>,
     pub max: Option<f64>,
@@ -210,14 +214,14 @@ pub enum TargetKind {
     Integer,
     /// A number with decimals, in the target's unit: a measured quantity, a setting.
     Float,
-    /// A positioning axis: takes [`Value::AxisCommand`] and reads as its state
+    /// A positioning axis: accepts [`Value::AxisCommand`] and reads as its state
     /// ([`Value::Axis`]). What else it reports are its parts ([`axis_part`]) and its conditions
     /// ([`axis_condition`]), each a target of its own.
     Axis,
 }
 
 impl TargetKind {
-    /// The kind of the target that holds this value, or takes it as a command.
+    /// The kind of the target that holds this value, or accepts it as a command.
     pub fn of(value: &Value) -> TargetKind {
         match value {
             Value::Boolean(_) => TargetKind::Boolean,
@@ -228,8 +232,8 @@ impl TargetKind {
     }
 
     /// Whether a command with this value can be meant for a target of this kind.
-    pub fn takes(self, value: &Value) -> bool {
-        // An axis takes commands, not a state, and nobody writes that a value is absent.
+    pub fn accepts(self, value: &Value) -> bool {
+        // An axis accepts commands, not a state, and nobody writes that a value is absent.
         let a_reading_only = matches!(value, Value::Axis(_) | Value::Float(None));
         TargetKind::of(value) == self && !a_reading_only
     }
@@ -297,7 +301,7 @@ impl Value {
     }
 
     /// Whether every amount this value carries is a finite number. A value that is not one is
-    /// no command: the cycle rejects it whoever gives it.
+    /// no command: the cycle rejects it whoever sends it.
     pub fn is_finite(&self) -> bool {
         match *self {
             Value::Float(Some(number)) => number.is_finite(),
@@ -358,20 +362,20 @@ pub enum Direction {
 
 /// What an axis is told to do. `Amount` is what a position, a distance, a speed and a torque
 /// in it are: a value with decimals in the target's unit where a client or a function block
-/// gives the command, and a whole number of the drive's units where the axis's driver gets it.
+/// sends the command, and a whole number of the drive's units where the axis's driver gets it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, strum::EnumCount)]
 pub enum AxisCommand<Amount = f64> {
     /// Switch the power stage on. It is off from the start, and after a `Disable`, a fault or a
-    /// loss of power, until this. While it is off the axis reads as disabled and takes nothing
+    /// loss of power, until this. While it is off the axis reads as disabled and accepts nothing
     /// that would move it.
     Enable,
     /// Switch the power stage off.
     Disable,
     Home,
     /// A move to a position in the target's unit, at the speed and the acceleration the axis's
-    /// two settings hold ([`axis_part`]). Given while a move is under way it replaces that
+    /// two settings hold ([`axis_part`]). Sent while a move is under way it replaces that
     /// move: the axis goes on to this position, at the settings as they are now, without
-    /// stopping. A replacement given before the drive has taken the move before it is refused
+    /// stopping. A replacement sent before the drive acts on the move before it is refused
     /// as busy.
     /// `direction` is for a rotary axis: which way round it goes there, the shorter way where
     /// none is given. On any other axis a direction is refused.
@@ -382,32 +386,32 @@ pub enum AxisCommand<Amount = f64> {
     /// A move by a distance in the target's unit, from where the axis's last move ends
     /// ([`axis_part::MOVE_END`]), or from its position where it has no such end. Made as
     /// `MoveTo` is, and held to the same positions. Only an axis whose drive moves by a
-    /// distance itself takes it ([`AxisFeature::RelativePositioning`]): nothing works out a
-    /// position for a drive that does not, so a client of such an axis gives a `MoveTo`.
+    /// distance itself accepts it ([`AxisFeature::RelativePositioning`]): nothing works out a
+    /// position for a drive that does not, so a client of such an axis sends a `MoveTo`.
     MoveBy {
         distance: Amount,
     },
     /// Go at a speed, in the target's unit per second, its sign the direction, until another
-    /// command. Made to be given anew in any period: the axis follows the last one given, and
+    /// command. Made to be sent anew in any period: the axis follows the last one sent, and
     /// only a `Stop` ends it. Zero stands still without ending it.
     Speed {
         speed: Amount,
     },
     /// Push with a torque, in percent of rated torque, its sign the direction, until another
-    /// command. Given and ended as `Speed`. The drive takes it as fine as it resolves a torque.
+    /// command. Sent and ended as `Speed`. The drive takes it as fine as it resolves a torque.
     Torque {
         torque: Amount,
     },
     Stop,
     /// Brake to a standstill and keep the `MoveTo` or `MoveBy` under way for a `Resume`. A
-    /// `Stop` drops it. Only an axis with [`AxisFeature::Hold`] takes this and `Resume`.
+    /// `Stop` drops it. Only an axis with [`AxisFeature::Hold`] accepts this and `Resume`.
     Hold,
     /// Go on with the held move, to the target it had, at the speed and the acceleration it had.
     Resume,
     ResetFault,
 }
 
-/// What an axis can be used for beyond what every axis takes: an enable, a disable, a home, a
+/// What an axis can be used for beyond what every axis accepts: an enable, a disable, a home, a
 /// stop and a fault reset.
 // Provisional name.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, strum::VariantArray)]
@@ -465,7 +469,7 @@ impl<Amount> AxisCommand<Amount> {
         })
     }
 
-    /// The feature an axis needs for this command, or `None` where every axis takes it.
+    /// The feature an axis needs for this command, or `None` where every axis accepts it.
     pub fn feature(&self) -> Option<AxisFeature> {
         match self {
             AxisCommand::Enable
@@ -517,7 +521,7 @@ pub enum NotReached {
     #[error("a device on the ring does not take part")]
     DevicesMissing,
     /// The exchanges were whole, but the server itself was late for one for too long.
-    #[error("the server was held up: give commands again")]
+    #[error("the server was held up: send commands again")]
     ServerLate,
     #[error("the server is ending")]
     ServerEnds,
@@ -578,15 +582,15 @@ pub enum Reason {
     UnknownTarget,
     #[error("the target is read-only")]
     ReadOnly,
-    #[error("the target does not take this kind of value")]
+    #[error("the target does not accept this kind of value")]
     WrongValueKind,
     #[error("the value is outside the target's limits")]
     OutOfRange,
-    /// The axis's driver does not take the command, or the machine states the commands the axis
+    /// The axis's driver does not have the command, or the machine states the commands the axis
     /// is used with and this is not one of them.
     #[error("the axis does not have this command")]
     NoSuchCommand,
-    /// The axis has the command and does not take it now.
+    /// The axis has the command and refuses it now.
     #[error(transparent)]
     Axis(#[from] AxisRefusal),
     /// The device's own reason.
@@ -594,7 +598,7 @@ pub enum Reason {
     Device(&'static str),
 }
 
-/// Why an axis does not take a command now. The same on every drive: a driver gives a reason
+/// Why an axis refuses a command now. The same on every drive: a driver gives a reason
 /// of its own ([`Reason::Device`]) only for what no other drive has.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, strum::VariantArray, thiserror::Error)]
 pub enum AxisRefusal {
@@ -629,7 +633,7 @@ pub enum AxisRefusal {
     // Provisional name.
     #[error("a direction is only for a rotary axis")]
     NotRotary,
-    /// Nothing that moves the axis is taken.
+    /// Nothing that moves the axis is accepted.
     #[error("the driver could not verify the drive's setup at the start")]
     SetupUnverified,
 }
@@ -717,7 +721,7 @@ pub mod axis_part {
     /// The torque the drive reports, in percent of rated torque, with the decimals the drive
     /// reports. A measurement, which holds none where the drive does not report it.
     pub const TORQUE: &str = "torque";
-    /// Where the last move the axis took ends, in the axis's unit, while the axis moves there
+    /// Where the last move the axis accepted ends, in the axis's unit, while the axis moves there
     /// or stands there. A measurement, which holds none once the axis was stopped, homed,
     /// switched off or in a fault, and before its first move.
     pub const MOVE_END: &str = "move_end";
@@ -736,9 +740,9 @@ pub mod axis_part {
     /// does not.
     pub const REFERENCED: &str = "referenced";
     /// The speed the axis's moves are made at, in the axis's unit per second: a float a client
-    /// or a function block writes, on an axis that takes moves. It starts at the
+    /// or a function block writes, on an axis that accepts moves. It starts at the
     /// highest speed the machine states for the axis, or at 0, which is none, where it states
-    /// no highest. A write is for the moves given after it; a move under way keeps its speed.
+    /// no highest. A write is for the moves sent after it; a move under way keeps its speed.
     pub const MOVE_SPEED: &str = "move_speed";
     /// The acceleration and the deceleration the axis's moves are made with, in the axis's
     /// unit per second squared. As [`MOVE_SPEED`] otherwise.
@@ -817,10 +821,10 @@ pub mod axis_condition {
     pub const POWER_LOST: &str = "power_lost";
     /// The last homing run failed; lasts until the next one starts.
     pub const HOMING_FAILED: &str = "homing_failed";
-    /// The drive did not take a command in time, so the axis gave it up: a home, a move or a
+    /// The drive did not act on a command in time, so the axis gave it up: a home, a move or a
     /// followed setpoint until the axis is homed, an `Enable` until the next one, a fault reset
     /// until the next one or an `Enable`.
-    pub const COMMAND_NOT_TAKEN: &str = "command_not_taken";
+    pub const DRIVE_IGNORED_COMMAND: &str = "drive_ignored_command";
 }
 
 /// The codes of the conditions every device on the ring has, whatever its model: the signal
@@ -966,14 +970,14 @@ mod tests {
     }
 
     #[test]
-    fn a_target_takes_commands_of_its_own_kind_only_and_none_that_is_absent() {
+    fn a_target_accepts_commands_of_its_own_kind_only_and_none_that_is_absent() {
         for value in Value::ONE_OF_EACH {
             for kind in TargetKind::ALL {
                 let a_command_of_it = TargetKind::of(&value) == *kind && !matches!(value, Value::Axis(_));
-                assert_eq!(kind.takes(&value), a_command_of_it, "{kind:?} and {value:?}");
+                assert_eq!(kind.accepts(&value), a_command_of_it, "{kind:?} and {value:?}");
             }
         }
-        assert!(!TargetKind::Float.takes(&Value::Float(None)));
+        assert!(!TargetKind::Float.accepts(&Value::Float(None)));
     }
 
     #[test]

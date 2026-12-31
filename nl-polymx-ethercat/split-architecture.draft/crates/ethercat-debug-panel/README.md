@@ -14,7 +14,7 @@ ethercat-debug-panel --server 127.0.0.1:50051
 
 Then open `http://127.0.0.1:8080`. `--help` lists the options. The first line is any machine's
 server, here PolyMX's built with the feature `simulated-ring`, which `--sim` needs; `--debug-objects` on it adds the panel's Objects view.
-On the simulated PolyMX nothing confirms the flipper up, so the sled takes no move until `SledFlipperProtection.bypass` is switched on in the page, which then shows `Sled.protection_bypassed` as raised.
+On the simulated PolyMX nothing confirms the flipper up, so the sled accepts no move until `SledFlipperProtection.bypass` is switched on in the page, which then shows `Sled.protection_bypassed` as raised.
 
 - `--server HOST:PORT`: the machine's gRPC interface. It may be on another computer.
 - `--listen IP:PORT`: what the page is served on. The default reaches this computer only.
@@ -69,16 +69,16 @@ period, below which nothing changes, to the interval at which the program sends 
 anyway. It holds for this page only and is kept in the browser per machine name.
 
 An axis with travel limits moves by its travel bar: a click on the bar, or a press released
-elsewhere on it, gives a move to that place, which is shown at the pointer while it is held;
+elsewhere on it, sends a move to that place, which is shown at the pointer while it is held;
 `Esc` gives it up. The limit at each end of the bar is a button that moves the axis to that end.
-A move given during a move takes its place, as the machine has it for any move. A step is a move
-to a position the page works out, since an axis need not take a move by a distance: that far from
+A move sent during a move replaces it, as the machine has it for any move. A step is a move
+to a position the page works out, since an axis need not accept a move by a distance: that far from
 where the axis's move ends, or from where it stands where it has no such end.
 
-**Together** collects commands instead of giving them: they are listed above the views in the order
-they were made, and `Give … together` gives them as one group, all in one period or none. Some
-signals need it, such as a move profile's `count`, which holds for the move it is given with. A
-stop is given at once all the same. A group that is not applied stays collected.
+**Together** collects commands instead of sending them: they are listed above the views in the order
+they were made, and `Send … together` sends them as one group, all in one period or none. Some
+signals need it, such as a move profile's `count`, which holds for the move it is sent with. A
+stop is sent at once all the same. A group that is not applied stays collected.
 
 A value no exchange ever carried reads "never read", not zero. A reading that stopped being
 fresh is dimmed and marked "stale". Without the machine's server the page says so, keeps what
@@ -148,10 +148,10 @@ without its enum's prefix.
   folded under and its parts, and the page's views in their order.
 - `GET /api/readings`: server-sent events. One `Follow` call per page.
 - A value is `{"boolean":true}`, `{"integer":"1200"}` or `{"float":40.5}`; an axis reads
-  `{"axis":"idle"}` and is given `{"axis_command":"enable"}`. An integer is text, since a page's
+  `{"axis":"idle"}` and is sent `{"axis_command":"enable"}`. An integer is text, since a page's
   numbers are exact up to 2^53 only. An absent measurement reads `{"float":null}`.
 - `POST /api/commands`: `{"commands":[{"target":"Lamp","value":{"boolean":true}}]}`, answered at
-  the group's outcome: `applied`, `rejected`, `not_given` or `failed`, with `by`, `reason` and `why`,
+  the group's outcome: `applied`, `rejected`, `not_queued` or `failed`, with `by`, `reason` and `why`,
   which of a rejection is the server's own sentence.
 - `POST /api/stand_in`: `{"page":1,"target":"Heartbeat","every_ms":100}`; 0 stops.
 - `POST /api/rate`: `{"page":1,"at_most_every_ms":50}`; the page's readings are followed anew.

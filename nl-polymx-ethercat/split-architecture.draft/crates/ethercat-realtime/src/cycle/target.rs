@@ -153,14 +153,14 @@ impl Target {
         of.fold(Limits::UNBOUNDED, |held, (_, limits)| held.within(*limits))
     }
 
-    /// A value written to the target, as the target's owner takes it. A value the target does not
-    /// take, and one that is not a finite number, is rejected, whoever gives it. A command its
+    /// A value written to the target, as the target's owner gets it. A value the target does not
+    /// accept, and one that is not a finite number, is rejected, whoever sends it. A command its
     /// axis does not have is rejected, and so is a move with a direction, which is for a rotary
     /// axis. A value outside the target's limits is rejected, and so is one that is outside the
     /// limits of the target's driver once converted. A move by a distance is held to the
     /// positions a move to where it ends is held to.
     pub fn to_device(&self, value: Value) -> Result<Value, Reason> {
-        if !self.info.kind.takes(&value) {
+        if !self.info.kind.accepts(&value) {
             return Err(Reason::WrongValueKind);
         }
         if !value.is_finite() {
@@ -226,9 +226,9 @@ pub(crate) struct AxisRecord {
     /// [`MOVE_SETTINGS`].
     pub parts: TargetId,
     /// What its driver reported last, whole and in the drive's values, with where the last move
-    /// it took ends as its [`AxisReading::target`].
+    /// it accepted ends as its [`AxisReading::target`].
     reading: AxisReading,
-    /// It was given a stop and still moves.
+    /// It was sent a stop and still moves.
     braking: Option<Braking>,
 }
 
@@ -275,14 +275,6 @@ impl AxisRecord {
         matches!(self.reading.state, AxisState::Moving | AxisState::Homing)
     }
 
-    /// Forgets where its last move ends once it is neither moving nor standing ready: homing,
-    /// switched off or in a fault, it is no longer on its way there.
-    pub fn drop_abandoned_end(&mut self) {
-        if !matches!(self.reading.state, AxisState::Idle | AxisState::Moving) {
-            self.drop_move_end();
-        }
-    }
-
     /// Forgets where its last move ends.
     pub fn drop_move_end(&mut self) {
         self.reading.target = None;
@@ -307,8 +299,8 @@ impl AxisRecord {
         self.reading.move_by_starts_at()
     }
 
-    /// Notes a command its driver took, with where a move by a distance started as it was given.
-    pub fn took(&mut self, command: DriveCommand, by_starts_at: i32) {
+    /// Notes a command its driver accepted, with where a move by a distance started as it was sent.
+    pub fn accepted(&mut self, command: DriveCommand, by_starts_at: i32) {
         // It switches an axis on that is off. One that is on goes on with what it does.
         if command == AxisCommand::Enable {
             return;
@@ -330,7 +322,7 @@ impl AxisRecord {
         self.braking.is_some_and(|braking| braking.then_off)
     }
 
-    /// It is given a stop and is then to be switched off.
+    /// It is sent a stop and is then to be switched off.
     pub fn stop_then_switch_off(&mut self) {
         let braking = self.braking.unwrap_or(Braking::BEGUN);
         self.braking = Some(Braking { then_off: true, ..braking });
@@ -340,7 +332,7 @@ impl AxisRecord {
     /// motion ([`DisableWhileMoving`]): the command itself, the stop that goes ahead of a
     /// disable, or `None` for a command that changes nothing because the axis is already on its
     /// way to being switched off. `slows_down_within` is in periods.
-    pub fn takes(&mut self, command: AxisCommand, slows_down_within: u32) -> Result<Option<AxisCommand>, Reason> {
+    pub fn accepts(&mut self, command: AxisCommand, slows_down_within: u32) -> Result<Option<AxisCommand>, Reason> {
         if self.is_to_be_switched_off() {
             return match command {
                 AxisCommand::Stop => Ok(Some(command)),
@@ -351,9 +343,9 @@ impl AxisRecord {
         if command != AxisCommand::Disable || !self.in_motion() {
             return Ok(Some(command));
         }
-        let stop_not_taken = self.braking.is_some_and(|braking| braking.no_slower_for >= slows_down_within);
+        let stop_ignored = self.braking.is_some_and(|braking| braking.no_slower_for >= slows_down_within);
         match self.setup.as_ref().map(|setup| setup.disable_while_moving).unwrap_or_default() {
-            DisableWhileMoving::Refuse if !stop_not_taken => Err(Reason::Axis(AxisRefusal::Busy)),
+            DisableWhileMoving::Refuse if !stop_ignored => Err(Reason::Axis(AxisRefusal::Busy)),
             DisableWhileMoving::StopFirst => {
                 self.stop_then_switch_off();
                 Ok(Some(AxisCommand::Stop))
@@ -362,7 +354,7 @@ impl AxisRecord {
         }
     }
 
-    /// Follows it for a period after it was given a stop. Whether it is to be switched off now:
+    /// Follows it for a period after it was sent a stop. Whether it is to be switched off now:
     /// it no longer moves, or has not slowed down for `slows_down_within` periods.
     pub fn brakes(&mut self, slows_down_within: u32) -> bool {
         let Some(braking) = self.braking else {
@@ -375,7 +367,7 @@ impl AxisRecord {
     }
 }
 
-/// How an axis that was given a stop slows down.
+/// How an axis that was sent a stop slows down.
 #[derive(Clone, Copy)]
 struct Braking {
     /// The lowest speed it had since the stop, either way round, in the device's values.
@@ -387,7 +379,7 @@ struct Braking {
 }
 
 impl Braking {
-    /// As the stop is given.
+    /// As the stop is sent.
     const BEGUN: Braking = Braking { slowest: u32::MAX, no_slower_for: 0, then_off: false };
 
     /// The same after a period in which the axis had this `speed`.

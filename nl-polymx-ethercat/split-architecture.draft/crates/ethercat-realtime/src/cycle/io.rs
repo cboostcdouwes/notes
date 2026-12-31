@@ -76,8 +76,8 @@ mod only_these {
 
 /// What a signal can hold: a level (`bool`), an integer (`i64`) or a float (`f64`).
 pub trait SignalValue: only_these::Value + Copy {
-    /// What setting an [`Output`] returns: nothing for a level, which every signal takes, and
-    /// for a number whether it was taken.
+    /// What setting an [`Output`] returns: nothing for a level, which every signal accepts, and
+    /// for a number whether it was accepted.
     type Done;
     #[doc(hidden)]
     fn value(self) -> Value;
@@ -85,7 +85,7 @@ pub trait SignalValue: only_these::Value + Copy {
     #[doc(hidden)]
     fn of(value: Value) -> Option<Self>;
     #[doc(hidden)]
-    fn done(taken: Result<(), Reason>) -> Self::Done;
+    fn done(accepted: Result<(), Reason>) -> Self::Done;
 }
 
 impl SignalValue for bool {
@@ -96,8 +96,8 @@ impl SignalValue for bool {
     fn of(value: Value) -> Option<bool> {
         value.boolean().ok()
     }
-    fn done(taken: Result<(), Reason>) {
-        taken.expect("a signal takes either level in every state");
+    fn done(accepted: Result<(), Reason>) {
+        accepted.expect("a signal accepts either level in every state");
     }
 }
 
@@ -109,8 +109,8 @@ impl SignalValue for i64 {
     fn of(value: Value) -> Option<i64> {
         value.integer().ok()
     }
-    fn done(taken: Result<(), Reason>) -> Result<(), Reason> {
-        taken
+    fn done(accepted: Result<(), Reason>) -> Result<(), Reason> {
+        accepted
     }
 }
 
@@ -122,8 +122,8 @@ impl SignalValue for f64 {
     fn of(value: Value) -> Option<f64> {
         value.float().ok()
     }
-    fn done(taken: Result<(), Reason>) -> Result<(), Reason> {
-        taken
+    fn done(accepted: Result<(), Reason>) -> Result<(), Reason> {
+        accepted
     }
 }
 
@@ -159,8 +159,8 @@ impl Limited for Axis {
     }
 }
 
-/// How long an axis that was given a stop may go on without slowing down before its power stage
-/// may be switched off in motion: its drive does not take the stop then. A gentle ramp takes as
+/// How long an axis that was sent a stop may go on without slowing down before its power stage
+/// may be switched off in motion: its drive ignores the stop then. A gentle ramp takes as
 /// long as it takes.
 pub(crate) const SLOWS_DOWN_WITHIN: Duration = Duration::from_secs(1);
 
@@ -248,18 +248,9 @@ impl Core {
         Ok(MoveRates { speed, acceleration })
     }
 
-    /// Forgets where an axis's last move ends that is no longer on its way there.
-    pub fn drop_abandoned_ends(&mut self) {
-        for target in &mut self.targets {
-            if let Some(axis) = &mut target.axis {
-                axis.drop_abandoned_end();
-            }
-        }
-    }
-
-    /// Follows every axis that was given a stop until it no longer moves. One that is to be
+    /// Follows every axis that was sent a stop until it no longer moves. One that is to be
     /// switched off then is, and also when it did not slow down for [`SLOWS_DOWN_WITHIN`]. An
-    /// axis whose driver does not take the disable yet is tried again in the next period.
+    /// axis whose driver does not accept the disable yet is tried again in the next period.
     /// Called after an exchange whose frame came back: the drives that are on the ring have
     /// their stop then. Where not every device took part no reading came with it, and an axis
     /// counts as moving on at the speed it read last. One whose drive does not answer has no
@@ -309,13 +300,13 @@ impl Core {
                 None => of.starts_with,
             };
             self.hand_over(target as TargetId, value)
-                .expect("a device takes an output's first value and an axis's stop in every state");
+                .expect("a device accepts an output's first value and an axis's stop in every state");
         }
         self.switch_off_stopped_axes();
     }
 
-    /// Whether a target takes this value now, for what the exchange with the ring has to do
-    /// with it: while the machine is out of control and while exchanges fail a device takes
+    /// Whether a target accepts this value now, for what the exchange with the ring has to do
+    /// with it: while the machine is out of control and while exchanges fail a device accepts
     /// only what its driver accepts without an exchange.
     pub fn takes_now(&self, target: TargetId, value: Value) -> Result<(), Reason> {
         let of = &self.targets[usize::from(target)];
@@ -334,12 +325,12 @@ impl Core {
 
     /// Writes a value to a target's owner: a device's driver, or the reading itself. A value
     /// [`Target::to_device`] rejects doesn't reach the owner, and an axis's command reaches it
-    /// as [`AxisRecord::takes`](super::target::AxisRecord::takes) gives it.
+    /// as [`AxisRecord::accepts`](super::target::AxisRecord::accepts) gives it.
     pub fn write(&mut self, target: TargetId, value: Value) -> Result<(), Reason> {
         let of = &mut self.targets[usize::from(target)];
         let value = match (of.to_device(value)?, &mut of.axis) {
-            (Value::AxisCommand(command), Some(axis)) => match axis.takes(command, self.slows_down_within)? {
-                Some(taken) => Value::AxisCommand(taken),
+            (Value::AxisCommand(command), Some(axis)) => match axis.accepts(command, self.slows_down_within)? {
+                Some(accepted) => Value::AxisCommand(accepted),
                 None => return Ok(()),
             },
             (other, _) => other,
@@ -379,7 +370,7 @@ impl Core {
                     && let Some(axis) = &mut self.targets[usize::from(target)].axis
                     && let Some(by_starts_at) = by_starts_at
                 {
-                    axis.took(command, by_starts_at);
+                    axis.accepted(command, by_starts_at);
                 }
                 Ok(())
             }
@@ -416,7 +407,7 @@ impl Io {
     /// a move a client commands in such a period.
     pub fn stop(&self, axis: Axis) {
         self.write(axis.0, Value::AxisCommand(AxisCommand::Stop))
-            .expect("a device takes an axis's stop in every state");
+            .expect("a device accepts an axis's stop in every state");
     }
 
     /// Asks for the machine's start state, for as long as a function asks in every period: from
@@ -435,11 +426,11 @@ impl Io {
     }
 
     /// Where `command` would have the axis's move end, in the axis's unit: for an `on_command`
-    /// function that holds an axis to positions, whichever way the move is given. The position
+    /// function that holds an axis to positions, whichever way the move is sent. The position
     /// of a move to one; for a move by a distance, that far from where the axis's last move
     /// ends, or from where the axis stands where it has no such end. `None` for a command that
     /// is no such move, and for an end that is no finite number, which the cycle rejects. An
-    /// `on_command` function is asked before the cycle looks whether the axis takes a move by a
+    /// `on_command` function is asked before the cycle looks whether the axis accepts a move by a
     /// distance at all.
     pub fn move_end(&self, axis: Axis, command: AxisCommand) -> Option<f64> {
         self.core.borrow().targets[usize::from(axis.0)].axis.as_ref()?.move_end(command)
@@ -473,7 +464,7 @@ pub trait Read: sealed::Handle + Copy {
 /// A handle [`Io::set`] takes.
 pub trait Set: sealed::Handle + Copy {
     type Value;
-    /// What the set returns: nothing where the target takes every value, the device's answer
+    /// What the set returns: nothing where the target accepts every value, the device's answer
     /// where it can refuse one.
     type Done;
     #[doc(hidden)]

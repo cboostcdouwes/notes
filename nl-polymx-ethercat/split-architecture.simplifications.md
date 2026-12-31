@@ -209,6 +209,10 @@ Details, code and fault tables: [drives](split-architecture.evidence/tests-as-sy
 | What comes of a call's commands | 19 → 1 | see above | Don't: the model is as hard to read as the code; run the 19 without threads instead |
 | Every value has its own name on the wire | 1 → 1 | 0 → 9 of 9 wrong translations | Do |
 
+**The "Do" rows are accepted (user, 2026-12-31)** and moved to the present draft, with the three gaps of the drivers, as four patches: [homing, rates and models](split-architecture.evidence/homing-rates-and-models.patch), then
+[control and queues](split-architecture.evidence/described-control-and-queues.patch), [IO-Link and safety controller](split-architecture.evidence/described-iolink-and-safety-controller.patch),
+[followers and names on the wire](split-architecture.evidence/described-followers-and-wire-names.patch). With all four: 1159 tests pass where the draft had 1251; 71 of 72 deliberate faults found, and the last changes nothing.
+
 Not built, worth doing: `fallback` as a state model (11 tests), the times of the cycle (10), what stops a start (about 25), the light lift as a table (6), supervision of every output (3), the limits of the sensor
 profile (6), the four debugging calls (6). To delete: 4 tests in `machine.rs` that repeat generic rules, and 6 of functions that only the test has. Best left alone: exact layouts, recorded incidents, the collision
 protection, 0.0.5's calls and sessions, setting up the ring again, wall-clock tests.
@@ -237,11 +241,13 @@ Both replace 66 tests, run every rule on both drives and let the simulated drive
 | Changes by `cargo-mutants` in the drivers noticed, with the tests that stay | about 500 of 537 | about 500 of 537 |
 | Repeats that passed under load | 32 of 32 | 32 of 32 |
 
-**Chosen: version 1 (user, 2026-12-31)**, on the condition that a shared test assumes little about the drivers. [Patch on the present draft](split-architecture.evidence/one-table-and-sequences-for-every-drive.patch): the table, the rules, the machine, the travel and the speeds are the same for every drive. A new drive gets one file in `tests/drives` (its entry in a machine file, a homing, and how its simulated drive gets a fault, loses its power, fails a homing, ignores commands). Which commands it has comes from the features its driver lists. 37 of 38 faults found, three times each; the workspace passes. Not merged yet.
+**Chosen: version 1 (user, 2026-12-31)**, on the condition that a shared test assumes little about the drivers. [Patch on the present draft](split-architecture.evidence/one-table-and-sequences-for-every-drive.patch): the table, the rules, the machine, the travel and the speeds are the same for every drive. A new drive gets one file in `tests/drives` (its entry in a machine file, a homing, and how its simulated drive gets a fault, loses its power, fails a homing, ignores commands). Which commands it has comes from the features its driver lists. 37 of 38 faults found, three times each; the workspace passes. Merged on 2026-12-31.
 
 The fault neither finds is in code that does nothing: [patch that removes it](split-architecture.evidence/end-of-a-move-forgotten-once.patch). Recommended: version 1. Version 2 has to predict every answer, so its model repeats the table.
 
-**No test notices these changes in the drivers** (about 10 more make no difference):
+**Found with the test of homing (2026-12-31), fixed in the patch: the iX7NH accepted a homing on a limit switch, or on a home switch in the travel, with no limit switch wired.** Startup takes that function off every input, so the axis would drive to the end of its travel. **High.** Both drives now make the same check (`Switches::check`, `cia402.rs`). 0.0.5's iX7NH homes on a stopper only.
+
+**No test noticed these changes in the drivers** (about 10 more make no difference); the first three are closed by [this patch](split-architecture.evidence/homing-rates-and-models.patch), for every drive and every device model:
 - Another device accepted as the drive (`Factory::is` in `ix7nh/mod.rs` and `ecomodul/mod.rs`). **Medium.**
 - The ECOMODUL's homing acceleration written in the wrong steps, and the ramp of a stop (`drive.rs`, `settings` and `configure`). **Medium.**
 - The ECOMODUL's homing check left out (`check_homing`, `missing_for`). **Medium.**

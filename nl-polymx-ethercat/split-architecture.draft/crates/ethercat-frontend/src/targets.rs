@@ -28,7 +28,7 @@ pub trait FrontTarget: Send + Sync {
         None
     }
 
-    /// The machine's commands that carry out a command to this target, taken by one cycle
+    /// The machine's commands that carry out a command to this target, read by one cycle
     /// together, or why it is refused before anything is sent. Runs on the caller's thread,
     /// with the readings of the latest published state, which can be one period old.
     fn commands(

@@ -46,11 +46,11 @@ class UnknownTarget(MachineError):
 
 
 class MayNotCommand(MachineError):
-    """The server takes no command from a client of this version of the interface."""
+    """The server accepts no command from a client of this version of the interface."""
 
 
 class QueueFull(MachineError):
-    """The machine's command queue had no room in time. Nothing was given to the machine."""
+    """The machine's command queue had no room in time. Nothing was sent to the machine."""
 
 
 class NoDebugAccess(MachineError):
@@ -71,15 +71,15 @@ class Rejected(MachineError):
     """A command was rejected. The commands of the call before it stay applied."""
 
     def __init__(self, rejection: pb.Rejection, command: int | None, target: str | None,
-                 given: bool, period: int):
+                 queued: bool, period: int):
         #: What the server said, as the interface has it, with its sentence for a person in
         #: `explanation`.
         self.rejection = rejection
         #: The place in the call, from 0, of the command the rejection is for, and its target.
         self.command = command
         self.target = target
-        #: False where nothing of the call was given to the machine; `period` is 0 then.
-        self.given = given
+        #: False where nothing of the call reached the machine; `period` is 0 then.
+        self.queued = queued
         self.period = period
         why = rejection.WhichOneof("why")
         #: A function block refused it: its name and its reason.
@@ -140,7 +140,7 @@ def _plain(value: pb.Value) -> object:
 
 
 def _value(value: object, kind: int) -> pb.Value:
-    """What a program gives a target of this kind, as the interface carries it. An int is a float
+    """What a program sends a target of this kind, as the interface carries it. An int is a float
     to a target of floats; anything else goes as what it is, for the server to refuse where that
     is not the target's kind."""
     if isinstance(value, pb.Value):
@@ -166,10 +166,10 @@ def axis(command: str, *value: int, **fields: object) -> pb.AxisCommand:
     if field.message_type is None:
         return pb.AxisCommand(**{command: value[0]})
     message = message_factory.GetMessageClass(field.message_type)
-    for name, given in fields.items():
+    for name, value in fields.items():
         described = message.DESCRIPTOR.fields_by_name.get(name)
-        if described is not None and described.enum_type is not None and isinstance(given, str):
-            fields[name] = _number(getattr(pb, described.enum_type.name), given)
+        if described is not None and described.enum_type is not None and isinstance(value, str):
+            fields[name] = _number(getattr(pb, described.enum_type.name), value)
     return pb.AxisCommand(**{command: message(**fields)})
 
 
@@ -215,7 +215,7 @@ class Machine:
         self.description: pb.Description = self._call(self._stub.Describe, pb.DescribeRequest())
         #: The machine's targets as the description has them, by name.
         self.targets: dict[str, pb.Target] = {target.name: target for target in self.description.targets}
-        #: Whether the server takes commands from this client's version of the interface.
+        #: Whether the server accepts commands from this client's version of the interface.
         self.may_command: bool = self._call(self._stub.Hello, pb.HelloRequest()).may_command
 
     def _call(self, method, request):
@@ -234,20 +234,20 @@ class Machine:
         return {reading.target: _reading(reading) for reading in told}
 
     def set(self, name: str, value: object) -> int:
-        """Gives one target a level (bool), a number (int or float) or an axis command (`axis`). Returns
+        """Sends one target a level (bool), a number (int or float) or an axis command (`axis`). Returns
         the cycle that applied it; raises `Rejected` where it was not applied."""
         return self.command([(name, value)])
 
     def command(self, commands: Iterable[tuple[str, object]]) -> int:
-        """Gives several commands as one group: one cycle takes them in this order and stops at
+        """Sends several commands as one group: one cycle carries them out in this order and stops at
         the first it rejects. Returns the cycle that applied them all; raises `Rejected`, which
         says which command it is for."""
         commands = list(commands)
         self.check(name for name, _ in commands)
-        given = [pb.TargetValue(target=name, value=_value(value, self.targets[name].kind))
-                 for name, value in commands]
+        sent = [pb.TargetValue(target=name, value=_value(value, self.targets[name].kind))
+                for name, value in commands]
         try:
-            outcome = self._call(self._stub.Command, pb.Commands(commands=given))
+            outcome = self._call(self._stub.Command, pb.Commands(commands=sent))
         except grpc.RpcError as error:
             if error.code() == grpc.StatusCode.FAILED_PRECONDITION:
                 raise MayNotCommand(error.details()) from None

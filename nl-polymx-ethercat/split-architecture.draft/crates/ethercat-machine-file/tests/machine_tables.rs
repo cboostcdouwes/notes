@@ -30,7 +30,7 @@ fn a_file_without_the_two_tables_states_no_size_and_no_limit() {
     let given = RealtimeConfig::default();
     let realtime = machine.realtime(given.clone());
     assert_eq!(realtime.max_commands_per_period, given.max_commands_per_period);
-    assert_eq!((machine.client_limits.unread, machine.client_limits.queue_wait), (None, None));
+    assert_eq!((machine.client_limits.unread, machine.client_limits.queue_wait_ms), (None, None));
 }
 
 #[test]
@@ -52,7 +52,7 @@ fn the_time_after_which_control_is_lost_is_the_files_where_it_states_one() {
 #[test]
 fn the_clients_limits_are_read_where_the_file_states_them() {
     let machine = Machine::parse(&clamp_with("[clients]\nqueue_wait_ms = 250\n")).unwrap();
-    assert_eq!(machine.client_limits.queue_wait, Some(Duration::from_millis(250)));
+    assert_eq!(machine.client_limits.queue_wait_ms, Some(250));
     assert_eq!(machine.client_limits.unread, None);
 }
 

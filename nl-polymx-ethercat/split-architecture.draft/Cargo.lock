@@ -676,6 +676,7 @@ dependencies = [
  "ethercat-port",
  "ethercat-realtime",
  "ethercat-testkit",
+ "proptest",
  "serde",
  "tracing",
 ]
@@ -719,6 +720,7 @@ dependencies = [
  "ethercat-port",
  "ethercat-realtime",
  "ethercat-testkit",
+ "proptest",
  "thiserror",
  "tokio",
  "tracing",
@@ -827,6 +829,7 @@ dependencies = [
  "ethercat-grpc",
  "ethercat-machine-file",
  "ethercat-server",
+ "ethercat-testkit",
  "tokio",
  "toml",
  "tonic",

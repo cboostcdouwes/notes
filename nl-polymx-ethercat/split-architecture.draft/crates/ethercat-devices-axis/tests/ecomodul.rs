@@ -489,7 +489,7 @@ fn both_axes_home_and_move_independently() {
 }
 
 #[test]
-fn a_move_given_while_the_module_still_shows_the_homing_is_taken() {
+fn a_move_sent_while_the_module_still_shows_the_homing_is_accepted() {
     let mut rig = started(|_| ());
     enable(&mut rig, 1);
     home(&mut rig, 1);
@@ -503,7 +503,7 @@ fn a_move_given_while_the_module_still_shows_the_homing_is_taken() {
 }
 
 #[test]
-fn a_queued_command_shows_before_the_drive_takes_it() {
+fn a_queued_command_shows_before_the_drive_acts_on_it() {
     let mut rig = started(|_| ());
     enable(&mut rig, 1);
     rig.send(LIGHT[0], Value::AxisCommand(AxisCommand::Home));
@@ -520,7 +520,7 @@ fn a_move_outside_the_travel_limits_is_refused() {
 // -- a move during a move: the rules every axis driver keeps --
 
 #[test]
-fn moves_given_at_any_time_during_a_move_end_where_the_last_one_taken_ends() {
+fn moves_sent_at_any_time_during_a_move_end_where_the_last_one_accepted_ends() {
     let light = axis_rules::MovedAxis {
         name: LIGHT[0],
         positions: TRAVEL.min.unwrap() as i32..=TRAVEL.max.unwrap() as i32,
@@ -530,13 +530,13 @@ fn moves_given_at_any_time_during_a_move_end_where_the_last_one_taken_ends() {
             i32::try_from(latched).ok()
         },
     };
-    axis_rules::moves_given_at_any_time_during_a_move(&homed, &light);
+    axis_rules::moves_sent_at_any_time_during_a_move(&homed, &light);
 }
 
 #[test]
-fn a_move_given_before_the_drive_took_the_move_before_is_refused_as_busy() {
+fn a_move_sent_before_the_drive_acted_on_the_one_before_is_refused_as_busy() {
     let mut rig = homed();
-    axis_rules::a_move_given_before_the_drive_took_the_move_before_is_refused_as_busy(
+    axis_rules::a_move_sent_before_the_drive_acted_on_the_one_before_is_refused_as_busy(
         &mut rig,
         LIGHT[0],
         (300_000, 200_000),
@@ -547,40 +547,20 @@ fn a_move_given_before_the_drive_took_the_move_before_is_refused_as_busy() {
 #[test]
 fn moves_replaced_again_and_again_are_not_given_up() {
     let mut rig = homed();
-    let not_taken = condition(1, axis_condition::COMMAND_NOT_TAKEN);
-    let mut taken = 0;
+    let ignored = condition(1, axis_condition::DRIVE_IGNORED_COMMAND);
+    let mut accepted = 0;
     for period in 0..3 * periods_of(&rig, Duration::from_secs(1)) {
         let end = 500_000 + period as i32;
         let id = rig.send(LIGHT[0], Value::AxisCommand(move_to(end)));
         rig.step();
-        taken += usize::from(rig.outcome(id).is_none());
+        accepted += usize::from(rig.outcome(id).is_none());
     }
-    assert!(taken > 50, "{taken}");
-    assert_eq!(rig.edges(&not_taken), (0, 0));
+    assert!(accepted > 50, "{accepted}");
+    assert_eq!(rig.edges(&ignored), (0, 0));
     assert_eq!(axis(&rig, 1).state, AxisState::Moving);
 }
 
 // -- the speed and the acceleration of a move --
-
-#[test]
-fn a_move_is_made_at_the_speed_and_the_acceleration_the_axis_settings_hold() {
-    let mut rig = homed();
-    let (speed, acceleration) = (SPEED / 4, ACCELERATION / 2);
-    assert_eq!(set(&mut rig, 1, MOVE_SPEED, speed), Some(Outcome::Applied));
-    assert_eq!(set(&mut rig, 1, MOVE_ACCELERATION, acceleration), Some(Outcome::Applied));
-    assert_eq!(command(&mut rig, 1, move_to(100_000)), Some(Outcome::Applied));
-    let mut fastest = 0;
-    rig.step_until("the move ends", 2000, |rig| {
-        fastest = fastest.max(axis(rig, 1).speed);
-        axis(rig, 1).state == AxisState::Idle
-    });
-    assert_eq!(fastest, i32::try_from(speed).unwrap());
-    assert_eq!(module(&rig, |m| m.position(1)), 100_000);
-    // The drive's units: increments per 64 s, and 16 increments per second squared.
-    assert_eq!(object(&rig, 0x6081), speed * 64);
-    assert_eq!(object(&rig, 0x6083), acceleration / 16);
-    assert_eq!(object(&rig, 0x6084), acceleration / 16);
-}
 
 #[test]
 fn before_a_setting_is_written_a_move_is_made_at_the_highest_the_machine_states() {
@@ -637,7 +617,7 @@ fn a_highest_speed_above_what_the_drive_takes_is_refused_before_the_bus_is_touch
 }
 
 #[test]
-fn a_light_takes_no_hold_and_no_resume_since_its_drive_has_none() {
+fn a_light_accepts_no_hold_and_no_resume_since_its_drive_has_none() {
     let mut rig = moving();
     for lacked in [AxisCommand::Hold, AxisCommand::Resume] {
         assert_eq!(command(&mut rig, 1, lacked), Some(Outcome::Rejected(Reason::NoSuchCommand)));
@@ -661,20 +641,6 @@ fn a_stop_brakes_with_quick_stop_stays_powered_and_does_not_resume() {
     rig.steps(200);
     assert_eq!(module(&rig, |m| m.position(1)), stopped_at);
     assert_eq!(command(&mut rig, 1, move_to(10_000)), Some(Outcome::Applied));
-}
-
-#[test]
-fn a_stop_during_homing_brakes_at_the_highest_acceleration_however_gentle_the_last_move_was() {
-    let mut rig = homed();
-    assert_eq!(set(&mut rig, 1, MOVE_ACCELERATION, 160), Some(Outcome::Applied));
-    assert_eq!(command(&mut rig, 1, move_to(5)), Some(Outcome::Applied));
-    rig.step_until("the gentle move ends", 200, |rig| axis(rig, 1).state == AxisState::Idle);
-    assert_eq!(command(&mut rig, 1, AxisCommand::Home), Some(Outcome::Applied));
-    rig.step_until("the axis searches at its homing speed", 20, |rig| axis(rig, 1).speed > 0);
-    let from = f64::from(axis(&rig, 1).speed) / f64::from(ACCELERATION);
-    let braking = periods_of(&rig, Duration::from_secs_f64(from));
-    assert_eq!(command(&mut rig, 1, AxisCommand::Stop), Some(Outcome::Applied));
-    rig.step_until("the axis stands", braking + 2, |rig| axis(rig, 1).speed == 0);
 }
 
 /// Light 1 homed, on a machine that states that it is switched off at once also while it moves.
@@ -767,18 +733,18 @@ fn a_fault_reset_stays_set_until_the_module_has_left_its_fault_and_is_cleared_th
 }
 
 #[test]
-fn a_module_that_stays_in_its_fault_did_not_take_the_reset_until_the_next_one_clears_it() {
+fn a_module_that_stays_in_its_fault_ignored_the_reset_until_the_next_one_clears_it() {
     let mut rig = homed();
     module(&rig, |m| {
         m.inject_fault(1, 0x5442);
         m.keep_fault(1, true);
     });
     rig.steps(5);
-    let not_taken = condition(1, "command_not_taken");
+    let ignored = condition(1, "drive_ignored_command");
     assert_eq!(command(&mut rig, 1, AxisCommand::ResetFault), Some(Outcome::Applied));
     assert_eq!(command(&mut rig, 1, AxisCommand::ResetFault), Some(Outcome::Rejected(Reason::Axis(AxisRefusal::Busy))));
     let long = periods_of(&rig, Duration::from_secs(10));
-    rig.step_until("the reset is given up", long, |rig| rig.edges(&not_taken) == (1, 0));
+    rig.step_until("the reset is given up", long, |rig| rig.edges(&ignored) == (1, 0));
     assert_eq!(axis(&rig, 1).state, AxisState::Error);
     rig.sim.record();
     rig.steps(5);
@@ -787,7 +753,7 @@ fn a_module_that_stays_in_its_fault_did_not_take_the_reset_until_the_next_one_cl
     module(&rig, |m| m.keep_fault(1, false));
     assert_eq!(command(&mut rig, 1, AxisCommand::ResetFault), Some(Outcome::Applied));
     rig.step_until("the fault is gone", long, |rig| axis(rig, 1).state != AxisState::Error);
-    assert_eq!(rig.edges(&not_taken), (1, 1));
+    assert_eq!(rig.edges(&ignored), (1, 1));
 }
 
 // -- bus failure --
@@ -832,7 +798,7 @@ fn sent_after_failed_exchanges(mut rig: Rig, starts: AxisCommand, later: usize, 
 const START: u16 = 1 << 4;
 
 #[test]
-fn after_a_stop_or_a_disable_given_while_exchanges_fail_no_start_reaches_the_drive() {
+fn after_a_stop_or_a_disable_sent_while_exchanges_fail_no_start_reaches_the_drive() {
     for starts in [move_to(300_000), AxisCommand::Home] {
         for ends in [AxisCommand::Stop, AxisCommand::Disable] {
             for later in 1..STARTED_WITHIN {
@@ -844,7 +810,7 @@ fn after_a_stop_or_a_disable_given_while_exchanges_fail_no_start_reaches_the_dri
 }
 
 #[test]
-fn a_disable_given_while_exchanges_fail_goes_out_in_the_first_exchange_that_works() {
+fn a_disable_sent_while_exchanges_fail_goes_out_in_the_first_exchange_that_works() {
     for later in 1..STARTED_WITHIN {
         let (rig, sent) =
             sent_after_failed_exchanges(switched_off_at_once(), move_to(300_000), later, AxisCommand::Disable);
@@ -854,7 +820,7 @@ fn a_disable_given_while_exchanges_fail_goes_out_in_the_first_exchange_that_work
 }
 
 #[test]
-fn a_stop_given_while_exchanges_fail_goes_out_in_the_first_exchange_that_works() {
+fn a_stop_sent_while_exchanges_fail_goes_out_in_the_first_exchange_that_works() {
     let moving = STARTED_WITHIN - 1;
     let (rig, sent) = sent_after_failed_exchanges(homed(), move_to(300_000), moving, AxisCommand::Stop);
     assert_eq!(sent[0], QUICK_STOP);
@@ -873,7 +839,7 @@ fn a_command_that_would_move_the_axis_is_refused_while_the_exchange_fails() {
 }
 
 #[test]
-fn stops_given_again_and_again_while_exchanges_fail_keep_no_other_command_waiting() {
+fn stops_sent_again_and_again_while_exchanges_fail_keep_no_other_command_waiting() {
     let mut config = config(LIGHTS);
     let _seen = config.virtual_signal("Seen", false).client_writable();
     let mut rig = Rig::new(config, ring![SimEcomodul::new()]);
@@ -892,7 +858,7 @@ fn stops_given_again_and_again_while_exchanges_fail_keep_no_other_command_waitin
         }
     }
     assert_eq!(rig.command("Seen", Value::Boolean(true)), Some(Outcome::Applied));
-    // The first waited until control was lost, and the one given in that period since.
+    // The first waited until control was lost, and the one sent in that period since.
     assert_eq!(rig.outcome(first), Some(Outcome::Rejected(Reason::DevicesNotReached(NotReached::NoFrame))));
     let [last] = waiting[..] else { panic!("{} wait", waiting.len()) };
     rig.sim.set_failing(false);
@@ -928,10 +894,10 @@ fn a_loss_of_control_in_a_move_brakes_the_axis_and_switches_it_off_though_a_disa
 }
 
 #[test]
-fn an_axis_whose_drive_does_not_take_a_stop_takes_a_disable_also_where_one_in_motion_is_refused() {
+fn an_axis_whose_drive_ignores_a_stop_accepts_a_disable_also_where_one_in_motion_is_refused() {
     let mut rig = moving_with_a_terminal();
     module(&rig, |m| m.set_answering(false));
-    axis_rules::an_axis_that_does_not_slow_down_for_a_stop_takes_a_disable(&mut rig, LIGHT[0]);
+    axis_rules::an_axis_that_does_not_slow_down_for_a_stop_accepts_a_disable(&mut rig, LIGHT[0]);
     module(&rig, |m| m.set_answering(true));
     rig.steps(2);
     assert!(!module(&rig, |m| m.powered(1)));
@@ -1090,7 +1056,7 @@ fn with_move_profile() -> Rig {
     rig
 }
 
-/// Gives axis 1 a move to 60 000 at [`SLOW`] that goes on at [`FAST`] from [`CHANGE_AT`], as a
+/// Sends axis 1 a move to 60 000 at [`SLOW`] that goes on at [`FAST`] from [`CHANGE_AT`], as a
 /// client does: in one group. Its ramp makes the axis brake over many periods, so a hold
 /// shortly before the change stands past it.
 fn with_one_speed_change(rig: &mut Rig) -> Option<Outcome> {

@@ -8,7 +8,7 @@ pub use ecomodul::Ecomodul;
 pub use ix7nh::Ix7nh;
 
 use ethercat_machine_file::Families;
-use ethercat_realtime::AxisSetup;
+use ethercat_realtime::{AxisSetup, HomingMethod};
 use ethercat_testkit::SimDevice;
 
 pub trait DriveUnderTest: Copy + 'static {
@@ -19,8 +19,15 @@ pub trait DriveUnderTest: Copy + 'static {
 
     /// The entry of the drive in a machine file, below its position.
     const DEVICE: &'static str;
-    /// What the signal of its axis states there beside its device and kind.
-    const SIGNAL: &'static str;
+    /// What the entry may state beside that of what is wired to the drive, a line each.
+    const WIRED: &'static [&'static str] = &[];
+    /// What the signal of its axis may state there beside its device and kind, a line each.
+    const SIGNAL: &'static [&'static str];
+    /// Those of them that go with [`setup`](Self::setup).
+    const SIGNAL_OF_ITS_HOMING: &'static [&'static str];
+
+    /// How many kinds of homing method the drive has.
+    const KINDS_OF_HOMING: usize = HomingMethod::KINDS;
 
     /// With a homing the drive has.
     fn setup() -> AxisSetup;

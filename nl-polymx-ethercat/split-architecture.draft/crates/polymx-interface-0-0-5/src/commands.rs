@@ -1,9 +1,9 @@
-//! Giving a session's commands, and the status a refusal is answered with.
+//! Sending a session's commands, and the status a refusal is answered with.
 
 use super::machine::MachineOf005;
 use super::session_metadata::refused;
 use super::sessions::{Authority, Place, Receipt};
-use ethercat_frontend::{GivenCommands, NotGiven, explanation};
+use ethercat_frontend::{NotQueued, QueuedCommands, explanation};
 use ethercat_port::{AxisRefusal, CommandId, Description, Outcome, Reason, TargetId, Value};
 use std::time::Instant;
 use tonic::{Code, Status};
@@ -12,7 +12,7 @@ use tracing::Instrument;
 /// The status 0.0.5's clients get for a refusal: 0.0.5's own code where it refuses for the same
 /// reason, and FAILED_PRECONDITION where it has no such refusal. After CANCELLED,
 /// DEADLINE_EXCEEDED, UNKNOWN, UNAVAILABLE, INTERNAL or DATA_LOSS its Python client takes the
-/// command for one that may have been carried out, and gives no other until its session is
+/// command for one that may have been carried out, and sends no other until its session is
 /// released: a refusal is never one of them.
 pub(crate) fn refusal_status(reason: Reason, machine: &Description) -> Status {
     let code = match reason {
@@ -25,35 +25,35 @@ pub(crate) fn refusal_status(reason: Reason, machine: &Description) -> Status {
     Status::new(code, explanation(reason, machine))
 }
 
-/// The status 0.0.5's clients get where commands were not given to the machine.
-fn not_given_status(why: NotGiven, machine: &Description) -> Status {
+/// The status 0.0.5's clients get where commands were not queued.
+fn not_queued_status(why: NotQueued, machine: &Description) -> Status {
     match why {
-        NotGiven::Rejected { reason, .. } => refusal_status(reason, machine),
-        NotGiven::QueueFull => Status::resource_exhausted(why.to_string()),
+        NotQueued::Rejected { reason, .. } => refusal_status(reason, machine),
+        NotQueued::QueueFull => Status::resource_exhausted(why.to_string()),
         other => Status::unavailable(other.to_string()),
     }
 }
 
 impl MachineOf005 {
-    /// Gives a session's commands together, as one group where they are several.
-    pub(crate) async fn give(
+    /// Sends a session's commands together, as one group where they are several.
+    pub(crate) async fn send(
         &self,
         authority: &Authority,
         commands: &[(TargetId, Value)],
-    ) -> Result<GivenCommands, Status> {
+    ) -> Result<QueuedCommands, Status> {
         // At the level that is always written, so that a warning has it where the log starts at
-        // warnings. Around the giving alone: a line about another session, such as one that
+        // warnings. Around the sending alone: a line about another session, such as one that
         // expired, is not to be in it.
         let session = tracing::error_span!("0.0.5 session", generation = authority.generation);
-        let given = self.clients.give(commands).instrument(session).await;
-        given.map_err(|why| not_given_status(why, self.clients.description()))
+        let queued = self.clients.send(commands).instrument(session).await;
+        queued.map_err(|why| not_queued_status(why, self.clients.description()))
     }
 
     /// Waits until the devices have the commands.
-    pub(crate) async fn applied(&self, given: GivenCommands) -> Result<CommandId, Status> {
-        let id = given.id;
+    pub(crate) async fn applied(&self, queued: QueuedCommands) -> Result<CommandId, Status> {
+        let id = queued.id;
         let ended = || Status::unavailable("the realtime part ended before the outcome was known");
-        match given.answer().await.ok_or_else(ended)?.outcome {
+        match queued.answer().await.ok_or_else(ended)?.outcome {
             Outcome::Applied => Ok(id),
             Outcome::Rejected(reason) => Err(refusal_status(reason, self.clients.description())),
         }
@@ -76,7 +76,7 @@ impl MachineOf005 {
         credited.map_err(|_| Status::unknown("the command was carried out, and its session ended meanwhile"))
     }
 
-    /// Gives a session's commands together, waits until the devices have them and credits the
+    /// Sends a session's commands together, waits until the devices have them and credits the
     /// session with `places`.
     pub(crate) async fn commanded(
         &self,
@@ -85,7 +85,7 @@ impl MachineOf005 {
         commands: &[(TargetId, Value)],
     ) -> Result<Receipt, Status> {
         self.renewed(authority)?;
-        let command = self.applied(self.give(authority, commands).await?).await?;
+        let command = self.applied(self.send(authority, commands).await?).await?;
         self.credited(authority, places, command)
     }
 }
@@ -130,7 +130,7 @@ mod tests {
         ] {
             assert_eq!(refusal_status(reason, &machine()).code(), code, "{reason:?}");
         }
-        assert_eq!(not_given_status(NotGiven::QueueFull, &machine()).code(), Code::ResourceExhausted);
+        assert_eq!(not_queued_status(NotQueued::QueueFull, &machine()).code(), Code::ResourceExhausted);
     }
 
     #[test]

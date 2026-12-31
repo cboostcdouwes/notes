@@ -1,6 +1,6 @@
 //! The pump thread: the port's one reader. It never waits for a client or for the queue.
 
-use crate::client::{Answer, CYCLE_DISPLAY_GROUP, ClientLimits, Clients, DescribedMachine, NotGiven, Told};
+use crate::client::{Answer, CYCLE_DISPLAY_GROUP, ClientLimits, Clients, DescribedMachine, NotQueued, Told};
 use crate::command_log::AlikeCalls;
 use crate::log_allowance::LogAllowances;
 use crate::targets::FrontTarget;
@@ -16,7 +16,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use tokio::sync::mpsc::error::TrySendError;
 use tokio::sync::{Notify, mpsc, oneshot};
 
-/// The place of an abstraction among the front end's own targets, and what a command gives it.
+/// The place of an abstraction among the front end's own targets, and what a command sends it.
 pub(crate) type ToAbstraction = (usize, Value);
 
 /// The id of a call whose commands are in the queue, and the way its answer comes.
@@ -26,14 +26,14 @@ pub(crate) type InTheQueue = (CommandId, oneshot::Receiver<Answer>);
 struct Call {
     /// The machine's commands it became, each with its target and, once known, its outcome.
     parts: Vec<(TargetId, Option<Outcome>)>,
-    /// The abstraction the command was for and what it was given, if it was for one.
+    /// The abstraction the command was for and what it was sent, if it was for one.
     front: Option<ToAbstraction>,
     answer: oneshot::Sender<Answer>,
 }
 
 /// The port's one way in, and the calls whose answer is still to come.
 struct Sending {
-    /// `None` once the pump has ended: a command given after that would be carried out without
+    /// `None` once the pump has ended: a command sent after that would be carried out without
     /// anyone hearing of it.
     commands: Option<Commands>,
     last_id: CommandId,
@@ -104,12 +104,12 @@ impl Shared {
     }
 
     /// The machine's commands for the commands of a call, and the abstraction it was for with
-    /// what it was given.
+    /// what it was sent.
     pub(crate) fn parts(
         &self,
         commands: &[(TargetId, Value)],
-    ) -> Result<(Vec<(TargetId, Value)>, Option<ToAbstraction>), NotGiven> {
-        let rejected = |reason, command| NotGiven::Rejected { reason, command };
+    ) -> Result<(Vec<(TargetId, Value)>, Option<ToAbstraction>), NotQueued> {
+        let rejected = |reason, command| NotQueued::Rejected { reason, command };
         if let [(target, value)] = *commands
             && let Some(front) = self.front(target)
         {
@@ -131,12 +131,12 @@ impl Shared {
         &self,
         parts: &[(TargetId, Value)],
         front: Option<ToAbstraction>,
-    ) -> Result<Option<InTheQueue>, NotGiven> {
+    ) -> Result<Option<InTheQueue>, NotQueued> {
         let mut sending = self.sending();
         let id = sending.last_id + 1;
         let commands = (id..).zip(parts).map(|(id, &(target, value))| Command { id, target, value });
         let commands: Vec<Command> = commands.collect();
-        if sending.commands.as_mut().ok_or(NotGiven::Ended)?.submit_all(&commands).is_err() {
+        if sending.commands.as_mut().ok_or(NotQueued::Ended)?.submit_all(&commands).is_err() {
             return Ok(None);
         }
         let (tell, answer) = oneshot::channel();
@@ -162,8 +162,8 @@ pub enum StartError {
     #[error("the abstractions do not fit the machine: {}", .0.join("; "))]
     MadeOf(Vec<String>),
     /// Abstractions that have the name of another target.
-    #[error("the names are taken already: {}", .0.join(", "))]
-    NameTaken(Vec<String>),
+    #[error("the names are in use already: {}", .0.join(", "))]
+    NameInUse(Vec<String>),
     #[error("the pump thread did not start: {0}")]
     Thread(#[from] io::Error),
 }
@@ -172,10 +172,10 @@ pub enum StartError {
 /// target an abstraction is made of described as a part of it.
 fn with_abstractions(machine: &Description, targets: &[Box<dyn FrontTarget>]) -> Result<Description, StartError> {
     let mut described = machine.clone();
-    let mut taken = Vec::new();
+    let mut in_use = Vec::new();
     for info in targets.iter().map(|target| target.info(machine)) {
         if described.target(&info.name).is_some() {
-            taken.push(info.name.clone());
+            in_use.push(info.name.clone());
         }
         described.targets.push(info);
     }
@@ -204,9 +204,9 @@ fn with_abstractions(machine: &Description, targets: &[Box<dyn FrontTarget>]) ->
             }
         }
     }
-    match (problems.is_empty(), taken.is_empty()) {
+    match (problems.is_empty(), in_use.is_empty()) {
         (false, _) => Err(StartError::MadeOf(problems)),
-        (true, false) => Err(StartError::NameTaken(taken)),
+        (true, false) => Err(StartError::NameInUse(in_use)),
         (true, true) => Ok(described),
     }
 }
@@ -233,6 +233,17 @@ pub fn described(machine: &Description, targets: &[Box<dyn FrontTarget>]) -> Res
 /// machine's abstractions; they follow the machine's own targets in the description clients
 /// get, which shows what each is made of as its parts.
 pub fn start(port: Port, targets: Vec<Box<dyn FrontTarget>>, limits: ClientLimits) -> Result<Clients, StartError> {
+    let (clients, pump, updates) = prepared(port, targets, limits)?;
+    std::thread::Builder::new().name("pump".into()).spawn(move || pump.run(updates))?;
+    Ok(clients)
+}
+
+/// The front end before its thread runs.
+fn prepared(
+    port: Port,
+    targets: Vec<Box<dyn FrontTarget>>,
+    limits: ClientLimits,
+) -> Result<(Clients, Pump, Updates), StartError> {
     let Port { description, commands, updates, mailbox } = port;
     let described = described(&description, &targets)?;
     let shared = Arc::new(Shared {
@@ -252,8 +263,7 @@ pub fn start(port: Port, targets: Vec<Box<dyn FrontTarget>>, limits: ClientLimit
     let (requests, requested) = std::sync::mpsc::channel();
     let clients = Clients { shared: shared.clone(), requests, described };
     let pump = Pump { shared, requested, followers: Vec::new(), to_send: Vec::new() };
-    std::thread::Builder::new().name("pump".into()).spawn(move || pump.run(updates))?;
-    Ok(clients)
+    Ok((clients, pump, updates))
 }
 
 /// The way a client's readings go to it.
@@ -385,33 +395,39 @@ impl Drop for Pump {
 
 impl Pump {
     fn run(mut self, mut updates: Updates) {
-        while let Some(update) = updates.wait() {
-            let state = Arc::new(update.state.clone());
-            let before = std::mem::replace(&mut *self.shared.state.lock().expect("no holder panics"), state.clone());
-            let readings = &state.readings;
-            self.shared.dropped_changes.fetch_add(update.events_lost, Ordering::Relaxed);
-            // Read after the update was taken and before its events: who asked to follow before
-            // one of these changes came is told it.
-            while let Ok(request) = self.requested.try_recv() {
-                self.follow(request, &before, &state);
-            }
-            for event in update.events {
-                match event {
-                    Event::Outcome { id, outcome, period, .. } => self.outcome(id, outcome, period),
-                    Event::Changed { target, value, period, .. } => {
-                        // No fresher than the period it came in, also where it is told later.
-                        let fresh_at = readings[usize::from(target)].fresh_at.map(|fresh_at| fresh_at.min(period));
-                        let change = Told { target, reading: Reading { value, fresh_at }, period };
-                        self.followers.retain_mut(|follower| follower.changed(change));
-                    }
-                    _ => {}
-                }
-            }
-            self.followers.retain_mut(|follower| follower.published(&self.shared, &state));
-            self.send_own();
-            // The cycle took what was queued before it published this state.
-            self.shared.room.notify_waiters();
+        while self.update(&mut updates) {}
+    }
+
+    /// Waits until the cycle has published a newer period and tells everyone what came with it.
+    /// Whether the realtime part goes on.
+    fn update(&mut self, updates: &mut Updates) -> bool {
+        let Some(update) = updates.wait() else { return false };
+        let state = Arc::new(update.state.clone());
+        let before = std::mem::replace(&mut *self.shared.state.lock().expect("no holder panics"), state.clone());
+        let readings = &state.readings;
+        self.shared.dropped_changes.fetch_add(update.events_lost, Ordering::Relaxed);
+        // Read after the update was taken and before its events: who asked to follow before
+        // one of these changes came is told it.
+        while let Ok(request) = self.requested.try_recv() {
+            self.follow(request, &before, &state);
         }
+        for event in update.events {
+            match event {
+                Event::Outcome { id, outcome, period, .. } => self.outcome(id, outcome, period),
+                Event::Changed { target, value, period, .. } => {
+                    // No fresher than the period it came in, also where it is told later.
+                    let fresh_at = readings[usize::from(target)].fresh_at.map(|fresh_at| fresh_at.min(period));
+                    let change = Told { target, reading: Reading { value, fresh_at }, period };
+                    self.followers.retain_mut(|follower| follower.changed(change));
+                }
+                _ => {}
+            }
+        }
+        self.followers.retain_mut(|follower| follower.published(&self.shared, &state));
+        self.send_own();
+        // The cycle read what was queued before it published this state.
+        self.shared.room.notify_waiters();
+        true
     }
 
     /// Starts a follow. The changes that came with the state `present` have not been told yet,
@@ -456,7 +472,7 @@ impl Pump {
         }
         let mut sending = self.shared.sending();
         let Sending { commands: Some(commands), last_id, .. } = &mut *sending else { return };
-        // One by one, not as a group: each is to be taken whatever becomes of the others.
+        // One by one, not as a group: each is to be carried out whatever becomes of the others.
         let mut sent = 0;
         for &(target, value) in &self.to_send {
             let id = *last_id + 1;
@@ -469,3 +485,6 @@ impl Pump {
         self.to_send.drain(..sent);
     }
 }
+
+#[cfg(test)]
+mod histories;

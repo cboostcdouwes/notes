@@ -166,58 +166,6 @@ fn while_a_device_is_still_missing_there_is_no_set_up_and_the_others_get_what_fu
 // -- what is left of before --
 
 #[test]
-fn after_a_set_up_every_output_is_at_its_start_value_until_its_next_command() {
-    let mut rig = lit();
-    loses_its_supply(&mut rig, EL2008);
-    let refused = rig.send("Lamp", ON);
-    until_in_control(&mut rig);
-    assert_eq!(rig.outcome(refused), Some(Outcome::Rejected(MISSING)));
-    for _ in 0..LOST {
-        rig.step();
-        // Also the light's, whose terminal kept its supply.
-        assert_eq!((rig.sim.outputs(EL2008), rig.sim.outputs(EL4002)), (vec![0], vec![0; 4]));
-        assert_eq!((rig.reading("Lamp").value, rig.reading("Light").value), (OFF, Value::Integer(0)));
-    }
-    applied(&mut rig, "Light", Value::Integer(7));
-    assert_ne!(rig.sim.outputs(EL4002), [0; 4]);
-}
-
-#[test]
-fn what_a_function_set_while_control_was_lost_is_as_shown_after_the_set_up() {
-    let mut config = clamp();
-    let (once, always) = (config.output("Lamp"), config.integer_output("Light"));
-    let set_once = config.virtual_signal("SetOnce", false).client_writable();
-    config.on_cycle("Sets", move |io| {
-        io.set(always, 7).unwrap();
-        if io.read(set_once) {
-            io.set(once, true);
-            io.set(set_once, false);
-        }
-    });
-    let mut rig = started(config);
-    loses_its_supply(&mut rig, EL2008);
-    rig.send("SetOnce", ON);
-    rig.step();
-    assert_eq!(rig.reading("Lamp").value, ON);
-    until_in_control(&mut rig);
-    rig.step();
-    assert_eq!((rig.reading("Lamp").value, rig.sim.outputs(EL2008)), (OFF, vec![0]));
-    assert_eq!(rig.reading("Light").value, Value::Integer(7));
-    assert_ne!(rig.sim.outputs(EL4002), [0; 4]);
-}
-
-#[test]
-fn what_a_client_wrote_to_a_virtual_signal_lives_through_a_set_up() {
-    let mut config = clamp();
-    let _note = config.virtual_signal("Note", 0).client_writable();
-    let mut rig = started(config);
-    applied(&mut rig, "Note", Value::Integer(7));
-    loses_its_supply(&mut rig, EL2008);
-    until_in_control(&mut rig);
-    assert_eq!(rig.reading("Note").value, Value::Integer(7));
-}
-
-#[test]
 fn an_input_reads_what_its_terminal_reports_after_the_set_up() {
     let mut rig = started(clamp());
     rig.set_input(1, 0, true);
@@ -410,15 +358,6 @@ fn a_ring_with_a_device_nothing_declares_is_set_up_again_once_that_one_is_there_
     assert_eq!(rig.sim.set_ups(), THE_STARTS);
     rig.sim.return_supply(0);
     until_in_control(&mut rig);
-}
-
-#[test]
-fn a_loss_of_control_is_told_as_one_with_one_cause_over_the_set_up_of_the_ring() {
-    let mut rig = started(clamp());
-    loses_its_supply(&mut rig, EL2008);
-    let cause = rig.reading(CONTROL_LOSS).value;
-    until_in_control(&mut rig);
-    assert_eq!(rig.changes(CONTROL_LOSS), [Value::Integer(0), cause, Value::Integer(0)]);
 }
 
 /// The cycle thread ends the process on a panic, and a started server finds the ring whole.

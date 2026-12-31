@@ -104,14 +104,14 @@ pub trait Device: CloneDevice + Send + 'static {
 
     /// A client's command or a function's set for one of the device's targets. The value is of
     /// the kind the target was declared with. Either level of a boolean output and an axis's stop
-    /// are taken in every state: a function sets them without an answer. So is the value an
+    /// are accepted in every state: a function sets them without an answer. So is the value an
     /// output was declared with, which the cycle gives it when control of the machine is lost.
     /// Must not allocate or block.
     fn apply(&mut self, _target: Local, _value: Value, _io: &mut DeviceIo) -> Result<(), Reason> {
         Err(Reason::ReadOnly)
     }
 
-    /// Whether this command is taken although the last exchange failed or the machine is out of
+    /// Whether this command is accepted although the last exchange failed or the machine is out of
     /// control. The cycle refuses every other command in that state.
     fn accepts_without_exchange(&self, _target: Local, _value: &Value) -> bool {
         false
@@ -249,7 +249,7 @@ pub struct TargetSetup<'a> {
 #[non_exhaustive]
 pub struct Capabilities {
     /// The drive starts its own position over after every stated turn, reads from zero up to
-    /// the turn, and takes a move to a position beyond the turn or below zero as a move that
+    /// the turn, and accepts a move to a position beyond the turn or below zero as a move that
     /// far on from where it stands. Left false, the drive has no rotary axis: a counted
     /// position ends where the drive's counter is full. Nothing reads it yet: a rotary axis is
     /// not built.
@@ -258,7 +258,7 @@ pub struct Capabilities {
     /// the machine states a kept reference, the start reports a problem of the configuration:
     /// a drive that loses its position by itself is not overruled.
     pub keeps_reference: bool,
-    /// What the driver can do with an axis beyond what every axis takes. The cycle rejects every
+    /// What the driver can do with an axis beyond what every axis accepts. The cycle rejects every
     /// command of another feature before it reaches the driver, and the start reports a problem
     /// of the configuration where the machine states one for the axis that is missing. A
     /// driver states [`AxisFeature::RelativePositioning`] only where its drive moves by a
@@ -269,7 +269,7 @@ pub struct Capabilities {
 }
 
 /// What an axis's driver is told: an axis command whose amounts are whole numbers of the
-/// drive's units. The cycle makes it of the command a client or a function block gave in the
+/// drive's units. The cycle makes it of the command a client or a function block sent in the
 /// axis's unit.
 pub type DriveCommand = AxisCommand<i32>;
 
@@ -293,10 +293,10 @@ pub struct AxisReading<Amount = i32> {
     pub position: Amount,
     /// Per second.
     pub speed: Amount,
-    /// Where the last move the axis took ends, while the axis moves there or stands there.
+    /// Where the last move the axis accepted ends, while the axis moves there or stands there.
     /// `None` once the axis was stopped, homed, switched off or in a fault, and before its
-    /// first move. The cycle keeps it, not the drive's driver, which only tells when the drive
-    /// ended the move by itself ([`DeviceIo::drop_move_end`]).
+    /// first move. The cycle keeps it, not the drive's driver, which tells
+    /// when the move ended without a command ([`DeviceIo::drop_move_end`]).
     pub target: Option<Amount>,
     /// From a driver in 0.1% of rated torque, `None` when the drive doesn't report it; to a
     /// function block in percent, with the drive's decimals.
@@ -337,7 +337,7 @@ impl AxisReading {
 }
 
 /// The speed and the acceleration an axis's driver makes a move with, in the drive's values:
-/// what the axis's two settings ([`ethercat_port::axis_part`]) hold when the move is given.
+/// what the axis's two settings ([`ethercat_port::axis_part`]) hold when the move is sent.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct MoveRates {
     pub speed: u32,
@@ -400,8 +400,8 @@ impl DeviceIo<'_> {
 
     /// Forgets where the axis's last move ends: a move by a distance then starts from where the
     /// axis stands. For a driver whose axis neither goes to that end nor stands there although no
-    /// command ended the move, as where the drive braked by itself. Calling it every period is
-    /// fine.
+    /// command ended the move: after a fault, without power, or where the drive braked by itself.
+    /// Calling it every period is fine.
     pub fn drop_move_end(&mut self, axis: Local) {
         if let Some(record) = &mut self.targets[usize::from(self.own[usize::from(axis)])].axis {
             record.drop_move_end();

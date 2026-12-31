@@ -83,7 +83,7 @@ impl DriversAlone {
         });
     }
 
-    /// `rates` is what a move is made with, as the cycle gives it with a move.
+    /// `rates` is what a move is made with, as the cycle sends it with a move.
     pub fn apply(
         &mut self,
         position: u16,

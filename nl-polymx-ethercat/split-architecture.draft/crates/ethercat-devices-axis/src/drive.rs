@@ -3,7 +3,7 @@
 
 use crate::axis::{Axis, CONDITIONS, Model, Stated};
 use crate::limits::{highest, highest_acceleration, most_torque, travel};
-use crate::objects::{NotTaken, Setting, setting};
+use crate::objects::{IfRefused, Setting, setting};
 use crate::process_data::{Entry, ProcessData};
 use ethercat_port::{AxisCommand, Limits, Quantity, Reason, Value, axis_condition};
 use ethercat_realtime::{
@@ -61,7 +61,7 @@ pub(crate) struct Setup {
 impl Setup {
     /// The objects CiA 402 has for a homing and for the software position limits, where the drive
     /// is given `travel`.
-    pub fn settings(&self, model: &Model, homing_speeds: NotTaken, travel: Option<(i32, i32)>) -> Vec<Setting> {
+    pub fn settings(&self, model: &Model, homing_speeds: IfRefused, travel: Option<(i32, i32)>) -> Vec<Setting> {
         let speed = |speed: u32| speed * model.speed_steps;
         let homing = self.homing;
         let mut settings = vec![
@@ -248,7 +248,7 @@ impl<D: Drive> Device for Drives<D> {
         Ok(())
     }
 
-    /// While the exchange fails nothing reaches the drive, so an axis takes only what makes it
+    /// While the exchange fails nothing reaches the drive, so an axis accepts only what makes it
     /// stand or powerless: the first exchange after the failure then carries that, and not the
     /// interrupted move.
     fn accepts_without_exchange(&self, _target: Local, value: &Value) -> bool {

@@ -72,24 +72,24 @@ impl Played {
         Played { clients: start(port, Vec::new(), limits).unwrap(), cycle, period: 0 }
     }
 
-    /// One period, in which every queued command is taken and comes to this.
+    /// One period, in which every queued command is read and comes to this.
     fn step(&mut self, outcomes: &[Outcome]) {
         self.period += 1;
-        assert_eq!(self.cycle.take_commands(), outcomes.len());
+        assert_eq!(self.cycle.read_commands(), outcomes.len());
         for outcome in outcomes {
-            let taken = self.cycle.pop_command().expect("a taken command");
-            self.cycle.outcome(taken.command.id, *outcome, self.period);
+            let queued = self.cycle.pop_command().expect("a queued command");
+            self.cycle.outcome(queued.command.id, *outcome, self.period);
         }
         self.cycle.state_mut().period = self.period;
         self.cycle.publish();
     }
 
-    /// A call that gives these commands through a handle of its own, and is answered once each
+    /// A call that sends these commands through a handle of its own, and is answered once each
     /// has come to the outcome at its place.
     async fn call(&mut self, commands: &[(TargetId, Value)], outcomes: &[Outcome]) {
-        let given = in_time(self.clients.clone().give(commands)).await.unwrap();
+        let queued = in_time(self.clients.clone().send(commands)).await.unwrap();
         self.step(outcomes);
-        in_time(given.answer()).await.expect("the realtime part runs");
+        in_time(queued.answer()).await.expect("the realtime part runs");
     }
 }
 
@@ -116,7 +116,7 @@ async fn line_of(commands: &[(TargetId, Value)], outcomes: &[Outcome]) -> LogLin
 }
 
 #[tokio::test]
-async fn a_call_is_one_line_that_tells_which_targets_were_given_which_values() {
+async fn a_call_is_one_line_that_tells_which_targets_were_sent_which_values() {
     let enable = Value::AxisCommand(AxisCommand::Enable);
     let line = line_of(&[(VALVE, ON), (AXIS, enable), (LIFT, enable)], &[Outcome::Applied; 3]).await;
     assert_eq!(line.field("target"), Some("Valve; Axis; Lift"));
@@ -126,27 +126,27 @@ async fn a_call_is_one_line_that_tells_which_targets_were_given_which_values() {
 }
 
 #[tokio::test]
-async fn a_line_is_written_in_the_span_its_commands_were_given_in_wherever_the_answer_is_awaited() {
+async fn a_line_is_written_in_the_span_its_commands_were_sent_in_wherever_the_answer_is_awaited() {
     let log = ReadLog::start();
     let mut machine = Played::new();
     let [one, other] = ["one", "other"].map(|caller| tracing::error_span!("call", caller));
-    let given = in_time(machine.clients.give(&[(VALVE, ON)]).instrument(one.clone())).await.unwrap();
+    let queued = in_time(machine.clients.send(&[(VALVE, ON)]).instrument(one.clone())).await.unwrap();
     machine.step(&[Outcome::Applied]);
-    in_time(given.answer().instrument(other)).await.unwrap();
-    in_time(machine.clients.give(&[(NOBODYS, ON)]).instrument(one)).await.unwrap_err();
+    in_time(queued.answer().instrument(other)).await.unwrap();
+    in_time(machine.clients.send(&[(NOBODYS, ON)]).instrument(one)).await.unwrap_err();
     let callers: Vec<_> = log.lines().iter().map(|line| line.field("caller").map(str::to_owned)).collect();
     assert_eq!(callers, [Some("one".to_owned()), Some("one".to_owned())]);
 }
 
 #[tokio::test]
 async fn a_number_is_told_with_its_kind_an_integer_with_all_its_digits_and_a_float_with_its_decimals() {
-    for (given, told) in [
+    for (sent, told) in [
         (Value::Integer(i64::MAX), format!("Integer({})", i64::MAX)),
         (Value::Integer(i64::MIN), format!("Integer({})", i64::MIN)),
         (Value::Float(Some(7.5)), "Float(7.5)".to_owned()),
         (Value::Float(Some(40.0)), "Float(40.0)".to_owned()),
     ] {
-        let line = line_of(&[(LIFT_SPEED, given)], &[Outcome::Applied]).await;
+        let line = line_of(&[(LIFT_SPEED, sent)], &[Outcome::Applied]).await;
         assert_eq!(line.field("value"), Some(told.as_str()));
     }
 }
@@ -191,9 +191,9 @@ async fn a_rejection_by_a_function_block_names_the_block() {
     }
 }
 
-/// Of a call that was not given its one line is a warning with this reason.
+/// Of a call that was not queued its one line is a warning with this reason.
 #[track_caller]
-fn assert_not_given(log: ReadLog, reason: &str) -> LogLine {
+fn assert_not_queued(log: ReadLog, reason: &str) -> LogLine {
     let line = only(log.lines());
     assert_eq!((line.level, line.field("period")), (Level::WARN, None));
     assert!(line.field("reason").expect("a reason").contains(reason), "{line:?}");
@@ -201,41 +201,41 @@ fn assert_not_given(log: ReadLog, reason: &str) -> LogLine {
 }
 
 #[tokio::test]
-async fn commands_that_are_not_given_to_the_machine_are_one_warning_with_the_reason() {
+async fn commands_that_are_not_queued_are_one_warning_with_the_reason() {
     let machine = Played::new();
     let log = ReadLog::start();
-    in_time(machine.clients.give(&[(VALVE, ON), (NOBODYS, ON)])).await.unwrap_err();
-    let line = assert_not_given(log, "UnknownTarget");
+    in_time(machine.clients.send(&[(VALVE, ON), (NOBODYS, ON)])).await.unwrap_err();
+    let line = assert_not_queued(log, "UnknownTarget");
     // A target nobody has is told by its place.
     assert_eq!(line.field("rejected_target"), Some(NOBODYS.to_string().as_str()));
 
     let log = ReadLog::start();
-    in_time(machine.clients.give(&[(VALVE, ON); ROOM + 1])).await.unwrap_err();
-    assert_not_given(log, "QueueFull");
+    in_time(machine.clients.send(&[(VALVE, ON); ROOM + 1])).await.unwrap_err();
+    assert_not_queued(log, "QueueFull");
 
     let Played { clients, cycle, .. } = machine;
     drop(cycle);
     in_time(clients.ended()).await;
     let log = ReadLog::start();
-    in_time(clients.give(&[(VALVE, ON)])).await.unwrap_err();
-    assert_not_given(log, "Ended");
+    in_time(clients.send(&[(VALVE, ON)])).await.unwrap_err();
+    assert_not_queued(log, "Ended");
 }
 
 #[tokio::test]
 async fn a_call_whose_outcome_is_not_known_when_the_realtime_part_ends_is_a_warning() {
     let log = ReadLog::start();
     let Played { clients, cycle, .. } = Played::new();
-    let given = in_time(clients.give(&[(VALVE, ON)])).await.unwrap();
+    let queued = in_time(clients.send(&[(VALVE, ON)])).await.unwrap();
     drop(cycle);
-    assert_eq!(in_time(given.answer()).await, None);
-    assert_not_given(log, "ended");
+    assert_eq!(in_time(queued.answer()).await, None);
+    assert_not_queued(log, "ended");
 }
 
 #[tokio::test]
 async fn a_call_whose_caller_left_before_the_answer_is_logged() {
     let log = ReadLog::start();
     let machine = Played::new();
-    drop(in_time(machine.clients.give(&[(VALVE, ON)])).await.unwrap());
+    drop(in_time(machine.clients.send(&[(VALVE, ON)])).await.unwrap());
     let line = only(log.lines());
     assert_eq!(line.field("target"), Some(name(VALVE)));
     assert_eq!((line.level, line.field("period")), (Level::INFO, None));
@@ -246,7 +246,7 @@ async fn a_rejected_command_that_is_repeated_does_not_fill_the_log_and_hides_no_
     const REPEATED: usize = 500;
     let log = ReadLog::start();
     let mut machine = Played::new();
-    // A heartbeat is given over and over also where it is rejected.
+    // A heartbeat is sent over and over also where it is rejected.
     for target in [HEARTBEAT, VALVE] {
         for _ in 0..REPEATED {
             machine.call(&[(target, ON)], &[Outcome::Rejected(Reason::ReadOnly)]).await;

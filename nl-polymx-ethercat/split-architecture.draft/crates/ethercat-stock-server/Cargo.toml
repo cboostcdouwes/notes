@@ -33,6 +33,7 @@ ethercat-devices-beckhoff = { path = "../ethercat-devices-beckhoff", features = 
 ethercat-devices-iolink = { path = "../ethercat-devices-iolink", features = ["simulated-ring"] }
 ethercat-devices-axis = { path = "../ethercat-devices-axis", features = ["simulated-ring"] }
 ethercat-grpc = { path = "../ethercat-grpc" }
+ethercat-testkit = { path = "../ethercat-testkit" }
 toml.workspace = true
 tonic = "0.12"
 tokio = { version = "1", features = ["rt", "rt-multi-thread", "macros"] }

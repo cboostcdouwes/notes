@@ -26,7 +26,7 @@ mod pump;
 pub mod targets;
 
 pub use client::{
-    Answer, CYCLE_DISPLAY_GROUP, ClientLimits, Clients, DescribedMachine, FollowedReadings, GivenCommands, NotGiven,
+    Answer, CYCLE_DISPLAY_GROUP, ClientLimits, Clients, DescribedMachine, FollowedReadings, NotQueued, QueuedCommands,
     Told,
 };
 pub use explanation::{block_name, explanation};

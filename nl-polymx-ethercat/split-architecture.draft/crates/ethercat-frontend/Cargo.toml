@@ -21,3 +21,4 @@ ethercat-machine-file.workspace = true
 ethercat-devices-beckhoff = { path = "../ethercat-devices-beckhoff", features = ["simulated-ring"] }
 ethercat-devices-axis = { path = "../ethercat-devices-axis", features = ["machine-file", "simulated-ring"] }
 tokio = { version = "1", features = ["rt", "macros"] }
+proptest.workspace = true

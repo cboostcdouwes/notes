@@ -7,6 +7,7 @@
 //! - [`whatever_happens_the_axis_is_as_expected`] tries sequences nobody thought of.
 
 mod drives;
+mod rates_and_homing;
 
 use Command::*;
 use Step::*;
@@ -378,7 +379,7 @@ impl<D: DriveUnderTest> History<D> {
              [[device]]\nposition = {AT}\n{}\n\n\
              [signal.{AXIS}]\ndevice = {AT}\nkind = \"axis\"\n{}\n",
             D::DEVICE,
-            D::SIGNAL
+            D::SIGNAL_OF_ITS_HOMING.join("\n")
         );
         let mut config = ethercat_machine_file::config(&machine, &D::families()).expect("the machine file loads");
         let axis = config.axis(AXIS);
@@ -443,7 +444,7 @@ impl<D: DriveUnderTest> History<D> {
             circuit_open: axis.safe_torque_off == Some(true),
             power_lost: raised(axis_condition::POWER_LOST),
             homing_failed: raised(axis_condition::HOMING_FAILED),
-            drive_ignored: raised(axis_condition::COMMAND_NOT_TAKEN),
+            drive_ignored: raised(axis_condition::DRIVE_IGNORED_COMMAND),
             // The state tells.
             given_up: self.expected.given_up,
         };

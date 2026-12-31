@@ -7,7 +7,7 @@ use std::thread::{self, Thread};
 /// Sizes of the bounded channels.
 #[derive(Debug, Clone, Copy)]
 pub struct Capacities {
-    /// The most commands one cycle takes: a cycle takes every command that is queued.
+    /// The most commands one cycle reads: a cycle reads every command that is queued.
     pub commands: usize,
     /// Outcomes and changes. Also bounds how many commands can await their outcome.
     pub events: usize,
@@ -30,9 +30,9 @@ pub struct Full;
 pub fn port(description: Arc<Description>, initial: State, capacities: Capacities) -> (Port, CycleEnd, MailboxEnd) {
     assert!(
         capacities.events >= capacities.commands,
-        "the events queue holds an outcome for every command one cycle takes"
+        "the events queue holds an outcome for every command one cycle reads"
     );
-    let (command_tx, command_rx) = rtrb::RingBuffer::<Queued>::new(capacities.commands);
+    let (command_tx, command_rx) = rtrb::RingBuffer::<QueuedCommand>::new(capacities.commands);
     let (event_tx, event_rx) = rtrb::RingBuffer::new(capacities.events);
     let (state_in, state_out) = triple_buffer::triple_buffer(&initial);
     let (mailbox, mailbox_end) = mailbox(capacities.mailbox);
@@ -47,7 +47,7 @@ pub fn port(description: Arc<Description>, initial: State, capacities: Capacitie
     };
     let cycle = CycleEnd {
         commands: command_rx,
-        taken: 0,
+        unread: 0,
         state: state_in,
         events: event_tx,
         reserved: 0,
@@ -58,23 +58,16 @@ pub fn port(description: Arc<Description>, initial: State, capacities: Capacitie
 }
 
 /// A command as the queue holds it.
-#[derive(Clone, Copy)]
-struct Queued {
-    command: Command,
-    follows_in_group: bool,
-}
-
-/// A command the cycle took.
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Taken {
+pub struct QueuedCommand {
     pub command: Command,
-    /// It was submitted together with the command taken before it, and after it: the cycle
+    /// It was submitted together with the command before it in the queue: the cycle
     /// rejects it when an earlier command of that group was rejected.
     pub follows_in_group: bool,
 }
 
 pub struct Commands {
-    queue: rtrb::Producer<Queued>,
+    queue: rtrb::Producer<QueuedCommand>,
 }
 
 impl Commands {
@@ -85,20 +78,20 @@ impl Commands {
 
     /// Never blocks. `Full` means the command was not queued and will not take effect.
     pub fn submit(&mut self, command: Command) -> Result<(), Full> {
-        let alone = Queued { command, follows_in_group: false };
+        let alone = QueuedCommand { command, follows_in_group: false };
         self.queue.push(alone).map_err(|_| Full)
     }
 
     /// Queues every one of the commands or none of them, as one group, and never blocks. One
-    /// cycle takes them all, in this order. Each has an outcome of its own. When one is
+    /// cycle reads them all, in this order. Each has an outcome of its own. When one is
     /// rejected, every later one of the group is rejected too, as
     /// [`Reason::EarlierOfGroupRejected`](crate::Reason::EarlierOfGroupRejected), and does not
-    /// reach its target; the ones before it stay applied. Commands that are to be taken whatever
+    /// reach its target; the ones before it stay applied. Commands that are to be carried out whatever
     /// becomes of the others are submitted one by one.
     pub fn submit_all(&mut self, commands: &[Command]) -> Result<(), Full> {
         let chunk = self.queue.write_chunk_uninit(commands.len());
         let group =
-            commands.iter().enumerate().map(|(place, &command)| Queued { command, follows_in_group: place > 0 });
+            commands.iter().enumerate().map(|(place, &command)| QueuedCommand { command, follows_in_group: place > 0 });
         chunk.map_err(|_| Full)?.fill_from_iter(group);
         Ok(())
     }
@@ -175,9 +168,9 @@ impl Iterator for Events<'_> {
 
 /// The cycle thread's end. Every method is wait-free and allocation-free.
 pub struct CycleEnd {
-    commands: rtrb::Consumer<Queued>,
-    /// The commands of this cycle that [`pop_command`](Self::pop_command) has not given yet.
-    taken: usize,
+    commands: rtrb::Consumer<QueuedCommand>,
+    /// The commands of this cycle that [`pop_command`](Self::pop_command) has not returned yet.
+    unread: usize,
     state: triple_buffer::Input<State>,
     events: rtrb::Producer<Event>,
     /// Event slots held for the outcomes of popped commands.
@@ -188,29 +181,28 @@ pub struct CycleEnd {
 }
 
 impl CycleEnd {
-    /// Takes every command that is queued now as this cycle's commands, and gives how many.
-    /// Takes none while the events queue has no room for an outcome of each: the outcome of
-    /// every taken command is guaranteed a place, and commands submitted together are taken
+    /// Has this cycle read every command that is queued now, and tells how many.
+    /// It reads none while the events queue has no room for an outcome of each: the outcome of
+    /// every command it reads is guaranteed a place, and commands submitted together are read
     /// together.
-    pub fn take_commands(&mut self) -> usize {
+    pub fn read_commands(&mut self) -> usize {
         let queued = self.commands.slots();
         let free = self.events.slots().saturating_sub(self.reserved);
         if queued <= free {
             self.reserved += queued;
-            self.taken += queued;
+            self.unread += queued;
             return queued;
         }
         0
     }
 
-    /// The next of the commands [`take_commands`](Self::take_commands) took.
-    pub fn pop_command(&mut self) -> Option<Taken> {
-        if self.taken == 0 {
+    /// The next of the commands [`read_commands`](Self::read_commands) counted.
+    pub fn pop_command(&mut self) -> Option<QueuedCommand> {
+        if self.unread == 0 {
             return None;
         }
-        self.taken -= 1;
-        let Queued { command, follows_in_group } = self.commands.pop().ok()?;
-        Some(Taken { command, follows_in_group })
+        self.unread -= 1;
+        self.commands.pop().ok()
     }
 
     /// Reports the outcome of a popped command, in the slot reserved for it.

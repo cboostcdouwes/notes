@@ -5,7 +5,7 @@ use ethercat_devices_axis::ecomodul::SimEcomodul;
 use ethercat_devices_axis::ix7nh::SimIx7nh;
 use ethercat_devices_beckhoff::{BLOCK_DIAGNOSIS, SimEk1960, SimEl6224, SimTerminal, Terminals};
 use ethercat_devices_iolink::{SimDistance, SimIlr1040};
-use ethercat_frontend::{ClientLimits, Clients, NotGiven};
+use ethercat_frontend::{ClientLimits, Clients, NotQueued};
 use ethercat_machine_file::{Machine, StatedScale};
 use ethercat_port::axis_part::{MOVE_ACCELERATION, MOVE_SPEED, POSITION, SAFE_TORQUE_OFF};
 use ethercat_port::bus_target::CONTROL_LOSS;
@@ -278,8 +278,8 @@ fn the_sleds_scale_travel_and_speeds_are_stated_on_its_signal_and_not_given_to_t
     assert_eq!(sled.scale, Some(StatedScale::Ratio(Scale::new(of_device(per_mm), "mm"))));
     assert!(!drive.contains_key("uu_per_mm"));
     let highest = |key: &str| Limits { min: None, max: Some(source(key) as f64 / per_mm as f64) };
-    assert_eq!(sled.limits_of(Quantity::Speed), Some(highest("speed_max_uu")));
-    assert_eq!(sled.limits_of(Quantity::Acceleration), Some(highest("accel_max_uu")));
+    assert_eq!(sled.limits.get(&Quantity::Speed), Some(&highest("speed_max_uu")));
+    assert_eq!(sled.limits.get(&Quantity::Acceleration), Some(&highest("accel_max_uu")));
     assert!(!drive.contains_key("speed_max_uu") && !drive.contains_key("accel_max_uu"));
 }
 
@@ -303,7 +303,7 @@ fn the_sleds_drive_gets_the_homing_speeds_and_the_position_window_of_the_0_0_5_f
 }
 
 #[test]
-fn the_sled_and_the_lights_offer_moves_and_take_no_speed_or_torque_to_follow() {
+fn the_sled_and_the_lights_offer_moves_and_accept_no_speed_or_torque_to_follow() {
     let mut rig = started(machine());
     let of_the_lights = LIGHTS.map(|light| (light, &LIGHTS_FEATURES[..]));
     for (axis, features) in [(SLED, &SLED_FEATURES[..])].into_iter().chain(of_the_lights) {
@@ -347,7 +347,7 @@ fn a_lights_height_is_stated_in_micrometres_upwards_on_a_drive_that_counts_downw
         let scale = Scale::ratio(per_revolution, count(source("um_per_revolution")), "um");
         assert_eq!(light.scale, Some(StatedScale::Ratio(scale)));
         let heights = Limits::between(source("min_above_home_um") as f64, source("max_above_home_um") as f64);
-        assert_eq!(light.limits_of(Quantity::Position), Some(heights));
+        assert_eq!(light.limits.get(&Quantity::Position), Some(&heights));
     }
 }
 
@@ -357,9 +357,9 @@ fn the_lights_home_at_the_acceleration_of_the_0_0_5_file_and_move_at_a_lower_one
     let machine = Machine::parse(&machine_file()).unwrap();
     for light in LIGHTS {
         let light = machine.signals.iter().find(|signal| signal.name == light).unwrap();
-        let homing = light.setup.as_ref().unwrap().homing.unwrap().acceleration.unwrap();
+        let homing = light.setup.homing.unwrap().acceleration.unwrap();
         assert_eq!(homing, lift["homing"]["acceleration_um_s2"].as_integer().unwrap() as f64);
-        let moves = light.limits_of(Quantity::Acceleration).unwrap().max.unwrap();
+        let moves = light.limits[&Quantity::Acceleration].max.unwrap();
         assert_eq!(moves, LIGHTS_MOVE_ACCELERATION_UM_S2 as f64);
         assert!(moves < homing);
     }
@@ -533,12 +533,12 @@ fn a_light_keeps_its_reference_while_its_power_stage_is_off() {
 }
 
 #[test]
-fn a_moving_light_refuses_a_disable_and_a_standing_one_takes_it() {
+fn a_moving_light_refuses_a_disable_and_a_standing_one_accepts_it() {
     let mut rig = started(machine());
     let light = LIGHTS[0];
     let signal = Machine::parse(&machine_file()).unwrap();
     let stated = signal.signals.iter().find(|signal| signal.name == light).unwrap().setup.clone();
-    assert_eq!(stated.unwrap().disable_while_moving, LIGHTS_DISABLE_WHILE_MOVING);
+    assert_eq!(stated.disable_while_moving, LIGHTS_DISABLE_WHILE_MOVING);
 
     assert_eq!(command(&mut rig, light, AxisCommand::Enable), Some(Outcome::Applied));
     rig.step_until("the light is powered", 50, |rig| axis(rig, light).state != AxisState::Disabled);
@@ -1192,10 +1192,12 @@ fn switched_off_when_quiet() -> String {
 #[test]
 fn the_fallback_block_lists_every_output_0_0_5_supervises_with_its_fallback_and_no_other() {
     let block = fallback_block();
-    let listed: Vec<(String, toml::Value)> =
-        block["outputs"].as_table().unwrap().iter().map(|(name, to)| (name.clone(), to.clone())).collect();
-    assert!(!listed.is_empty());
-    assert_eq!(listed, supervised_in_0_0_5());
+    let (held, set): (Vec<_>, Vec<_>) =
+        supervised_in_0_0_5().into_iter().partition(|(_, fallback)| fallback.as_str() == Some("hold"));
+    assert!(!held.is_empty() && !set.is_empty());
+    assert_eq!(*block["set"].as_table().unwrap(), toml::Table::from_iter(set));
+    let held: Vec<toml::Value> = held.into_iter().map(|(name, _)| name.into()).collect();
+    assert_eq!(*block["hold"].as_array().unwrap(), held);
 }
 
 #[test]
@@ -1203,7 +1205,7 @@ fn the_fallback_block_stops_every_axis_as_0_0_5_stops_its_axes() {
     let source: toml::Table = read("machine.toml").parse().unwrap();
     assert_eq!(source["axis"]["on_supervision_loss"].as_str(), Some("stop"));
     let block = fallback_block();
-    let stopped: Vec<&String> = block["axes"].as_table().unwrap().keys().collect();
+    let stopped: Vec<&str> = block["stop"].as_array().unwrap().iter().filter_map(toml::Value::as_str).collect();
     assert_eq!(stopped, [SLED].into_iter().chain(LIGHTS).collect::<Vec<_>>());
 }
 
@@ -1371,13 +1373,13 @@ impl WithTheLift {
         self.came_of(name, Value::Float(Some(value))).await
     }
 
-    /// What came of giving a target this value, also where the lift's own check refuses it at
+    /// What came of sending a target this value, also where the lift's own check refuses it at
     /// once.
     async fn came_of(&self, name: &str, value: Value) -> Outcome {
         let answered = async {
-            match self.clients.give(&[(self.target(name), value)]).await {
-                Ok(given) => given.answer().await.expect("the machine runs").outcome,
-                Err(NotGiven::Rejected { reason, .. }) => Outcome::Rejected(reason),
+            match self.clients.send(&[(self.target(name), value)]).await {
+                Ok(queued) => queued.answer().await.expect("the machine runs").outcome,
+                Err(NotQueued::Rejected { reason, .. }) => Outcome::Rejected(reason),
                 Err(other) => panic!("{other}"),
             }
         };
@@ -1587,7 +1589,7 @@ async fn a_move_setting_written_to_the_lift_is_the_setting_of_both_lights() {
 }
 
 #[tokio::test]
-async fn a_move_setting_a_light_would_not_take_is_refused_by_the_lift_and_written_to_neither() {
+async fn a_move_setting_a_light_would_refuse_is_refused_by_the_lift_and_written_to_neither() {
     let machine = with_the_lift();
     for setting in MOVE_SETTINGS {
         let of_lift = format!("{LIGHT_LIFT}.{setting}");
@@ -1602,7 +1604,7 @@ async fn a_move_setting_a_light_would_not_take_is_refused_by_the_lift_and_writte
 }
 
 #[tokio::test]
-async fn a_light_takes_a_command_of_its_own_while_the_lift_exists() {
+async fn a_light_accepts_a_command_of_its_own_while_the_lift_exists() {
     let machine = with_the_lift();
     assert_eq!(machine.outcome(LIGHTS[0], AxisCommand::Enable).await, Outcome::Applied);
     machine.until("the first light is powered", |machine| machine.state(LIGHTS[0]) != AxisState::Disabled);
@@ -1655,7 +1657,7 @@ async fn a_fault_reset_of_the_light_lift_while_no_light_is_faulted_is_refused() 
 }
 
 #[tokio::test]
-async fn the_light_lift_takes_no_speed_or_torque_to_follow() {
+async fn the_light_lift_accepts_no_speed_or_torque_to_follow() {
     let machine = with_the_lift();
     let no_such = Outcome::Rejected(Reason::NoSuchCommand);
     assert_eq!(machine.outcome(LIGHT_LIFT, AxisCommand::Speed { speed: 1.0 }).await, no_such);
@@ -1684,7 +1686,7 @@ async fn when_one_light_refuses_the_lifts_move_the_light_that_started_is_stopped
 }
 
 #[tokio::test]
-async fn the_light_lift_takes_no_hold_and_no_resume() {
+async fn the_light_lift_accepts_no_hold_and_no_resume() {
     let machine = with_the_lift().homed().await;
     for command in [AxisCommand::Hold, AxisCommand::Resume] {
         assert_eq!(machine.outcome(LIGHT_LIFT, command).await, Outcome::Rejected(Reason::NoSuchCommand));

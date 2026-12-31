@@ -5,7 +5,7 @@ It goes once the axis driver is reviewed and tested on the machine.
 For a change of the drives' drivers that can't be tried on the machine. `polymx-server-recording`
 is `polymx-server` that, with `--record-in <directory>`, also writes every call the
 drivers of the iX7NH and the ECOMODUL get and what they answer and send: the inputs, the commands
-with the speed and the acceleration of a move, also those a function block gives, the set-ups of
+with the speed and the acceleration of a move, also those a function block sends, the set-ups of
 the ring with every object read and written, and the outputs. How the image starts it:
 `polymx-machine/deploy/compose.yaml`.
 

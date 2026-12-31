@@ -16,7 +16,7 @@ use crate::start::config::{
     FAILED_EXCHANGES, FUNCTIONS_LONGEST, FUNCTIONS_TIME, OVERRUNS, Refusal, WAKE_LATE_LONGEST, WAKE_LATE_TIME,
 };
 use ethercat_port::{
-    Command, CommandId, CycleEnd, FunctionId, NotReached, Outcome, Reading, Reason, Taken, TargetId, Value,
+    Command, CommandId, CycleEnd, FunctionId, NotReached, Outcome, QueuedCommand, Reading, Reason, TargetId, Value,
 };
 use io::{Core, Io};
 use ring_restore::RingRestore;
@@ -314,7 +314,6 @@ impl<B: Bus> Cycle<B> {
             };
             slot.device.decode(&slot.inputs, &mut io);
         }
-        core.drop_abandoned_ends();
         core.split_axes();
         // Commands applied in an earlier period went out in this exchange.
         let port = &mut self.port;
@@ -356,9 +355,9 @@ impl<B: Bus> Cycle<B> {
     /// cycle. A group stops at its first rejection: the commands after it are rejected without
     /// reaching their targets, and the ones before it stay applied.
     fn apply_commands(&mut self, period: u64) {
-        self.port.take_commands();
+        self.port.read_commands();
         let mut group_stopped = false;
-        while let Some(Taken { command, follows_in_group }) = self.port.pop_command() {
+        while let Some(QueuedCommand { command, follows_in_group }) = self.port.pop_command() {
             group_stopped &= follows_in_group;
             let applied = match group_stopped {
                 true => Err(Reason::EarlierOfGroupRejected),
@@ -390,11 +389,11 @@ impl<B: Bus> Cycle<B> {
             if !of.info.writable {
                 return Err(Reason::ReadOnly);
             }
-            if !of.info.kind.takes(&command.value) {
+            if !of.info.kind.accepts(&command.value) {
                 return Err(Reason::WrongValueKind);
             }
             core.takes_now(command.target, command.value)?;
-            // What is waiting for an exchange is not taken a second time: nothing would change,
+            // What is waiting for an exchange is not accepted a second time: nothing would change,
             // and every outcome that waits takes a place from the commands after it.
             let waits = |pending: &Pending| (pending.target, pending.value) == (command.target, command.value);
             if let Err(error) = self.exchanged

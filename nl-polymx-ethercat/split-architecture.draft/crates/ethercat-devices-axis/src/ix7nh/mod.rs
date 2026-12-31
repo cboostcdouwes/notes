@@ -9,12 +9,12 @@ pub use faults::ALARMS;
 pub use sim::SimIx7nh;
 
 use crate::axis::{Brake, Model};
-use crate::cia402::HomingNumbers;
+use crate::cia402::{HomingNumbers, Switches};
 use crate::drive::{Drive, Drives, Setup, Slot};
-use crate::objects::{NotTaken, Setting, read, setting, take, write};
+use crate::objects::{IfRefused, Setting, read, setting, write, write_all};
 use crate::process_data::Entry;
 use ethercat_port::{AxisFeature, Limits, Quantity};
-use ethercat_realtime::{Binder, Device, Factory, HomingMethod, Identity, Startup};
+use ethercat_realtime::{Binder, Device, Factory, Homing, HomingMethod, Identity, Startup};
 use tracing::Level;
 
 /// The name the drive reports on the ring.
@@ -154,7 +154,7 @@ impl AxisConfig {
 /// another value: whether one changed. A changed one is active only after the drive's next
 /// power-on; a read cannot tell a saved and active value from a pending one.
 fn keep(bus: &mut dyn Startup, settings: &[Setting]) -> Result<bool, String> {
-    let kept: Vec<_> = settings.iter().cloned().map(|setting| setting.or(NotTaken::BlocksMotion)).collect();
+    let kept: Vec<_> = settings.iter().cloned().map(|setting| setting.or(IfRefused::BlocksMotion)).collect();
     let mut changed = false;
     for setting in &kept {
         if setting.held(bus)? {
@@ -186,7 +186,7 @@ fn restarted(bus: &mut dyn Startup, what: &str) -> String {
             format!("{what} was changed and saved, and the drive was told to restart itself to take it; start again")
         }
         Err(error) => format!(
-            "{what} was changed and saved, and the drive did not take the restart ({error}); switch the drive off and on, then start again"
+            "{what} was changed and saved, and the drive refused the restart ({error}); switch the drive off and on, then start again"
         ),
     }
 }
@@ -210,7 +210,7 @@ impl Ix7nh {
             match holds {
                 Ok(holds) if limit(holds) => {
                     bus.log(Level::INFO, format_args!("DI#{input}: limit function taken off, no switch is wired"));
-                    setting(selection(input), 0, 0u16, "no limit switch").or(NotTaken::IsLogged).write(bus)?;
+                    setting(selection(input), 0, 0u16, "no limit switch").or(IfRefused::IsLogged).write(bus)?;
                 }
                 Ok(_) => {}
                 Err(error) => {
@@ -254,30 +254,40 @@ impl Drive for Ix7nh {
         Some(1000)
     }
 
+    /// Whether an input has the home switch is the drive's to know: its stored assignment stays.
+    fn check_homing(&self, _axis: usize, homing: &Homing<u32>) -> Result<(), String> {
+        Switches {
+            positive_limit: self.config.positive_limit.is_some(),
+            negative_limit: self.config.negative_limit.is_some(),
+            reference: true,
+        }
+        .check(homing.method)
+    }
+
     fn set_up(&self, bus: &mut dyn Startup, axes: &[Option<Setup>]) -> Result<Vec<bool>, String> {
         let [Some(setup)] = axes else {
             return Err("the axis was not configured before the start".into());
         };
         // The drive's software limits work only once it is homed (manual, 0x2400), so a homing run
-        // is not held to them. On PolyMX's sled the drive takes a move away from a limit, and one
+        // is not held to them. On PolyMX's sled the drive accepts a move away from a limit, and one
         // into the limits from outside of them, where the axis stands after homing into a stopper
         // that the limits keep it off. It raises no warning there.
         let limits: u16 = if setup.travel.is_some() { 3 } else { 0 };
         let mut settings = vec![
             // Halt is defined for options 1 and 2, not the factory value 0: the rig transmitted
             // Halt with option 0 yet ran to target. 1 brakes on the profile deceleration.
-            setting(0x605D, 0, 1i16, "Halt option").or(NotTaken::BlocksMotion),
+            setting(0x605D, 0, 1i16, "Halt option").or(IfRefused::BlocksMotion),
             setting(0x6060, 0, 6i8, "homing mode"),
             // The master drives no DC SYNC0.
-            setting(0x1C32, 1, 0u16, "free run of the outputs").or(NotTaken::IsLogged),
-            setting(0x1C33, 1, 0u16, "free run of the inputs").or(NotTaken::IsLogged),
-            setting(0x6067, 0, setup.window.unwrap_or(0), "position window").or(NotTaken::IsLogged),
+            setting(0x1C32, 1, 0u16, "free run of the outputs").or(IfRefused::IsLogged),
+            setting(0x1C33, 1, 0u16, "free run of the inputs").or(IfRefused::IsLogged),
+            setting(0x6067, 0, setup.window.unwrap_or(0), "position window").or(IfRefused::IsLogged),
             setting(0x2400, 0, limits, "which software position limits are used"),
             // The limit where Torque Limit Function Select (0x2110) is 0 or 1; that select is left
             // as the drive has it stored.
             setting(0x6072, 0, setup.most_torque.ok_or("the axis has no torque limits")?, "maximum torque"),
         ];
-        settings.extend(setup.settings(&MODEL, NotTaken::IsLogged, setup.travel));
+        settings.extend(setup.settings(&MODEL, IfRefused::IsLogged, setup.travel));
         if let Some(stopper) = self.stopper {
             settings.push(setting(
                 0x2409,
@@ -287,7 +297,7 @@ impl Drive for Ix7nh {
             ));
             settings.push(setting(0x240A, 0, stopper.hold_ms, "stopper time"));
         }
-        let holds = take(bus, &settings)?;
+        let holds = write_all(bus, &settings)?;
 
         self.assign_inputs(bus)?;
         // With its Modulo function on, the drive's position starts over after a stored number of
