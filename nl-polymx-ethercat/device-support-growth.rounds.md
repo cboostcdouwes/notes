@@ -3855,3 +3855,21 @@ passed; both recordings of the third machine test replay without a difference. C
 
 **The draft is formatted with `cargo fmt` (2026-12-31).** The user: "Is cargo fmt being used?" (it was not, and 0.0.5's checks don't run it either), then on Claude's choice by the number of lines: "Formatting does not give less code to read, consider what makes
 code easy to read. Format it 120 wide with small heuristics." Settings in `split-architecture.draft/rustfmt.toml`. Only layout and order changed; suite 1266 passed, 0 failed, 4 ignored. Proposed by Claude, not decided: `cargo fmt --check` in the checks of the pull requests.
+
+**The user (2026-12-31):** on the three faults and the three kinds of values: "Yes, fix the three faults first, then build #2." On the port's enums: "I'm still unsure about removing `#[non_exhaustive]`, as that would break older machines on updates to the port. Would that be
+bad, or would it actually be positive?" Claude's answer, not decided: no running machine and no client notices it; the build of a machine's repository can break where it raises the core's version and lists every value without a `_ =>`, and the compiler then names each place. The
+price is that a new value is a breaking release of the port. Advice: out, but for `Event`.
+
+**Three faults repaired in the draft (2026-12-31),** each with a test that failed before. `move_end` of an axis its drive braked by itself is none (the panel and clients count a distance from it; the drives in use take no move by a distance themselves). A homing the drive does
+not start is given up after 1 s: it shows Target Reached all the time, which both drives lowered within 7 periods in all 543 homings recorded on the machine. The two loops of 0.0.5's interface that end sessions and count safety stops go on after they fell behind, and take it
+that a loss or a stop was among what they missed. Suite 1271 passed, 0 failed, 4 ignored; the five recordings of the machine's drives replay with the same output as before. No change of the port or of `machine.proto`; a driver has one call more, `DeviceIo::drop_move_end`.
+
+**The user, through the session on the simplifications (2026-12-31):** "Yes, rebuild the axis tests with both once that's merged. Also try the state machine crate." That session does it after the merge of the three kinds of values, in the tests of `ethercat-devices-axis` and `ethercat-testkit`, with `rstest`, and `proptest-state-machine`
+if it reads better. The user looks at the result before it is merged.
+
+**The user on N10 (2026-12-31):** "Yes, remove `#[non_exhaustive]` except on `Event`. Look at the simplification session's test simplification draft, it might cover this test case differently." It does: its test compares the name of each value with its name in `machine.proto` and finds 9 of 9 wrong translations; the
+draft's finds none, since it only looks for "unspecified". Claude's advice, not decided: take that test, drop the proposal of `proptest` with 2000 cases (it supplies values, not the check, and a name does not depend on what a value carries), and take `Value::ONE_OF_EACH` out of the port, which the compiler replaces.
+The lists of commands, reasons and causes stay, because the test goes through them. To add: the directions of a move, of which only one is tested.
+
+**The user on the lists and the test (2026-12-31):** "Are the lists actually handwritten? I thought a crate generates them. Don't replace it yet, the other session will present all tests when it's done. You can suggest the improvement." `strum` generates the lists of the five enums without data (`ALL`); of the four with data (`ONE_OF_EACH`) it gives only
+the length. Tried: `strum::EnumIter` makes the list of `NotReached`, whose only data is a number; `AxisCommand` it refuses, being generic, and `Reason` needs a default refusal and a default cause. The suggestions went to the session on the simplifications.

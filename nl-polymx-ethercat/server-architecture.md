@@ -1440,7 +1440,7 @@ else it reports is a read-only part, named `<axis>.<part>` and tied to it in the
 | `position` | Number | Where the axis is, in its unit |
 | `speed` | Number | How fast it goes, in its unit per second |
 | `torque` | Number | In percent of rated torque, with the decimals the drive reports; none where the drive does not report it |
-| `move_end` | Number | Where its last move ends; none once it was stopped, homed, switched off or in a fault |
+| `move_end` | Number | Where its last move ends; none once it was stopped, also by its drive itself, homed, switched off or in a fault |
 | `held` | Level | A hold was asked for |
 | `fault_code` | Number | The drive's fault code, or 0; its description says what the codes mean |
 | `safe_torque_off` | Level | The safety circuit keeps the torque off; never fresh where the drive does not tell |
@@ -1581,7 +1581,7 @@ An axis that has a setup in the file is not configured in code as well: the star
   until it is homed. It gets 10 s to switch its power stage on, because a drive that was just powered, or that
   searches its commutation, takes seconds. After that the stage stays off until the next `Enable`, so it does not
   come on unexpectedly, for instance once a safety circuit is closed again. How long a homing or a move takes
-  has no deadline. A stop the axis does not slow down for is given up on in the same way after 1 s: the axis
+  has no deadline once the drive has started it. A homing it did not start shows as Target Reached that stays high. A stop the axis does not slow down for is given up on in the same way after 1 s: the axis
   goes on reading `Moving`, with the condition, until it stands.
 - **While exchanges fail or control is lost, an axis takes only `Stop` and `Disable`**, from a client and from a function block, and
   the same one again is refused while the first waits. Nothing reaches the drive then. The first

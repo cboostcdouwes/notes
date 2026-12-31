@@ -6,7 +6,7 @@ use super::proto::safety::safety_server::Safety;
 use super::proto::safety::{Block, Blocks, Empty, StopRecord};
 use crate::at_stop;
 use ethercat_devices_beckhoff::BLOCK_DIAGNOSIS;
-use ethercat_frontend::Clients;
+use ethercat_frontend::{Clients, FollowedReadings};
 use ethercat_machine_file::Machine;
 use ethercat_port::{Description, Reading, TargetId, bus_target};
 use futures_util::stream;
@@ -41,19 +41,32 @@ pub(super) struct SafetyController {
 
 /// Counts the controller's stops from now on, on a thread of its own that ends with the realtime
 /// part. `stop` is the controller's stop condition, `latched` what its driver latches at a stop.
+fn stops(clients: &Clients, stop: TargetId, latched: Vec<TargetId>) -> watch::Receiver<Option<LatestStop>> {
+    let (latest, receiver) = watch::channel(None);
+    let levels = clients.follow(&[stop], Duration::ZERO);
+    let clients = clients.clone();
+    let counting = move || count_the_stops_told(&clients, stop, levels, &latched, &latest);
+    let thread = std::thread::Builder::new().name("safety stops".into());
+    thread.spawn(counting).expect("the system starts a thread");
+    receiver
+}
+
+/// Counts the stops by what is latched whenever `levels` tells of the stop condition, also where
+/// it is clear: where that fell behind, a stop can be among what it did not tell. Several of
+/// those count as one.
 ///
 /// The condition is also raised where the controller was stopped from the start on; nothing is
 /// latched then, and that is no stop 0.0.5 records.
-fn stops(clients: &Clients, stop: TargetId, latched: Vec<TargetId>) -> watch::Receiver<Option<LatestStop>> {
-    let (latest, receiver) = watch::channel(None::<LatestStop>);
-    let mut levels = clients.follow(&[stop], Duration::ZERO);
-    let clients = clients.clone();
-    let counting = move || {
-        while let Some(told) = levels.next_blocking() {
-            if !level(&told.reading) {
-                continue;
-            }
-            let (_, latched) = readings(&clients, &latched);
+fn count_the_stops_told(
+    clients: &Clients,
+    stop: TargetId,
+    mut levels: FollowedReadings,
+    latched: &[TargetId],
+    latest: &watch::Sender<Option<LatestStop>>,
+) {
+    loop {
+        while levels.next_blocking().is_some() {
+            let (_, latched) = readings(clients, latched);
             let Some(period) = latched.first().and_then(|first| first.fresh_at) else { continue };
             latest.send_if_modified(|last| {
                 if last.as_ref().is_some_and(|last| last.period == period) {
@@ -64,10 +77,11 @@ fn stops(clients: &Clients, stop: TargetId, latched: Vec<TargetId>) -> watch::Re
                 true
             });
         }
-    };
-    let thread = std::thread::Builder::new().name("safety stops".into());
-    thread.spawn(counting).expect("the system starts a thread");
-    receiver
+        if !levels.fell_behind() {
+            return;
+        }
+        levels = clients.follow(&[stop], Duration::ZERO);
+    }
 }
 
 impl SafetyController {
@@ -207,5 +221,38 @@ impl Safety for MachineOf005 {
             }
         });
         Ok(Response::new(Box::pin(records)))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::played_cycle::PlayedCycle;
+    use super::*;
+    use ethercat_frontend::ClientLimits;
+    use ethercat_port::{TargetInfo, TargetKind, Value};
+
+    const STOP: TargetId = 0;
+    const LATCHED: TargetId = 1;
+
+    #[test]
+    fn a_stop_among_changes_that_were_not_told_is_recorded_and_so_are_the_stops_after_it() {
+        let level = |name: &str| (TargetInfo::new(name, TargetKind::Digital), Value::Digital(false));
+        let mut cycle = PlayedCycle::new(vec![level("stop"), level("latched")], ClientLimits::default().unread(1));
+        let (latest, receiver) = watch::channel(None);
+        let stopped = |cycle: &mut PlayedCycle| {
+            cycle.period_with(&[(STOP, Value::Digital(true)), (LATCHED, Value::Digital(true))]);
+            cycle.period_with(&[(STOP, Value::Digital(false))]);
+        };
+        let recorded = || receiver.borrow().as_ref().map(|stop: &LatestStop| (stop.sequence, stop.period));
+
+        let levels = cycle.clients.follow(&[STOP], Duration::ZERO);
+        cycle.period_with(&[(STOP, Value::Digital(false))]);
+        stopped(&mut cycle);
+        let clients = cycle.clients.clone();
+        std::thread::spawn(move || count_the_stops_told(&clients, STOP, levels, &[LATCHED], &latest));
+        cycle.goes_on_until("the stop is recorded", || recorded() == Some((1, 2)));
+
+        stopped(&mut cycle);
+        cycle.goes_on_until("the next stop is recorded", || recorded().is_some_and(|(sequence, _)| sequence == 2));
     }
 }

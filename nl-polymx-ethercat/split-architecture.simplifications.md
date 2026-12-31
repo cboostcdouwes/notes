@@ -192,6 +192,9 @@ The generic tests are strong: 443 of 502 deliberate faults were found, half of t
 
 ### Tests combined into described systems (2026-12-30)
 
+Tools, on the user's question (2026-12-31): `rstest` for what is a table (one named test per row, a new dependency for tests only), `proptest` for sequences of events (in the draft already), both together where `rstest` names the
+drive and `proptest` makes the events (tried in a small project). The user (2026-12-31): rebuild the axis with both, and try `proptest-state-machine` too. The copies are to be moved to the draft once the three kinds of values are merged.
+
 For the whole draft: which tests become one described system with checked properties. Built in scratch copies on the draft of 18:50, nothing merged; the user decides per row.
 Details, code and fault tables: [drives](split-architecture.evidence/tests-as-systems/props-axis.md), [cycle](split-architecture.evidence/tests-as-systems/props-cycle.md),
 [clients](split-architecture.evidence/tests-as-systems/props-clients.md), [terminals and machine](split-architecture.evidence/tests-as-systems/props-devices.md).
@@ -214,8 +217,8 @@ The gain is in scenarios to compare, not in text: about 950 lines fewer in all, 
 
 **Wrong in the draft, found on the way:**
 1. An `Enable` during a move makes the server forget where the move ends; the speed changes ahead are dropped (`ethercat-realtime/src/cycle/target.rs`, `took`). **High**, merged: [patch](split-architecture.evidence/enable-keeps-the-move.patch).
-2. An ECOMODUL that brakes by itself leaves the end of the cut-off move, from which a move by a distance would start (`target.rs`, `drop_abandoned_end`). By reading. **Medium.**
-3. A homing the drive never started can read as homing for ever; a stop works (`ethercat-devices-axis/src/axis.rs`, near 552). **Medium.**
+2. An ECOMODUL that brakes by itself leaves the end of the cut-off move, from which a move by a distance would start (`target.rs`, `drop_abandoned_end`). By reading. Medium, fixed in the draft (2026-12-31).
+3. A homing the drive never started can read as homing for ever; a stop works (`ethercat-devices-axis/src/axis.rs`, near 552). Medium, fixed in the draft (2026-12-31).
 4. No test holds that the error and invalid-data bits of an EL6224 port make its distance invalid (`ethercat-devices-beckhoff/src/el6224.rs`, near 376); the code is right. **Medium.**
 5. A test helper without a time limit hangs the run at a fault (`ethercat-grpc/tests/calls.rs`, `shows`). **Medium.**
 6. Settled: the draft no longer counts losses ("Conditions and codes as numbers with names"), so a block that asks for the start state while the ring is already silent is no second loss.

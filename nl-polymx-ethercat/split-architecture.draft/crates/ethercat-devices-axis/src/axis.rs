@@ -559,10 +559,12 @@ impl Axis {
             }
             (Step::Start { .. } | Step::Running, _) => step,
         };
-        let homes = Step::Start { attained_low: true, error_low: true };
+        // A homing takes as long as the drive searches. Target Reached is low meanwhile, and high
+        // where the drive did not start it.
+        let searches = next == Step::Start { attained_low: true, error_low: true } && !shows(TARGET_REACHED);
         // Going to and fro between the two modes is no progress.
         let leaves = |step| matches!(step, Step::LeaveHoming | Step::ClearAttained);
-        let waits = (next == step && next != Step::Running && next != homes) || (leaves(step) && leaves(next));
+        let waits = (next == step && next != Step::Running && !searches) || (leaves(step) && leaves(next));
         self.waited = if waits { self.waited + 1 } else { 0 };
         self.doing = Doing::Making(motion, next);
         if self.waited >= self.command_periods {
@@ -688,6 +690,16 @@ impl Axis {
             fault_code: (self.reported.fault() && error_code != 0).then_some(error_code.into()),
             safe_torque_off,
             referenced: self.homed,
+        }
+    }
+
+    /// Whether the axis goes to the end of its last move, is held on its way there, or stands
+    /// there.
+    pub fn keeps_to_its_move(&self) -> bool {
+        match self.doing {
+            Doing::Making(Motion::Move(_), _) | Doing::Stopping(_, Some(_)) | Doing::Held(_) => true,
+            Doing::Standing => self.at_target,
+            Doing::Making(..) | Doing::Stopping(_, None) => false,
         }
     }
 
@@ -818,6 +830,26 @@ mod tests {
                 axis.hears(ENABLED | HOMING_ERROR, 0);
             }
             assert!(axis.homing_failed() && !axis.reading().referenced);
+        }
+    }
+
+    #[test]
+    fn a_homing_the_drive_does_not_start_is_given_up() {
+        for model in MODELS {
+            let mut axis = homing(model, ENABLED | TARGET_REACHED);
+            axis.hears_until(ENABLED | TARGET_REACHED, 0, |axis| axis.shows(AxisState::Error));
+            assert!(axis.command_not_taken() && !axis.reading().referenced);
+        }
+    }
+
+    #[test]
+    fn a_homing_may_take_as_long_as_the_drive_searches_also_where_the_axis_stands() {
+        for model in MODELS {
+            let mut axis = homing(model, ENABLED | TARGET_REACHED);
+            for _ in 0..3 * axis.command_periods {
+                axis.hears(ENABLED, 0);
+            }
+            assert!(axis.shows(AxisState::Homing));
         }
     }
 

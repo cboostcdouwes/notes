@@ -5,7 +5,7 @@
 
 use super::machine::number;
 use crate::QUIET_MS;
-use ethercat_frontend::Clients;
+use ethercat_frontend::{Clients, FollowedReadings};
 use ethercat_port::{CommandId, bus_target};
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
@@ -134,6 +134,11 @@ impl State {
     }
 }
 
+fn control_losses(clients: &Clients) -> FollowedReadings {
+    let control_loss = clients.description().target(bus_target::CONTROL_LOSS).expect("every machine has it");
+    clients.follow(&[control_loss], Duration::ZERO)
+}
+
 /// Every session of the server's run.
 pub(super) struct Sessions {
     boot_id: String,
@@ -245,21 +250,32 @@ impl Sessions {
     /// Ends the sessions at each loss of control from now on, on a thread of its own that ends
     /// with the realtime part.
     pub fn end_at_each_control_loss(self: &Arc<Self>, clients: &Clients) {
-        let control_loss = clients.description().target(bus_target::CONTROL_LOSS).expect("every machine has it");
-        let mut causes = clients.follow(&[control_loss], Duration::ZERO);
-        let sessions = self.clone();
-        let watching = move || {
-            let mut in_control = false;
+        let causes = control_losses(clients);
+        let (sessions, clients) = (self.clone(), clients.clone());
+        let watching = move || sessions.end_at_the_losses_told(&clients, causes);
+        let thread = std::thread::Builder::new().name("control losses".into());
+        thread.spawn(watching).expect("the system starts a thread");
+    }
+
+    /// Ends the sessions at each loss that `causes` tells of. Where that fell behind, a loss can be
+    /// among what it did not tell: the sessions end with it all the same.
+    fn end_at_the_losses_told(&self, clients: &Clients, mut causes: FollowedReadings) {
+        let (mut in_control, mut fell_behind) = (false, false);
+        loop {
             while let Some(told) = causes.next_blocking() {
                 let was_in_control = std::mem::replace(&mut in_control, number(&told.reading) == 0);
                 // Another cause than before is no other loss.
-                if was_in_control && !in_control {
-                    sessions.end_with_control(Instant::now());
+                if fell_behind || (was_in_control && !in_control) {
+                    self.end_with_control(Instant::now());
                 }
+                fell_behind = false;
             }
-        };
-        let thread = std::thread::Builder::new().name("control losses".into());
-        thread.spawn(watching).expect("the system starts a thread");
+            if !causes.fell_behind() {
+                return;
+            }
+            fell_behind = true;
+            causes = control_losses(clients);
+        }
     }
 
     pub fn all(&self, now: Instant) -> Vec<SessionShown> {
@@ -280,10 +296,10 @@ impl Sessions {
 
 #[cfg(test)]
 mod tests {
+    use super::super::played_cycle::{PlayedCycle, until};
     use super::*;
-
     use ethercat_frontend::ClientLimits;
-    use ethercat_port::{Capacities, Description, Reading, State, TargetInfo, TargetKind, Value};
+    use ethercat_port::{TargetId, TargetInfo, TargetKind, Value};
 
     const VALVE: Place = (3, 5);
 
@@ -363,55 +379,53 @@ mod tests {
         assert_eq!(sessions.close(&elsewhere, now), Err(SessionRefusal::Unknown));
     }
 
+    /// A machine with no more than its number for a loss of control, which it has not lost.
+    fn in_control(limits: ClientLimits) -> PlayedCycle {
+        let control_loss = TargetInfo::new(bus_target::CONTROL_LOSS, TargetKind::Number);
+        PlayedCycle::new(vec![(control_loss, HELD)], limits)
+    }
+
+    const CONTROL_LOSS: TargetId = 0;
+    const HELD: Value = Value::whole(0);
+    const LOST: Value = Value::whole(4);
+    const LOST_FOR_ANOTHER_CAUSE: Value = Value::whole(3);
+
     #[test]
     fn a_session_opened_while_control_is_lost_outlives_another_cause_and_ends_with_the_next_loss() {
-        let description = Description {
-            machine: String::new(),
-            simulated: true,
-            boot_id: 0,
-            fingerprint: 0,
-            period: Duration::from_millis(1),
-            targets: vec![TargetInfo::new(bus_target::CONTROL_LOSS, TargetKind::Number)],
-            devices: Vec::new(),
-            functions: Vec::new(),
-            ring_mismatches: Vec::new(),
-        };
-        let readings = [Reading { value: Value::whole(0), fresh_at: Some(0) }];
-        let initial = State { period: 0, at: Instant::now(), readings: readings.into() };
-        let (port, mut cycle, _mailbox) = ethercat_port::port(Arc::new(description), initial, Capacities::default());
-        let clients = ethercat_frontend::start(port, Vec::new(), ClientLimits::default()).unwrap();
+        let mut cycle = in_control(ClientLimits::default());
         let (sessions, now) = (Arc::new(sessions()), Instant::now());
-        sessions.end_at_each_control_loss(&clients);
-        let until = |done: &dyn Fn() -> bool| {
-            let begin = Instant::now();
-            while !done() {
-                assert!(begin.elapsed() < Duration::from_secs(20), "{} sessions", sessions.all(now).len());
-                std::thread::sleep(Duration::from_millis(1));
-            }
-        };
-        let mut period = 0;
-        let mut reads = |code| {
-            period += 1;
-            cycle.changed(0, Value::whole(code), period);
-            let state = cycle.state_mut();
-            state.period = period;
-            state.readings[0].value = Value::whole(code);
-            cycle.publish();
-            until(&|| clients.readings(&[]).0 == period);
-        };
-        let left = |count: usize| until(&|| sessions.all(now).len() == count);
-        reads(0);
+        sessions.end_at_each_control_loss(&cycle.clients);
+        let left = |count: usize| until("only so many sessions are left", || sessions.all(now).len() == count);
+        cycle.period_with(&[(CONTROL_LOSS, HELD)]);
         opened(&sessions, "before", now);
-        reads(4);
+        cycle.period_with(&[(CONTROL_LOSS, LOST)]);
         left(0);
         opened(&sessions, "in-the-loss", now);
-        reads(3);
-        reads(0);
+        cycle.period_with(&[(CONTROL_LOSS, LOST_FOR_ANOTHER_CAUSE)]);
+        cycle.period_with(&[(CONTROL_LOSS, HELD)]);
         // Nothing tells when the last changes were taken.
         std::thread::sleep(Duration::from_millis(50));
         left(1);
-        reads(4);
+        cycle.period_with(&[(CONTROL_LOSS, LOST)]);
         left(0);
+    }
+
+    #[test]
+    fn sessions_end_with_a_loss_among_changes_that_were_not_told_and_with_the_losses_after_it() {
+        let mut cycle = in_control(ClientLimits::default().unread(1));
+        let (sessions, now) = (Arc::new(sessions()), Instant::now());
+        let causes = control_losses(&cycle.clients);
+        for cause in [HELD, LOST, HELD] {
+            cycle.period_with(&[(CONTROL_LOSS, cause)]);
+        }
+        opened(&sessions, "before", now);
+        let (watching, clients) = (sessions.clone(), cycle.clients.clone());
+        std::thread::spawn(move || watching.end_at_the_losses_told(&clients, causes));
+        let none_left = || sessions.all(now).is_empty();
+        cycle.goes_on_until("the session has ended", none_left);
+        opened(&sessions, "after", now);
+        cycle.period_with(&[(CONTROL_LOSS, LOST)]);
+        until("the session has ended", none_left);
     }
 
     #[test]

@@ -24,7 +24,9 @@
 - [x] 0.0.5 runs on the machine again (2026-12-30, 17:05 UTC, with the user's yes); 0x2400 of the sled's drive set to 0 first, as in the [deploy README](split-architecture.draft/crates/polymx-machine/deploy/README.md)
 - [x] The front end logs every call that gives commands, with who asked from the layer that calls it, in place of the gRPC crate (user: yes; merged 2026-12-30)
 - [x] One kind of number (2026-12-30): whole numbers and decimals are `Value::Number`, exact for every whole number of 32 bits; a target of whole numbers refuses 40.5
-- [ ] User: three kinds, integers (64 bits), floats and booleans, in place of one kind of number (user's proposal, 2026-12-30): the change of the two interfaces is with the user. With it the open question on the sentence for 40.5 falls away
+- [x] Three faults in the draft repaired (2026-12-31): `move_end` after a drive braked by itself, a homing the drive never started, two loops of 0.0.5's interface that ended silently ([rounds](device-support-growth.rounds.md))
+- [ ] Build three kinds, integers (64 bits), floats and booleans (user, 2026-12-31: "build #2"; the change of the two interfaces as shown on 2026-12-30), in place of one kind of number
+- [ ] Once the three kinds are merged: tell the session "EtherCAT draft simplifications". It then rebuilds the axis's combined tests with `rstest` and tries `proptest-state-machine` (user, 2026-12-31, through that session: "Yes, rebuild the axis tests with both once that's merged. Also try the state machine crate."); the user looks at the result before it is merged
 - [ ] Conversions a machine writes itself and a scale by points, on top of "One kind of number" and before "Machine file read directly" (user, 2026-12-30; built by the session that wrote the simplifications)
 - [x] Replay the machine's recording with the ported axis driver (2026-12-30, [result](split-architecture.simplifications.md))
 - [x] Port the new end of homing to the shared axis driver (2026-12-30, [patch](split-architecture.evidence/one-axis-state-machine.patch))
@@ -34,7 +36,8 @@
 - [x] User: the messages of the single `Outcome` and the sentence per refusal in the port are accepted (2026-12-30)
 - [x] N7: the number `bus.control_loss`, 0 or the cause, in place of `bus.in_control` and `State.control_loss`; `TargetInfo.codes` made at the start; safety blocks as numbers with named codes (user: "Accepted."; merged 2026-12-30)
 - [ ] Two loops of 0.0.5's layer end without a word if they fall behind, and then a loss of control no longer ends the sessions or a stop is no longer recorded (`interface_of_0_0_5/sessions.rs`, `end_at_each_control_loss`; `safety.rs`, `stops`). `fell_behind()` tells it. Before the machine runs on the new server
-- [ ] User: decide N10 (no `#[non_exhaustive]` on the port's enums, the lists gone); and tests with `proptest`, 2000 cases, regression files committed
+- [ ] Remove `#[non_exhaustive]` from the port's enums, `Event` keeps it (user, 2026-12-31: yes), once the three kinds are merged; state in the design that a new value is a breaking release of the port
+- [ ] The test "every value has its own name on the wire" of the [simplifications](split-architecture.simplifications.md): not replaced yet, the user decides once that session presents all its tests (user, 2026-12-31). Suggested to it: the directions of a move, no list for `Value`, `strum::EnumIter` for the causes of a loss of control
 - [x] Built what was decided on the interfaces (2026-12-30): one `Outcome` with the rejection's sentence, `DeviceReply`, N3 out, N9's three functions in `ethercat-server`, a comment on `Follow` that tells when no change is missed
 - [x] User: the [changes made in the two interfaces](interface-changes.md) since 2026-12-24 are decided but for N10 (2026-12-30)
 - [x] Merge three patches approved by the user on 2026-12-30, from the [evidence](split-architecture.evidence/): `simulated-lights-keep-homing-attained`, `five-driver-tests` (replaces `four-driver-tests`), `libraries-for-drawing-and-registers` (its register access ran on the bench, same answers as before)
@@ -42,7 +45,9 @@
 - [ ] Merge the simplifications under "Take: little against them", approved by the user on 2026-12-30. In: one record per target, a call has an answer, one outcome (2026-12-30)
 - [x] Merge `one-limit-method.patch` ([evidence](split-architecture.evidence/)): `limit` takes the limits of an axis too, `limit_as` goes, and an axis's limits on a device's signal are a configuration error (user, 2026-12-30; 1217 tests pass)
 - [x] Report on tests that become one described system with properties, for the whole draft ([report](split-architecture.simplifications.md), "Tests combined into described systems", 2026-12-30)
-- [ ] User: decide per row of that report which combined tests to take
+- [ ] Rebuild the axis's combined tests on the draft with `rstest` (table) and `proptest` (sequences), and once with `proptest-state-machine` to compare, after the three kinds of values are merged (user, 2026-12-31); by the session of the simplifications
+- [ ] User: decide on the other rows of that report after seeing the axis
+- [ ] Combined test of the names on the wire (`ethercat-grpc/src/convert.rs`), when it is moved to the draft: also the three directions of a move, and the commands by name, since a round trip does not see two that are swapped both ways. Needs the user's yes, because the port changes: drop `Value::ONE_OF_EACH`, generate `NotReached::ONE_OF_EACH` (suggested by the split session, 2026-12-31)
 - [x] Merged `enable-keeps-the-move.patch` (2026-12-30): an `Enable` during a move dropped the speed changes ahead
 - [ ] The other faults found with the combined tests: list in that report
 - [ ] Merge the simplifications under "Take after your decision", approved by the user on 2026-12-30 (the recorder as decided there); conditions in the [report](split-architecture.simplifications.md)

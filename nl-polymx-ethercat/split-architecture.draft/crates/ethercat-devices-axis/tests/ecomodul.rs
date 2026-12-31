@@ -1133,6 +1133,14 @@ fn a_stop_forgets_where_the_move_it_ended_was_going() {
 }
 
 #[test]
+fn a_move_the_module_brakes_by_itself_leaves_no_end_behind() {
+    let mut rig = moving();
+    module(&rig, |m| m.quick_stop(1));
+    rig.step_until("axis 1 stands", 200, |rig| axis(rig, 1).state == AxisState::Idle);
+    assert_eq!(axis(&rig, 1).target, None);
+}
+
+#[test]
 fn switching_the_power_stage_off_forgets_where_the_last_move_ended() {
     let mut rig = homed();
     moved(&mut rig, 1, move_to(30_000));

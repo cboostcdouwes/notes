@@ -295,7 +295,8 @@ pub struct AxisReading<Amount = i32> {
     pub speed: Amount,
     /// Where the last move the axis took ends, while the axis moves there or stands there.
     /// `None` once the axis was stopped, homed, switched off or in a fault, and before its
-    /// first move. The cycle keeps it, not the drive's driver.
+    /// first move. The cycle keeps it, not the drive's driver, which only tells when the drive
+    /// ended the move by itself ([`DeviceIo::drop_move_end`]).
     pub target: Option<Amount>,
     /// From a driver in 0.1% of rated torque, `None` when the drive doesn't report it; to a
     /// function block in percent, with the drive's decimals.
@@ -394,6 +395,16 @@ impl DeviceIo<'_> {
         self.set(axis, Value::Axis(reading.state));
         if let Some(record) = &mut self.targets[usize::from(self.own[usize::from(axis)])].axis {
             record.report(reading);
+        }
+    }
+
+    /// Forgets where the axis's last move ends: a move by a distance then starts from where the
+    /// axis stands. For a driver whose axis neither goes to that end nor stands there although no
+    /// command ended the move, as where the drive braked by itself. Calling it every period is
+    /// fine.
+    pub fn drop_move_end(&mut self, axis: Local) {
+        if let Some(record) = &mut self.targets[usize::from(self.own[usize::from(axis)])].axis {
+            record.drop_move_end();
         }
     }
 

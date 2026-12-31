@@ -231,6 +231,11 @@ impl<D: Drive> Device for Drives<D> {
             for (condition, present) in slot.conditions.iter().zip(slot.axis.conditions()) {
                 if present { io.raise(*condition) } else { io.clear(*condition) }
             }
+            if let Some(target) = slot.target
+                && !slot.axis.keeps_to_its_move()
+            {
+                io.drop_move_end(target);
+            }
             Self::publish(slot, io);
         }
     }

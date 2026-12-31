@@ -276,8 +276,13 @@ impl AxisRecord {
     /// switched off or in a fault, it is no longer on its way there.
     pub fn drop_abandoned_end(&mut self) {
         if !matches!(self.reading.state, AxisState::Idle | AxisState::Moving) {
-            self.reading.target = None;
+            self.drop_move_end();
         }
+    }
+
+    /// Forgets where its last move ends.
+    pub fn drop_move_end(&mut self) {
+        self.reading.target = None;
     }
 
     /// Where a command would have its move end, in the axis's unit: the position of a
