@@ -1,98 +1,30 @@
-//! What the cycle makes of what an axis's driver reports, against a driver defined here that
-//! reports nothing before its axis was commanded.
+//! What the cycle makes of what an axis's driver reports, where that reports nothing before its axis
+//! was commanded.
 
 use ethercat_port::axis_part::{MOVE_END, POSITION, REFERENCED};
-use ethercat_port::{AxisCommand, AxisFeature, AxisState, Limits, Outcome, Quantity, Reading, Reason, Value};
-use ethercat_realtime::{
-    ABORT_NO_OBJECT, AxisReading, AxisTargetSetup, Binder, Capabilities, Config, Device, DeviceIo, Factory, Identity,
-    Local, Signal, SimDevice, drive_command,
-};
+use ethercat_port::{AxisCommand, AxisFeature, AxisState, Limits, Outcome, Quantity, Reading, Value};
+use ethercat_realtime::{AxisReading, Config};
+use ethercat_testkit::stated_axis::StatedAxis;
 use ethercat_testkit::{Rig, ring};
 use std::time::Duration;
 
-const MODEL: &str = "COMMANDED";
 const AXIS: &str = "Table";
-/// The driver's one target.
-const THE_AXIS: Local = 0;
 
-/// Its axis has its reference and goes on moving from the first move on. It reports the axis as
-/// it accepts a command, a move with where it ends as reached already, and in every period after.
-#[derive(Clone)]
-struct ReportsOnceCommanded(Option<AxisReading>);
-
-impl Factory for ReportsOnceCommanded {
-    type Config = ();
-    type Wiring = ();
-
-    fn models(&self) -> Vec<&'static str> {
-        vec![MODEL]
-    }
-
-    fn bind(&self, _: &str, _: (), binder: &mut Binder<()>) -> Result<Box<dyn Device>, String> {
-        for entry in binder.entries() {
-            binder.output(entry, Value::Axis(AxisState::NotHomed))?;
-        }
-        Ok(Box::new(self.clone()))
-    }
+fn moving_at(position: i32) -> AxisReading {
+    AxisReading { state: AxisState::Moving, position, referenced: true, ..AxisReading::INITIAL }
 }
 
-impl Device for ReportsOnceCommanded {
-    fn configure_axis(&mut self, _axis: Local, _setup: &AxisTargetSetup) -> Result<Capabilities, String> {
-        let mut capabilities = Capabilities::default();
-        capabilities.features = &[AxisFeature::Positioning, AxisFeature::RelativePositioning];
-        Ok(capabilities)
-    }
-
-    fn decode(&mut self, _inputs: &[u8], io: &mut DeviceIo) {
-        if let Some(reading) = self.0 {
-            io.set_axis(THE_AXIS, reading);
-        }
-    }
-
-    fn apply(&mut self, _target: Local, value: Value, io: &mut DeviceIo) -> Result<(), Reason> {
-        let standing = AxisReading { state: AxisState::Idle, referenced: true, ..AxisReading::INITIAL };
-        let before = self.0.unwrap_or(standing);
-        let moving = |position| AxisReading { state: AxisState::Moving, position, ..before };
-        let reading = match drive_command(value)? {
-            AxisCommand::MoveTo { position, .. } => moving(position),
-            AxisCommand::MoveBy { distance } => moving(before.position + distance),
-            _ => before,
-        };
-        self.0 = Some(reading);
-        io.set_axis(THE_AXIS, reading);
-        Ok(())
-    }
-}
-
-struct SimCommanded;
-
-impl SimDevice for SimCommanded {
-    fn identity(&self) -> Identity {
-        Identity { name: MODEL.into(), vendor: 1, product: 1, revision: 1 }
-    }
-
-    /// One byte in, by which an exchange tells whether the device is there.
-    fn image_sizes(&self) -> (usize, usize) {
-        (1, 0)
-    }
-
-    fn sdo_read(&mut self, _index: u16, _sub: u8) -> Result<Vec<u8>, u32> {
-        Err(ABORT_NO_OBJECT)
-    }
-
-    fn exchange(&mut self, _outputs: &[u8], _inputs: &mut [u8], _period: Duration) {}
-}
-
-fn started() -> Rig {
+fn started() -> (Rig, StatedAxis) {
+    let driver = StatedAxis::with(&[AxisFeature::Positioning, AxisFeature::RelativePositioning]);
     let mut config = Config::new("commanded", Duration::from_millis(1));
-    config.device(0, MODEL, ReportsOnceCommanded(None), (), vec![Signal::new(AXIS, ())]);
+    driver.add_to(&mut config, 0, &[AXIS]);
     let axis = config.axis(AXIS);
     for quantity in [Quantity::Speed, Quantity::Acceleration] {
         config.limit(axis, quantity, Limits::between(1, 100));
     }
-    let mut rig = Rig::new(config, ring![SimCommanded]);
+    let mut rig = Rig::new(config, ring![driver.clone()]);
     rig.step();
-    rig
+    (rig, driver)
 }
 
 fn part(rig: &Rig, part: &str) -> Reading {
@@ -105,29 +37,35 @@ fn applied(rig: &mut Rig, command: AxisCommand) {
 
 #[test]
 fn a_measured_part_holds_no_amount_until_an_exchange_carried_one() {
-    let mut rig = started();
+    let (mut rig, driver) = started();
     assert_eq!(part(&rig, POSITION), Reading { value: Value::Float(None), fresh_at: None });
-    applied(&mut rig, AxisCommand::MoveBy { distance: 3.0 });
+    driver.reads(moving_at(3));
+    rig.step();
     assert_eq!(part(&rig, POSITION).value, Value::Float(Some(3.0)));
 }
 
 #[test]
 fn a_move_by_a_distance_ends_that_far_from_where_the_axis_stood_when_it_was_sent() {
-    let mut rig = started();
+    let (mut rig, driver) = started();
+    // As far as it goes at once.
+    driver.reads_once_commanded(moving_at(3));
     applied(&mut rig, AxisCommand::MoveBy { distance: 3.0 });
+    assert_eq!(part(&rig, POSITION).value, Value::Float(Some(3.0)));
     assert_eq!(part(&rig, MOVE_END).value, Value::Float(Some(3.0)));
 }
 
 #[test]
-fn after_a_set_up_of_the_ring_an_axis_reads_as_after_a_start_until_it_is_commanded() {
-    let mut rig = started();
+fn after_a_set_up_of_the_ring_an_axis_reads_as_after_a_start_until_its_driver_reports() {
+    let (mut rig, driver) = started();
     let after_a_start = [rig.reading(AXIS), part(&rig, REFERENCED), part(&rig, POSITION)];
-    applied(&mut rig, AxisCommand::MoveTo { position: 5.0, direction: None });
+    driver.reads(moving_at(5));
+    rig.step();
     assert_eq!(part(&rig, REFERENCED).value, Value::Boolean(true));
 
     let set_ups = rig.sim.set_ups();
     rig.sim.lose_supply(0);
     rig.step_until("control is lost", 1000, |rig| !rig.in_control());
+    driver.reports_nothing();
     rig.sim.return_supply(0);
     rig.step_until("the ring is set up again", 3000, Rig::in_control);
     assert_eq!(rig.sim.set_ups(), set_ups + 1);

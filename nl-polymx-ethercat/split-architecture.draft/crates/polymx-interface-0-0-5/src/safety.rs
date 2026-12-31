@@ -227,9 +227,9 @@ impl Safety for MachineOf005 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::played_cycle::PlayedCycle;
     use ethercat_frontend::ClientLimits;
     use ethercat_port::{TargetInfo, TargetKind, Value};
+    use ethercat_testkit::played_cycle::{PlayedCycle, until};
 
     const STOP: TargetId = 0;
     const LATCHED: TargetId = 1;
@@ -237,22 +237,33 @@ mod tests {
     #[test]
     fn a_stop_among_changes_that_were_not_told_is_recorded_and_so_are_the_stops_after_it() {
         let level = |name: &str| (TargetInfo::new(name, TargetKind::Boolean), Value::Boolean(false));
-        let mut cycle = PlayedCycle::new(vec![level("stop"), level("latched")], ClientLimits::default().unread(1));
+        let (port, mut cycle) = PlayedCycle::new(vec![level("stop"), level("latched")]);
+        let clients = ethercat_frontend::start(port, Vec::new(), ClientLimits::default().unread(1)).unwrap();
+        let has_the_period = |cycle: &PlayedCycle| cycle.waits_for_the_reader(|| clients.readings(&[]).0);
         let (latest, receiver) = watch::channel(None);
         let stopped = |cycle: &mut PlayedCycle| {
             cycle.period_with(&[(STOP, Value::Boolean(true)), (LATCHED, Value::Boolean(true))]);
+            has_the_period(cycle);
             cycle.period_with(&[(STOP, Value::Boolean(false))]);
+            has_the_period(cycle);
         };
         let recorded = || receiver.borrow().as_ref().map(|stop: &LatestStop| (stop.sequence, stop.period));
 
-        let levels = cycle.clients.follow(&[STOP], Duration::ZERO);
+        let levels = clients.follow(&[STOP], Duration::ZERO);
         cycle.period_with(&[(STOP, Value::Boolean(false))]);
+        has_the_period(&cycle);
         stopped(&mut cycle);
-        let clients = cycle.clients.clone();
-        std::thread::spawn(move || count_the_stops_told(&clients, STOP, levels, &[LATCHED], &latest));
-        cycle.goes_on_until("the stop is recorded", || recorded() == Some((1, 2)));
+        let told = clients.clone();
+        std::thread::spawn(move || count_the_stops_told(&told, STOP, levels, &[LATCHED], &latest));
+        until("the stop is recorded", || {
+            cycle.period_with(&[]);
+            recorded() == Some((1, 2))
+        });
 
         stopped(&mut cycle);
-        cycle.goes_on_until("the next stop is recorded", || recorded().is_some_and(|(sequence, _)| sequence == 2));
+        until("the next stop is recorded", || {
+            cycle.period_with(&[]);
+            recorded().is_some_and(|(sequence, _)| sequence == 2)
+        });
     }
 }

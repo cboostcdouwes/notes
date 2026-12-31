@@ -28,7 +28,7 @@ fn config_with(text: &str, types: &FunctionBlockTypes) -> Config {
 }
 
 fn started(text: &str) -> Rig {
-    Rig::new(config_with(text, &FunctionBlockTypes::every_machines()))
+    common::started(config_with(text, &FunctionBlockTypes::every_machines()))
 }
 
 // -- the types a file may name --
@@ -54,7 +54,7 @@ fn the_files_blocks_are_added_in_file_order_after_what_the_configuration_holds()
     let mut config = machine.config(&families());
     config.on_cycle("WrittenInCode", |_| ());
     machine.function_blocks(&mut config, &FunctionBlockTypes::every_machines());
-    let rig = Rig::new(config);
+    let rig = common::started(config);
     let names: Vec<&str> = rig.port.description.functions.iter().map(|block| block.name.as_str()).collect();
     assert_eq!(names, ["WrittenInCode", "Valves", "Second"]);
 }
@@ -82,7 +82,7 @@ fn with_a_machines_own_type() -> FunctionBlockTypes {
 #[test]
 fn a_file_names_a_type_the_machine_added_to_the_list() {
     let latch = "[function.LampLatch]\ntype = \"latch\"\noutput = \"Lamp\"\n";
-    let mut rig = Rig::new(config_with(&clamp_with(latch), &with_a_machines_own_type()));
+    let mut rig = common::started(config_with(&clamp_with(latch), &with_a_machines_own_type()));
     rig.step();
     rig.send("Lamp", ON);
     rig.step();

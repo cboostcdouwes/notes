@@ -265,20 +265,10 @@ pub(crate) fn fault(machine: &Description, part: TargetId, reading: &Reading) ->
 mod tests {
     use super::*;
     use ethercat_port::TargetInfo;
-    use std::time::Duration;
+    use ethercat_testkit::played_cycle::machine_of;
 
     fn machine(target: TargetInfo) -> Description {
-        Description {
-            machine: String::new(),
-            simulated: true,
-            boot_id: 0,
-            fingerprint: 0,
-            period: Duration::ZERO,
-            targets: vec![target],
-            devices: Vec::new(),
-            functions: Vec::new(),
-            ring_mismatches: Vec::new(),
-        }
+        machine_of(vec![target])
     }
 
     #[test]

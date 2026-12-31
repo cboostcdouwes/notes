@@ -5,13 +5,13 @@ mod common;
 
 use common::{CLAMP, Rig, clamp, clamp_without_its_coupler, families};
 use ethercat_machine_file::{Machine, NotSimulated};
-use ethercat_realtime::{Binder, Device, Factory, Identity, RealtimeConfig, SimDevice, SimulatedFamily};
+use ethercat_realtime::{Binder, Device, Factory, Identity, SimDevice, SimulatedFamily};
 use std::collections::BTreeMap;
 
 #[test]
 fn a_machine_file_starts_on_the_simulated_devices_its_families_offer() {
     let ring = families().simulated_ring(&Machine::parse(CLAMP).unwrap()).unwrap();
-    let rig = Rig::start(clamp(), ring, &RealtimeConfig::default()).unwrap();
+    let rig = Rig::start(clamp(), ring).unwrap();
     assert!(rig.port.description.ring_mismatches.is_empty());
 }
 

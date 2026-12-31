@@ -297,9 +297,9 @@ impl Sessions {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::played_cycle::{PlayedCycle, until};
     use ethercat_frontend::ClientLimits;
     use ethercat_port::{TargetId, TargetInfo, TargetKind, Value};
+    use ethercat_testkit::played_cycle::{PlayedCycle, until};
 
     const VALVE: Place = (3, 5);
 
@@ -380,9 +380,16 @@ mod tests {
     }
 
     /// A machine with no more than its number for a loss of control, which it has not lost.
-    fn in_control(limits: ClientLimits) -> PlayedCycle {
+    fn in_control(limits: ClientLimits) -> (Clients, PlayedCycle) {
         let control_loss = TargetInfo::new(bus_target::CONTROL_LOSS, TargetKind::Integer);
-        PlayedCycle::new(vec![(control_loss, HELD)], limits)
+        let (port, cycle) = PlayedCycle::new(vec![(control_loss, HELD)]);
+        (ethercat_frontend::start(port, Vec::new(), limits).unwrap(), cycle)
+    }
+
+    /// A period with this cause, until the front end has it.
+    fn control_is(cause: Value, cycle: &mut PlayedCycle, clients: &Clients) {
+        cycle.period_with(&[(CONTROL_LOSS, cause)]);
+        cycle.waits_for_the_reader(|| clients.readings(&[]).0);
     }
 
     const CONTROL_LOSS: TargetId = 0;
@@ -392,39 +399,42 @@ mod tests {
 
     #[test]
     fn a_session_opened_while_control_is_lost_outlives_another_cause_and_ends_with_the_next_loss() {
-        let mut cycle = in_control(ClientLimits::default());
+        let (clients, mut cycle) = in_control(ClientLimits::default());
         let (sessions, now) = (Arc::new(sessions()), Instant::now());
-        sessions.end_at_each_control_loss(&cycle.clients);
+        sessions.end_at_each_control_loss(&clients);
         let left = |count: usize| until("only so many sessions are left", || sessions.all(now).len() == count);
-        cycle.period_with(&[(CONTROL_LOSS, HELD)]);
+        control_is(HELD, &mut cycle, &clients);
         opened(&sessions, "before", now);
-        cycle.period_with(&[(CONTROL_LOSS, LOST)]);
+        control_is(LOST, &mut cycle, &clients);
         left(0);
         opened(&sessions, "in-the-loss", now);
-        cycle.period_with(&[(CONTROL_LOSS, LOST_FOR_ANOTHER_CAUSE)]);
-        cycle.period_with(&[(CONTROL_LOSS, HELD)]);
+        control_is(LOST_FOR_ANOTHER_CAUSE, &mut cycle, &clients);
+        control_is(HELD, &mut cycle, &clients);
         // Nothing tells when the last changes were taken.
         std::thread::sleep(Duration::from_millis(50));
         left(1);
-        cycle.period_with(&[(CONTROL_LOSS, LOST)]);
+        control_is(LOST, &mut cycle, &clients);
         left(0);
     }
 
     #[test]
     fn sessions_end_with_a_loss_among_changes_that_were_not_told_and_with_the_losses_after_it() {
-        let mut cycle = in_control(ClientLimits::default().unread(1));
+        let (clients, mut cycle) = in_control(ClientLimits::default().unread(1));
         let (sessions, now) = (Arc::new(sessions()), Instant::now());
-        let causes = control_losses(&cycle.clients);
+        let causes = control_losses(&clients);
         for cause in [HELD, LOST, HELD] {
-            cycle.period_with(&[(CONTROL_LOSS, cause)]);
+            control_is(cause, &mut cycle, &clients);
         }
         opened(&sessions, "before", now);
-        let (watching, clients) = (sessions.clone(), cycle.clients.clone());
-        std::thread::spawn(move || watching.end_at_the_losses_told(&clients, causes));
+        let (watching, told) = (sessions.clone(), clients.clone());
+        std::thread::spawn(move || watching.end_at_the_losses_told(&told, causes));
         let none_left = || sessions.all(now).is_empty();
-        cycle.goes_on_until("the session has ended", none_left);
+        until("the session has ended", || {
+            cycle.period_with(&[]);
+            none_left()
+        });
         opened(&sessions, "after", now);
-        cycle.period_with(&[(CONTROL_LOSS, LOST)]);
+        control_is(LOST, &mut cycle, &clients);
         until("the session has ended", none_left);
     }
 

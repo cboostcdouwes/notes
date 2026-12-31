@@ -10,10 +10,10 @@ use ethercat_devices_iolink::smart_sensor::{Measured, SimProfileSensor};
 use ethercat_frontend::{ClientLimits, Clients};
 use ethercat_grpc::ServiceOptions;
 use ethercat_machine_file::Machine;
-use ethercat_port::{Quantity, Value, axis_part, bus_target};
-use ethercat_realtime::{CycleThread, RealtimeConfig, SimBus, SimDevice, SimHandle};
+use ethercat_port::{AxisState, Quantity, Value, axis_part, bus_target};
+use ethercat_realtime::{RealtimeConfig, SimDevice, SimHandle};
 use ethercat_testkit::log_lines::ReadLog;
-use ethercat_testkit::wait_until_in_control;
+use ethercat_testkit::stepped_cycle::{SharedCycle, SteppedCycle, Stepping};
 use polymx_interface_0_0_5::api_version;
 use polymx_interface_0_0_5::proto::bus::bus_client::BusClient;
 use polymx_interface_0_0_5::proto::diagnostics::diagnostics_client::DiagnosticsClient;
@@ -32,9 +32,7 @@ use polymx_machine::{
 };
 use rstest::rstest;
 use std::collections::BTreeSet;
-use std::future::Future;
 use std::net::TcpListener;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, Instant};
 use tokio::task::JoinHandle;
@@ -52,14 +50,8 @@ struct Served {
     file: Machine,
     sim: SimHandle,
     clients: Clients,
-    cycle: Option<CycleThread>,
+    machine: SharedCycle,
     connection: Channel,
-}
-
-impl Drop for Served {
-    fn drop(&mut self) {
-        self.realtime_part_ends();
-    }
 }
 
 async fn served() -> Served {
@@ -69,11 +61,10 @@ async fn served() -> Served {
     let higher_by = second_light_higher_by(&file).unwrap();
     let lift = polymx_machine::light_lift(&mut config, higher_by);
     let ring = families().simulated_ring(&file).unwrap();
-    let (bus, sim) = SimBus::with_ring(ring, config.period());
+    let (port, mut cycle) = SteppedCycle::start(config, ring, &RealtimeConfig::default()).unwrap();
+    let sim = cycle.sim.clone();
     let safety = device_of(&file, "SafetyActive");
     sim.with_device::<SimEk1960, _>(safety, |safety| safety.set_input(0, true));
-    let (port, cycle) = ethercat_realtime::start(config, bus, RealtimeConfig::default()).unwrap();
-    wait_until_in_control(&sim);
     let clients = ethercat_frontend::start(port, lift, ClientLimits::default()).unwrap();
 
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -82,8 +73,10 @@ async fn served() -> Served {
     let options = ServiceOptions::default();
     tokio::spawn(ethercat_grpc::serve(clients.clone(), options, extra, listener, std::future::pending()));
     let connection = Endpoint::from_shared(format!("http://{address}")).unwrap().connect().await.unwrap();
-    let served = Served { file, sim, clients, cycle: Some(cycle), connection };
-    until("the ring runs", || async { served.reads("SafetyActive") == Value::Boolean(true) }).await;
+    let reader = clients.clone();
+    cycle.waits_for_the_reader(move || reader.readings(&[]).0);
+    let served = Served { file, sim, clients, machine: SharedCycle::new(cycle), connection };
+    served.until("the ring runs", async || served.reads("SafetyActive") == Value::Boolean(true)).await;
     served
 }
 
@@ -97,38 +90,10 @@ fn channel_of(file: &Machine, signal: &str) -> u8 {
     u8::try_from(of.config["channel"].as_integer().unwrap()).unwrap()
 }
 
-/// Looks every few milliseconds until `done`, for at most ten seconds.
-async fn until<F: Future<Output = bool>>(what: &str, mut done: impl FnMut() -> F) {
-    let start = Instant::now();
-    while !done().await {
-        assert!(start.elapsed() < Duration::from_secs(10), "not in time: {what}");
-        tokio::time::sleep(Duration::from_millis(5)).await;
-    }
-}
-
-/// The first message of a stream from now on that is as wanted.
-async fn next_with<T>(followed: &mut Streaming<T>, wanted: impl Fn(&T) -> bool) -> T {
-    let found = async {
-        loop {
-            let told = next_of(followed).await;
-            if wanted(&told) {
-                return told;
-            }
-        }
-    };
-    tokio::time::timeout(Duration::from_secs(10), found).await.expect("a message as wanted in time")
-}
-
-/// The next message of a stream that goes on.
-async fn next_of<T>(followed: &mut Streaming<T>) -> T {
-    let next = tokio::time::timeout(Duration::from_secs(10), followed.message()).await;
-    next.expect("a message in time").unwrap().expect("the stream goes on")
-}
-
 macro_rules! client {
     ($name:ident, $client:ident) => {
-        fn $name(&self) -> $client<Channel> {
-            $client::new(self.connection.clone())
+        fn $name(&self) -> $client<Stepping<Channel>> {
+            $client::new(self.machine.during_calls(self.connection.clone()))
         }
     };
 }
@@ -144,10 +109,29 @@ impl Served {
     client!(diagnostics, DiagnosticsClient);
     client!(faults, FaultsClient);
 
-    fn realtime_part_ends(&mut self) {
-        if let Some(cycle) = self.cycle.take() {
-            cycle.stop();
-            cycle.join();
+    /// Periods until it is so.
+    async fn until(&self, what: &str, mut done: impl AsyncFnMut() -> bool) {
+        let start = Instant::now();
+        while !done().await {
+            assert!(start.elapsed() < Duration::from_secs(10), "not in time: {what}");
+            self.machine.cycle().step();
+        }
+    }
+
+    /// The next message of a stream that goes on. Periods pass until it is there.
+    async fn next<T>(&self, followed: &mut Streaming<T>) -> T {
+        self.machine.during(followed.message()).await.expect("no error").expect("the stream goes on")
+    }
+
+    /// The first message of a stream from now on that is as wanted.
+    async fn next_with<T>(&self, followed: &mut Streaming<T>, wanted: impl Fn(&T) -> bool) -> T {
+        let start = Instant::now();
+        loop {
+            let told = self.next(followed).await;
+            if wanted(&told) {
+                return told;
+            }
+            assert!(start.elapsed() < Duration::from_secs(10), "no message as wanted in time");
         }
     }
 
@@ -177,11 +161,11 @@ impl Served {
     }
 
     async fn sled_is(&self, state: sled::State) {
-        until(&format!("the sled is {state:?}"), || async { self.sled_state().await.state() == state }).await;
+        self.until(&format!("the sled is {state:?}"), async || self.sled_state().await.state() == state).await;
     }
 
     async fn lift_is(&self, state: light_lift::State) {
-        until(&format!("the lift is {state:?}"), || async { self.lift_state().await.state() == state }).await;
+        self.until(&format!("the lift is {state:?}"), async || self.lift_state().await.state() == state).await;
     }
 
     async fn homed_sled(&self, session: &Session) {
@@ -243,7 +227,7 @@ impl Session {
 
     async fn kept(served: &Served) -> Kept {
         let session = Session::quiet(served).await;
-        let (mut bus, of) = (served.bus(), session.clone());
+        let (mut bus, of) = (BusClient::new(served.connection.clone()), session.clone());
         let heartbeats = tokio::spawn(async move {
             while bus.heartbeat(of.request(bus::HeartbeatRequest::default())).await.is_ok() {
                 tokio::time::sleep(Duration::from_millis(20)).await;
@@ -309,6 +293,22 @@ async fn the_log_names_the_session_that_gave_a_command_and_every_call_that_is_re
     assert_eq!(clients.len(), 1);
 }
 
+#[rstest]
+#[case::of_the_servers_version(api_version(), true)]
+#[case::of_another_version("0.0.4", false)]
+#[tokio::test]
+async fn a_client_is_told_whether_its_version_fits_the_servers_and_which_run_of_which_machine_it_reached(
+    #[case] version: &str,
+    #[case] fits: bool,
+) {
+    let served = served().await;
+    let request = bus::HelloRequest { api_semver: version.to_owned(), ..Default::default() };
+    let hello = served.bus().hello(request).await.unwrap().into_inner();
+    assert_eq!((hello.compatible, hello.api_semver.as_str()), (fits, api_version()));
+    assert_eq!(hello.machine, served.clients.description().machine);
+    assert_eq!(hello.boot_id, served.clients.description().boot_id.to_string());
+}
+
 /// What the request carries of the client's version and session.
 #[rstest]
 #[case::without_a_session(|request, _: &Session| Request::new(request))]
@@ -320,7 +320,7 @@ async fn the_log_names_the_session_that_gave_a_command_and_every_call_that_is_re
 #[case::in_a_session_of_another_run_of_the_server(|request, session: &Session| {
     Session { boot_id: "another run".to_owned(), ..session.clone() }.request(request)
 })]
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test]
 async fn a_command_a_client_may_not_give_is_refused_and_switches_nothing(
     #[case] asked: fn(io::SetOutputRequest, &Session) -> Request<io::SetOutputRequest>,
 ) {
@@ -331,7 +331,7 @@ async fn a_command_a_client_may_not_give_is_refused_and_switches_nothing(
     assert_eq!(served.reads("Green"), Value::Boolean(false));
 }
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test]
 async fn a_session_is_credited_with_the_supervised_outputs_its_command_moved_and_with_no_other() {
     let served = served().await;
     let session = Session::kept(&served).await;
@@ -343,7 +343,7 @@ async fn a_session_is_credited_with_the_supervised_outputs_its_command_moved_and
     assert_eq!(revision("x-transmitted-output-revision"), revision("x-desired-output-revision"));
 }
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test]
 async fn a_client_that_goes_quiet_loses_its_session_and_its_outputs_stay_as_they_are() {
     let served = served().await;
     let session = Session::quiet(&served).await;
@@ -356,7 +356,7 @@ async fn a_client_that_goes_quiet_loses_its_session_and_its_outputs_stay_as_they
     assert_eq!(served.reads("SledVacuum"), Value::Boolean(true));
 }
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test]
 async fn an_output_another_session_commands_is_no_longer_the_first_ones_and_its_heartbeat_says_so() {
     let served = served().await;
     let (first, second) = (Session::kept(&served).await, Session::kept(&served).await);
@@ -373,7 +373,7 @@ async fn an_output_another_session_commands_is_no_longer_the_first_ones_and_its_
     assert_eq!((second.renewed, second.owns, second.not_yours), (true, vec![laser], vec![]));
 }
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test]
 async fn a_released_session_tells_what_it_owned_and_leaves_it_as_it_is() {
     let served = served().await;
     let session = Session::kept(&served).await;
@@ -386,7 +386,7 @@ async fn a_released_session_tells_what_it_owned_and_leaves_it_as_it_is() {
     assert!(served.bus().close(session.request(bus::Empty {})).await.unwrap().into_inner().released.is_empty());
 }
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test]
 async fn every_session_ends_when_control_is_lost_and_a_new_one_commands_once_it_is_back() {
     let served = served().await;
     let (owner, idle) = (Session::quiet(&served).await, Session::quiet(&served).await);
@@ -394,8 +394,8 @@ async fn every_session_ends_when_control_is_lost_and_a_new_one_commands_once_it_
     let in_control = || served.reads(bus_target::CONTROL_LOSS) == Value::Integer(0);
     let sessions = || async { served.bus().get_sessions(bus::Empty {}).await.unwrap().into_inner().sessions.len() };
     served.sim.set_failing(true);
-    until("control is lost", || async { !in_control() }).await;
-    until("the sessions ended", || async { sessions().await == 0 }).await;
+    served.until("control is lost", async || !in_control()).await;
+    served.until("the sessions ended", async || sessions().await == 0).await;
     for session in [&owner, &idle] {
         let heartbeat = session.request(bus::HeartbeatRequest::default());
         assert_eq!(code(served.bus().heartbeat(heartbeat).await), Code::FailedPrecondition);
@@ -404,7 +404,7 @@ async fn every_session_ends_when_control_is_lost_and_a_new_one_commands_once_it_
     let new = Session::kept(&served).await;
     assert_eq!(code(served.switch(&new, io::Output::SledVacuum, true).await), Code::FailedPrecondition);
     served.sim.set_failing(false);
-    until("control is back", || async { in_control() }).await;
+    served.until("control is back", async || in_control()).await;
     assert_eq!(served.reads("SledVacuum"), Value::Boolean(false));
     let on = served.switch(&new, io::Output::SledVacuum, true).await.unwrap();
     assert!(owned(&on).contains(&served.place("SledVacuum")));
@@ -413,7 +413,7 @@ async fn every_session_ends_when_control_is_lost_and_a_new_one_commands_once_it_
 #[rstest]
 #[case::a_position_no_ring_has(u32::from(u16::MAX) + 1, 0)]
 #[case::a_channel_no_terminal_has(0, 32)]
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test]
 async fn a_heartbeat_that_names_an_output_no_device_can_have_is_refused(#[case] device: u32, #[case] channel: u32) {
     let served = served().await;
     let session = Session::kept(&served).await;
@@ -422,7 +422,7 @@ async fn a_heartbeat_that_names_an_output_no_device_can_have_is_refused(#[case] 
     assert_eq!(code(answer), Code::InvalidArgument);
 }
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test]
 async fn a_reset_of_the_health_is_answered_with_a_receipt() {
     let served = served().await;
     let session = Session::kept(&served).await;
@@ -432,7 +432,7 @@ async fn a_reset_of_the_health_is_answered_with_a_receipt() {
 
 // -- the cycle --
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test]
 async fn the_status_tells_the_period_and_an_exchange_that_fails() {
     let served = served().await;
     let status = || async { served.bus().get_status(bus::Empty {}).await.unwrap().into_inner() };
@@ -440,34 +440,34 @@ async fn the_status_tells_the_period_and_an_exchange_that_fails() {
     assert_eq!(Duration::from_micros(before.cycle_period_us.into()), served.file.period);
     assert_eq!((before.consecutive_faults, before.total_faults), (0, 0));
     served.sim.set_failing(true);
-    until("an exchange failed", || async { status().await.consecutive_faults > 0 }).await;
+    served.until("an exchange failed", async || status().await.consecutive_faults > 0).await;
     served.sim.set_failing(false);
-    until("the exchange is back", || async { status().await.consecutive_faults == 0 }).await;
+    served.until("the exchange is back", async || status().await.consecutive_faults == 0).await;
     let after = status().await;
     assert!(after.total_faults > 0 && after.cycle > before.cycle, "{after:?}");
 }
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test]
 async fn the_watched_status_comes_at_once_and_then_no_more_often_than_once_a_tick() {
     let served = served().await;
     let mut watched = served.bus().watch_status(bus::Empty {}).await.unwrap().into_inner();
-    let mut last = next_of(&mut watched).await;
+    let mut last = served.next(&mut watched).await;
     for _ in 0..5 {
-        let next = next_of(&mut watched).await;
+        let next = served.next(&mut watched).await;
         assert!(next.cycle >= last.cycle + u64::from(next.tick_cycles), "{last:?} {next:?}");
         last = next;
     }
 }
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test]
 async fn the_streams_end_when_the_realtime_part_does() {
-    let mut served = served().await;
+    let served = served().await;
     let request = distance_sensor::GetDistanceRequest { sensor: 0 };
     let mut distance = served.distance().get_distance_change(request).await.unwrap().into_inner();
     let mut stops = served.safety().watch_stops(safety::Empty {}).await.unwrap().into_inner();
-    next_of(&mut distance).await;
-    next_of(&mut stops).await;
-    served.realtime_part_ends();
+    served.next(&mut distance).await;
+    served.next(&mut stops).await;
+    served.machine.realtime_part_ends();
     let end = async { while let Ok(Some(_)) = distance.message().await {} };
     tokio::time::timeout(Duration::from_secs(5), end).await.expect("the distances end");
     let end = tokio::time::timeout(Duration::from_secs(5), stops.message()).await.expect("the stops end");
@@ -476,7 +476,7 @@ async fn the_streams_end_when_the_realtime_part_does() {
 
 // -- the signals --
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test]
 async fn every_number_of_the_interface_is_a_signal_of_the_machine() {
     let served = served().await;
     let session = Session::kept(&served).await;
@@ -499,7 +499,7 @@ async fn every_number_of_the_interface_is_a_signal_of_the_machine() {
     assert_eq!(code(served.io().set_output(beyond).await), Code::InvalidArgument);
 }
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test]
 async fn switching_an_interlocked_output_on_switches_its_partner_off_and_off_moves_no_other() {
     let served = served().await;
     let session = Session::kept(&served).await;
@@ -518,7 +518,7 @@ async fn switching_an_interlocked_output_on_switches_its_partner_off_and_off_mov
     }
 }
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test]
 async fn the_signals_described_are_those_a_terminal_carries_with_their_kind_and_interlocks() {
     let served = served().await;
     let described = served.signal().describe(signal::Empty {}).await.unwrap().into_inner().signals;
@@ -542,7 +542,7 @@ const ON: Option<SignalLevel> = Some(SignalLevel::State(true));
 #[case::a_level_as_a_brightness("Green", Some(SignalLevel::PerMille(500)), Code::InvalidArgument)]
 #[case::no_value("Green", None, Code::InvalidArgument)]
 #[case::a_brightness_as_a_level("VisionLightTop", ON, Code::InvalidArgument)]
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test]
 async fn a_signal_is_refused_by_name_where_it_is_not_there_or_does_not_accept_the_value(
     #[case] name: &str,
     #[case] value: Option<SignalLevel>,
@@ -554,14 +554,14 @@ async fn a_signal_is_refused_by_name_where_it_is_not_there_or_does_not_accept_th
     assert_eq!(code(served.signal().set(session.request(set)).await), refused);
 }
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test]
 async fn an_output_is_not_followed_by_name() {
     let served = served().await;
     let watched = served.signal().watch(signal::Selector { name: "Green".to_owned() }).await;
     assert_eq!(watched.err().unwrap().code(), Code::Unimplemented);
 }
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test]
 async fn an_input_is_told_at_once_and_on_every_change_by_number_and_by_name() {
     let served = served().await;
     let input = io::Input::PalletAtA;
@@ -571,12 +571,12 @@ async fn an_input_is_told_at_once_and_on_every_change_by_number_and_by_name() {
     let mut by_name = served.signal().watch(signal::Selector { name: name.clone() }).await.unwrap().into_inner();
     for level in [false, true, false] {
         served.with::<SimTerminal, _>(&name, |terminal| terminal.set_input(channel_of(&served.file, &name), level));
-        assert_eq!(next_of(&mut by_number).await.state, level);
-        assert_eq!(next_of(&mut by_name).await.value, Some(SignalLevel::State(level)));
+        assert_eq!(served.next(&mut by_number).await.state, level);
+        assert_eq!(served.next(&mut by_name).await.value, Some(SignalLevel::State(level)));
     }
 }
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test]
 async fn a_lamp_is_dimmed_in_per_mille_of_its_terminals_range_and_reads_back_what_was_set() {
     let served = served().await;
     let session = Session::kept(&served).await;
@@ -608,7 +608,7 @@ fn sled_to(position_mm: i32, speed_mm_s: u32) -> sled::MoveRequest {
     sled::MoveRequest { position_mm, speed_mm_s, acceleration_mm_s2: 5000 }
 }
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test]
 async fn the_sled_is_homed_from_off_and_moved_in_millimetres_and_its_session_is_credited_with_it() {
     let served = served().await;
     let session = Session::kept(&served).await;
@@ -629,14 +629,19 @@ async fn the_sled_is_homed_from_off_and_moved_in_millimetres_and_its_session_is_
     for refused in [sled_to(too_far, 500), sled_to(300, too_fast), sled_to(300, 0)] {
         assert_eq!(code(served.sled().r#move(move_(refused)).await), Code::InvalidArgument, "{refused:?}");
     }
-    served.sled().r#move(move_(sled_to(300, 900))).await.unwrap();
+    let to_its_end = sled_to(300, 900);
+    served.sled().r#move(move_(to_its_end)).await.unwrap();
+    let made_at =
+        [axis_part::MOVE_SPEED, axis_part::MOVE_ACCELERATION].map(|part| served.reads(&format!("{SLED}.{part}")));
+    let sent = [to_its_end.speed_mm_s, to_its_end.acceleration_mm_s2];
+    assert_eq!(made_at, sent.map(|rate| Value::Float(Some(rate.into()))));
     served.sled_is(sled::State::Moving).await;
     served.sled_is(sled::State::Idle).await;
     let end = served.sled_state().await;
     assert_eq!((end.position_mm, end.speed_mm_s, end.held), (300, 0, false));
 }
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test]
 async fn a_held_move_goes_on_to_its_end_when_it_is_resumed_and_a_stopped_one_does_not() {
     let served = served().await;
     let session = Session::kept(&served).await;
@@ -646,17 +651,17 @@ async fn a_held_move_goes_on_to_its_end_when_it_is_resumed_and_a_stopped_one_doe
     assert_eq!(code(served.sled().resume(empty()).await), Code::FailedPrecondition);
 
     served.sled().r#move(session.request(sled_to(400, 500))).await.unwrap();
-    until("under way", || async { served.sled_state().await.position_mm > 50 }).await;
+    served.until("under way", async || served.sled_state().await.position_mm > 50).await;
     served.sled().hold(empty()).await.unwrap();
-    until("held", || async { served.sled_state().await.speed_mm_s == 0 }).await;
+    served.until("held", async || served.sled_state().await.speed_mm_s == 0).await;
     let held = served.sled_state().await;
     assert!(held.held && held.position_mm < 400, "{held:?}");
     served.sled().resume(empty()).await.unwrap();
-    until("at its end", || async { served.sled_state().await.position_mm == 400 }).await;
+    served.until("at its end", async || served.sled_state().await.position_mm == 400).await;
     served.sled_is(sled::State::Idle).await;
 
     served.sled().r#move(session.request(sled_to(0, 500))).await.unwrap();
-    until("on its way back", || async { served.sled_state().await.position_mm < 350 }).await;
+    served.until("on its way back", async || served.sled_state().await.position_mm < 350).await;
     served.sled().stop(empty()).await.unwrap();
     served.sled_is(sled::State::Idle).await;
     assert!(served.sled_state().await.position_mm > 0);
@@ -665,7 +670,7 @@ async fn a_held_move_goes_on_to_its_end_when_it_is_resumed_and_a_stopped_one_doe
     assert_eq!(code(served.sled().resume(empty()).await), Code::FailedPrecondition);
 }
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test]
 async fn a_move_with_speed_changes_is_made_and_one_with_too_many_or_none_is_refused() {
     let served = served().await;
     let session = Session::kept(&served).await;
@@ -684,34 +689,33 @@ async fn a_move_with_speed_changes_is_made_and_one_with_too_many_or_none_is_refu
     assert_eq!(code(served.sled().move_profile(profile(0)).await), Code::InvalidArgument);
     assert_eq!(code(served.sled().move_profile(profile(most + 1)).await), Code::InvalidArgument);
     served.sled().move_profile(profile(most)).await.unwrap();
-    until("past the changes", || async { served.sled_state().await.position_mm > 300 }).await;
+    served.until("past the changes", async || served.sled_state().await.position_mm > 300).await;
     assert!(served.sled_state().await.speed_mm_s <= 201);
-    until("at its end", || async { served.sled_state().await.position_mm == 400 }).await;
+    served.until("at its end", async || served.sled_state().await.position_mm == 400).await;
 }
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test]
 async fn a_stop_while_a_home_waits_for_the_power_stage_drops_the_homing() {
-    let served = Arc::new(served().await);
+    let served = served().await;
     let session = Session::kept(&served).await;
     // Without an answer of the drive the power stage doesn't come on.
     served.with::<SimIx7nh, _>(SLED, |drive| drive.set_answering(false));
-    let home = tokio::spawn({
-        let (served, home) = (served.clone(), session.request(sled::Empty {}));
-        async move { served.sled().home(home).await }
-    });
-    tokio::time::sleep(Duration::from_millis(100)).await;
-    assert!(!home.is_finished());
-    served.sled().stop(session.request(sled::Empty {})).await.unwrap();
-    assert_eq!(code(home.await.unwrap()), Code::Aborted);
+    let (mut homed, mut other) = (served.sled(), served.sled());
+    let ended = async {
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        other.stop(session.request(sled::Empty {})).await
+    };
+    let (home, ended) = tokio::join!(homed.home(session.request(sled::Empty {})), ended);
+    ended.unwrap();
+    assert_eq!(code(home), Code::Aborted);
     served.with::<SimIx7nh, _>(SLED, |drive| drive.set_answering(true));
-    let start = Instant::now();
-    while start.elapsed() < Duration::from_millis(500) {
-        assert_ne!(served.sled_state().await.state(), sled::State::Homing);
-        tokio::time::sleep(Duration::from_millis(10)).await;
+    for _ in 0..50 {
+        served.machine.cycle().step();
+        assert_ne!(served.reads(SLED), Value::Axis(AxisState::Homing));
     }
 }
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test]
 async fn a_home_whose_power_stage_does_not_come_on_is_refused_before_its_client_gives_up_the_call() {
     let served = served().await;
     let session = Session::kept(&served).await;
@@ -723,7 +727,7 @@ async fn a_home_whose_power_stage_does_not_come_on_is_refused_before_its_client_
     assert_eq!(code(answer), Code::FailedPrecondition);
 }
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test]
 async fn a_fault_of_the_sleds_drive_is_told_with_its_text_until_it_is_reset() {
     let served = served().await;
     let session = Session::kept(&served).await;
@@ -748,21 +752,21 @@ async fn a_fault_of_the_sleds_drive_is_told_with_its_text_until_it_is_reset() {
     }
 }
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test]
 async fn an_opened_safe_torque_off_input_is_told_to_a_client_that_follows_a_standing_sled() {
     let served = served().await;
     let session = Session::kept(&served).await;
     let mut followed = served.sled().get_state_change(sled::Empty {}).await.unwrap().into_inner();
-    assert_eq!(next_of(&mut followed).await.safe_torque_off, Some(false));
+    assert_eq!(served.next(&mut followed).await.safe_torque_off, Some(false));
     served.with::<SimIx7nh, _>(SLED, |drive| drive.set_sto_open(true));
-    while next_of(&mut followed).await.safe_torque_off != Some(true) {}
+    while served.next(&mut followed).await.safe_torque_off != Some(true) {}
     let home = served.sled().home(session.request(sled::Empty {})).await;
     assert_eq!(code(home), Code::FailedPrecondition);
 }
 
 // -- the light lift --
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test]
 async fn the_lift_is_homed_from_off_and_moved_with_the_files_offset_which_no_client_sets() {
     let served = served().await;
     let session = Session::kept(&served).await;
@@ -792,22 +796,22 @@ async fn the_lift_is_homed_from_off_and_moved_with_the_files_offset_which_no_cli
     served.lift_is(light_lift::State::Idle).await;
 }
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test]
 async fn a_disable_while_the_lifts_home_waits_for_the_power_stages_drops_the_homing() {
-    let served = Arc::new(served().await);
+    let served = served().await;
     let session = Session::kept(&served).await;
     served.with::<SimEcomodul, _>(LIGHTS[0], |drive| drive.set_answering(false));
-    let home = tokio::spawn({
-        let (served, home) = (served.clone(), session.request(light_lift::Empty {}));
-        async move { served.lift().home(home).await }
-    });
-    tokio::time::sleep(Duration::from_millis(100)).await;
-    assert!(!home.is_finished());
-    served.lift().disable(session.request(light_lift::Empty {})).await.unwrap();
-    assert_eq!(code(home.await.unwrap()), Code::Aborted);
+    let (mut homed, mut other) = (served.lift(), served.lift());
+    let ended = async {
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        other.disable(session.request(light_lift::Empty {})).await
+    };
+    let (home, ended) = tokio::join!(homed.home(session.request(light_lift::Empty {})), ended);
+    ended.unwrap();
+    assert_eq!(code(home), Code::Aborted);
 }
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test]
 async fn a_fault_of_one_light_is_told_with_the_lights_number_and_reset_through_the_lift() {
     let served = served().await;
     let session = Session::kept(&served).await;
@@ -817,14 +821,14 @@ async fn a_fault_of_one_light_is_told_with_the_lights_number_and_reset_through_t
     assert_eq!(state.fault_code, Some(0xABCD));
     assert!(state.fault_text.starts_with("light 2: ") && state.fault_text.contains("0xABCD"), "{}", state.fault_text);
     served.lift().reset_fault(session.request(light_lift::Empty {})).await.unwrap();
-    until("no fault", || async { served.lift_state().await.fault_code.is_none() }).await;
+    served.until("no fault", async || served.lift_state().await.fault_code.is_none()).await;
     let again = served.lift().reset_fault(session.request(light_lift::Empty {})).await;
     assert_eq!(code(again), Code::FailedPrecondition);
 }
 
 // -- the distance sensors --
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test]
 async fn a_distance_is_told_with_its_quality_and_age_and_again_when_either_changes() {
     let served = served().await;
     let request = distance_sensor::GetDistanceRequest { sensor: 1 };
@@ -834,7 +838,7 @@ async fn a_distance_is_told_with_its_quality_and_age_and_again_when_either_chang
     sensor(120, 3);
     let mut followed = served.distance().get_distance_change(request).await.unwrap().into_inner();
     let mut next = async |distance: i32, quality: distance_sensor::Quality| {
-        next_with(&mut followed, |told| (told.measurement, told.quality()) == (distance, quality)).await
+        served.next_with(&mut followed, |told| (told.measurement, told.quality()) == (distance, quality)).await
     };
     let told = next(120, distance_sensor::Quality::Excellent).await;
     assert!(told.valid && told.acquired_mono_ms.is_some() && told.age_ms.is_some_and(|age| age < 1000), "{told:?}");
@@ -845,10 +849,9 @@ async fn a_distance_is_told_with_its_quality_and_age_and_again_when_either_chang
 
     // While exchanges fail the last distance stays, and its age says so.
     served.sim.set_failing(true);
-    until("the distance is old", || async {
-        served.distance().get_distance(request).await.unwrap().into_inner().age_ms.unwrap() >= 100
-    })
-    .await;
+    served.machine.cycle().steps(100);
+    let old = served.distance().get_distance(request).await.unwrap().into_inner().age_ms.unwrap();
+    assert!(Duration::from_millis(old) >= 100 * served.file.period, "{old} ms");
 }
 
 /// What the second distance sensor measures, and its grade of it.
@@ -860,28 +863,28 @@ fn measure(served: &Served, measured: Measured, quality: u8) {
     });
 }
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test]
 async fn a_sensor_that_measures_no_distance_has_no_valid_distance() {
     let served = served().await;
     let request = distance_sensor::GetDistanceRequest { sensor: 1 };
     let told = async || served.distance().get_distance(request).await.unwrap().into_inner();
     for without in [Measured::BelowRange, Measured::AboveRange, Measured::Nothing] {
         measure(&served, Measured::Value(0.120), 3);
-        until("the distance is told", || async { told().await.measurement == 120 }).await;
+        served.until("the distance is told", async || told().await.measurement == 120).await;
         measure(&served, without, 3);
-        until("no distance is told", || async { !told().await.valid }).await;
+        served.until("no distance is told", async || !told().await.valid).await;
         assert_eq!(told().await, distance_sensor::GetDistanceResponse::default(), "{without:?}");
     }
 }
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test]
 async fn a_sensor_the_machine_lacks_has_no_valid_distance() {
     let served = served().await;
     let request = distance_sensor::GetDistanceRequest { sensor: 99 };
     let told = served.distance().get_distance(request).await.unwrap().into_inner();
     assert_eq!(told, distance_sensor::GetDistanceResponse::default());
     let mut followed = served.distance().get_distance_change(request).await.unwrap().into_inner();
-    assert!(!next_of(&mut followed).await.valid);
+    assert!(!served.next(&mut followed).await.valid);
 }
 
 // -- the safety controller --
@@ -893,7 +896,7 @@ fn block_entry(file: &Machine, block: &str) -> u8 {
     u8::from_str_radix(subindex, 16).unwrap()
 }
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test]
 async fn the_blocks_are_undefined_and_undated_while_exchanges_fail_and_a_client_is_told() {
     let served = served().await;
     let door = "FB_Door";
@@ -903,7 +906,10 @@ async fn the_blocks_are_undefined_and_undated_while_exchanges_fail_and_a_client_
     served.with::<SimEk1960, _>(door, |controller| controller.set_block(entry, run as u8, diagnosis));
     let mut followed = served.safety().watch(safety::Empty {}).await.unwrap().into_inner();
     let mut next = async |state: safety::State| {
-        next_with(&mut followed, |told| told.blocks.iter().find(|block| block.name == door).unwrap().state() == state)
+        served
+            .next_with(&mut followed, |told| {
+                told.blocks.iter().find(|block| block.name == door).unwrap().state() == state
+            })
             .await
     };
     let current = next(run).await;
@@ -922,7 +928,7 @@ async fn the_blocks_are_undefined_and_undated_while_exchanges_fail_and_a_client_
     next(run).await;
 }
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test]
 async fn each_stop_is_counted_and_recorded_with_the_blocks_and_inputs_as_they_were() {
     let served = served().await;
     let (door, closed, trigger) = ("FB_Door", "SafetyDoorClosed", "SafetyActive");
@@ -935,16 +941,16 @@ async fn each_stop_is_counted_and_recorded_with_the_blocks_and_inputs_as_they_we
         });
     };
     let mut followed = served.safety().watch_stops(safety::Empty {}).await.unwrap().into_inner();
-    assert_eq!(next_of(&mut followed).await, safety::StopRecord::default());
+    assert_eq!(served.next(&mut followed).await, safety::StopRecord::default());
     set(true, true, safety::State::Run, 0);
-    until("the door is closed", || async { served.reads(closed) == Value::Boolean(true) }).await;
+    served.until("the door is closed", async || served.reads(closed) == Value::Boolean(true)).await;
 
     for (sequence, is_closed) in [(1, false), (2, true)] {
         set(false, is_closed, safety::State::Safe, 0x0102);
-        let record = next_of(&mut followed).await;
+        let record = served.next(&mut followed).await;
         // What happens after the stop is not in its record.
         set(true, !is_closed, safety::State::Run, 0);
-        until("it runs again", || async { served.reads(trigger) == Value::Boolean(true) }).await;
+        served.until("it runs again", async || served.reads(trigger) == Value::Boolean(true)).await;
         let read = served.safety().get_stop(safety::Empty {}).await.unwrap().into_inner();
         for record in [record, read] {
             assert_eq!(record.sequence, sequence);
@@ -957,7 +963,7 @@ async fn each_stop_is_counted_and_recorded_with_the_blocks_and_inputs_as_they_we
     }
 }
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test]
 async fn a_blocks_states_have_the_names_0_0_5_gives_them() {
     let served = served().await;
     let machine = served.clients.description();
@@ -977,7 +983,7 @@ fn sections(of: diagnostics::Snapshot) -> Vec<(String, diagnostics::Status)> {
     of.sections.into_iter().map(|section| (section.name.clone(), section.status())).collect()
 }
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test]
 async fn every_device_of_the_simulated_ring_is_listed_with_what_it_can_do_and_the_sections_it_has() {
     let served = served().await;
     let devices = served.diagnostics().list_devices(diagnostics::Empty {}).await.unwrap().into_inner().devices;
@@ -994,7 +1000,7 @@ async fn every_device_of_the_simulated_ring_is_listed_with_what_it_can_do_and_th
     assert_eq!(devices[drive as usize].capabilities, ["axis_motion"]);
 }
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test]
 async fn a_read_answers_each_section_for_itself() {
     let served = served().await;
     let named = ["ethercat.link", "cia402.halt-option", "ethercat.al", "ix7nh.startup-configuration", "ethercat.al"];
@@ -1023,9 +1029,10 @@ async fn a_read_answers_each_section_for_itself() {
     assert_eq!(statuses, expected.map(|(name, status)| (name.to_owned(), status)));
 }
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test]
 async fn a_read_that_takes_too_long_is_given_up_and_one_during_another_is_refused() {
     let served = served().await;
+    served.machine.cycle().serves_the_mailbox_meanwhile();
     served.sim.set_mailbox_delay(Duration::from_millis(400));
     let request = |timeout_ms| diagnostics::ReadRequest {
         device: device_of(&served.file, SLED).into(),
@@ -1053,7 +1060,7 @@ const LONGEST_TIMEOUT_MS: u32 = 1000;
 #[case::a_longer_timeout(0, vec![], LONGEST_TIMEOUT_MS + 1, Code::InvalidArgument)]
 #[case::a_section_without_a_name(0, vec![String::new()], 0, Code::InvalidArgument)]
 #[case::more_sections(0, vec!["ethercat.al".to_owned(); MOST_SECTIONS + 1], 0, Code::InvalidArgument)]
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test]
 async fn a_read_of_no_device_or_beyond_the_requests_bounds_is_refused(
     #[case] device: u32,
     #[case] sections: Vec<String>,
@@ -1065,7 +1072,7 @@ async fn a_read_of_no_device_or_beyond_the_requests_bounds_is_refused(
     assert_eq!(code(served.diagnostics().read(read).await), refused);
 }
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test]
 async fn the_history_of_faults_is_not_served() {
     let served = served().await;
     let answer = served.faults().get_faults(faults::Empty {}).await;

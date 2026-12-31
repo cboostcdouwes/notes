@@ -4,12 +4,11 @@
 use ethercat_frontend::targets::FrontTarget;
 use ethercat_frontend::{CYCLE_DISPLAY_GROUP, DescribedMachine, StartError, described};
 use ethercat_port::{
-    Description, FunctionInfo, Origin, Reading, Reason, TargetId, TargetInfo, TargetKind, Value, bus_target,
-    device_condition,
+    Description, Origin, Reading, Reason, TargetId, TargetInfo, TargetKind, Value, bus_target, device_condition,
 };
+use ethercat_testkit::played_cycle::machine_with_blocks;
 use rstest::rstest;
 use std::mem::discriminant;
-use std::time::Duration;
 
 const VALVE: TargetId = 0;
 /// A part of the valve.
@@ -83,17 +82,7 @@ fn station(name: &'static str, made_of: &[TargetId]) -> Station {
 
 /// A machine with these targets that runs function blocks of these names, with these abstractions.
 fn machine(targets: Vec<TargetInfo>, blocks: &[&str], stations: Vec<Station>) -> Result<DescribedMachine, StartError> {
-    let description = Description {
-        machine: "valve and lamp".into(),
-        simulated: true,
-        boot_id: 1,
-        fingerprint: 0,
-        period: Duration::from_millis(1),
-        targets,
-        devices: vec![],
-        functions: blocks.iter().map(|block| FunctionInfo { name: (*block).to_owned() }).collect(),
-        ring_mismatches: vec![],
-    };
+    let description = machine_with_blocks(targets, blocks);
     let stations: Vec<_> = stations.into_iter().map(|station| Box::new(station) as Box<dyn FrontTarget>).collect();
     described(&description, &stations)
 }

@@ -92,7 +92,7 @@ proptest! {
         assert_eq!(config.period(), PERIOD);
         let done = functions.clone();
         config.on_cycle("Work", move |_| done.is_done());
-        let mut rig = Rig::start(config, ring, &RealtimeConfig::default()).unwrap();
+        let mut rig = Rig::start(config, ring).unwrap();
         let timed_by = clock.clone();
         rig.cycle.time_by(move || timed_by.now());
 
@@ -129,7 +129,7 @@ proptest! {
 #[case::up_to_the_largest_integer(&[i64::MAX as u64, 1], i64::MAX)]
 #[case::more_at_once_than_an_integer_holds(&[u64::MAX], i64::MAX)]
 fn the_periods_that_were_missed_are_counted(#[case] missed: &[u64], #[case] told: i64) {
-    let mut rig = Rig::new(clamp());
+    let mut rig = common::started(clamp());
     for missed in missed {
         rig.cycle.step(WakeUp { missed: *missed, ..WakeUp::ON_TIME });
         rig.read();

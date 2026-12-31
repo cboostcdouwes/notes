@@ -31,23 +31,13 @@ pub fn explanation(reason: Reason, machine: &Description) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ethercat_port::{AxisRefusal, FunctionInfo};
-    use std::time::Duration;
+    use ethercat_port::AxisRefusal;
+    use ethercat_testkit::played_cycle::machine_with_blocks;
 
     const BLOCKS: [&str; 2] = ["Interlock", "Guard"];
 
     fn machine() -> Description {
-        Description {
-            machine: String::new(),
-            simulated: true,
-            boot_id: 0,
-            fingerprint: 0,
-            period: Duration::from_millis(1),
-            targets: Vec::new(),
-            devices: Vec::new(),
-            functions: BLOCKS.map(|name| FunctionInfo { name: name.to_owned() }).into(),
-            ring_mismatches: Vec::new(),
-        }
+        machine_with_blocks(Vec::new(), &BLOCKS)
     }
 
     #[test]

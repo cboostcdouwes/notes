@@ -1,82 +1,25 @@
-//! What the machine states about an axis with `Config::configure`, against a driver defined
-//! here that keeps no reference and has the features a test gives it.
+//! What the machine states about an axis with `Config::configure`, of an axis that
+//! keeps no reference and has the features a test gives it.
 
 use ethercat_port::axis_part::{MOVE_ACCELERATION, MOVE_SPEED};
-use ethercat_port::{
-    AxisCommand, AxisFeature, AxisRefusal, AxisState, Direction, Limits, Outcome, Quantity, Reason, Value,
-};
-use ethercat_realtime::{
-    ABORT_NO_OBJECT, AxisMode, AxisSetup, AxisTargetSetup, Binder, Capabilities, Config, Device, DeviceIo, Factory,
-    Homing, HomingMethod, Identity, Local, RealtimeConfig, Signal, SimBus, SimDevice, StartError, check,
-};
+use ethercat_port::{AxisCommand, AxisFeature, AxisRefusal, Direction, Limits, Outcome, Quantity, Reason, Value};
+use ethercat_realtime::{AxisMode, AxisSetup, Config, Homing, HomingMethod, RealtimeConfig, SimBus, StartError, check};
+use ethercat_testkit::stated_axis::StatedAxis;
 use ethercat_testkit::{Rig, ring};
 use rstest::rstest;
 use std::num::NonZeroU32;
 use std::time::Duration;
 
-const MODEL: &str = "PLAIN";
 const AXIS: &str = "Table";
-
-/// An axis driver that has these features and nothing else of what the machine states.
-#[derive(Clone)]
-struct Having(&'static [AxisFeature]);
-
-impl Factory for Having {
-    type Config = ();
-    type Wiring = ();
-
-    fn models(&self) -> Vec<&'static str> {
-        vec![MODEL]
-    }
-
-    fn bind(&self, _: &str, _: (), binder: &mut Binder<()>) -> Result<Box<dyn Device>, String> {
-        for entry in binder.entries() {
-            binder.output(entry, Value::Axis(AxisState::NotHomed))?;
-        }
-        Ok(Box::new(Having(self.0)))
-    }
-}
-
-impl Device for Having {
-    fn configure_axis(&mut self, _axis: Local, _setup: &AxisTargetSetup) -> Result<Capabilities, String> {
-        let mut capabilities = Capabilities::default();
-        capabilities.features = self.0;
-        Ok(capabilities)
-    }
-
-    fn decode(&mut self, _inputs: &[u8], _io: &mut DeviceIo) {}
-
-    fn apply(&mut self, _target: Local, _value: Value, _io: &mut DeviceIo) -> Result<(), Reason> {
-        Ok(())
-    }
-}
-
-struct SimPlain;
-
-impl SimDevice for SimPlain {
-    fn identity(&self) -> Identity {
-        Identity { name: MODEL.into(), vendor: 1, product: 1, revision: 1 }
-    }
-
-    fn image_sizes(&self) -> (usize, usize) {
-        (0, 0)
-    }
-
-    fn sdo_read(&mut self, _index: u16, _sub: u8) -> Result<Vec<u8>, u32> {
-        Err(ABORT_NO_OBJECT)
-    }
-
-    fn exchange(&mut self, _outputs: &[u8], _inputs: &mut [u8], _period: Duration) {}
-}
 
 /// The highest speed and acceleration the test's machine states for the axis.
 const HIGHEST: [(Quantity, i32); 2] = [(Quantity::Speed, 100), (Quantity::Acceleration, 1000)];
 
-/// The configuration of the axis on a driver that has `had`, with each of `stated` stated for
-/// it, in that order, and the highest of each of `highest`.
-fn stating(had: &'static [AxisFeature], stated: &[AxisSetup], highest: &[(Quantity, i32)]) -> Config {
+/// The configuration with this axis, with each of `stated` stated for it, in that order, and the
+/// highest of each of `highest`.
+fn stating(driver: &StatedAxis, stated: &[AxisSetup], highest: &[(Quantity, i32)]) -> Config {
     let mut config = Config::new("plain", Duration::from_millis(1));
-    config.device(0, MODEL, Having(had), (), vec![Signal::new(AXIS, ())]);
+    driver.add_to(&mut config, 0, &[AXIS]);
     let axis = config.axis(AXIS);
     for setup in stated {
         config.configure(axis, setup.clone());
@@ -93,7 +36,8 @@ fn start_stating(
     stated: &[AxisSetup],
     highest: &[(Quantity, i32)],
 ) -> Result<Rig, StartError> {
-    let mut rig = Rig::start(stating(had, stated, highest), ring![SimPlain])?;
+    let driver = StatedAxis::with(had);
+    let mut rig = Rig::start(stating(&driver, stated, highest), ring![driver])?;
     rig.step();
     Ok(rig)
 }
@@ -149,8 +93,9 @@ fn a_machine_starts_only_where_the_axis_driver_has_what_is_stated_of_it(
 fn a_machine_that_states_a_rotary_axis_does_not_start_and_its_ring_is_not_touched() {
     let turn = NonZeroU32::new(360).unwrap();
     let rotary = AxisSetup::default().mode(AxisMode::Rotary { turn });
-    let config = stating(&[Positioning], &[rotary], &HIGHEST);
-    let (bus, sim) = SimBus::with_ring(ring![SimPlain], config.period());
+    let driver = StatedAxis::with(&[Positioning]);
+    let config = stating(&driver, &[rotary], &HIGHEST);
+    let (bus, sim) = SimBus::with_ring(ring![driver], config.period());
     // As a server starts it: the start panics on the cycle's thread.
     assert!(ethercat_realtime::start(config, bus, RealtimeConfig::default()).is_err());
     assert_eq!(sim.set_ups(), 0);
@@ -239,15 +184,15 @@ fn a_number_held_to_a_quantity_of_axes_has_the_limits_all_of_them_have_for_it(
     const NAME: &str = "WantedSpeed";
     let mut config = Config::new("plain", Duration::from_millis(1));
     let names: Vec<String> = (0..axes.len()).map(|axis| format!("{AXIS}{axis}")).collect();
-    let signals = names.iter().map(|name| Signal::new(name, ())).collect();
-    config.device(0, MODEL, Having(&[Positioning]), (), signals);
+    let driver = StatedAxis::with(&[Positioning]);
+    driver.add_to(&mut config, 0, &names.iter().map(String::as_str).collect::<Vec<_>>());
     let wanted = config.virtual_signal(NAME, 5).client_writable();
     for (name, (min, max)) in names.iter().zip(axes) {
         let axis = config.axis(name);
         config.limit(wanted, Quantity::Value, axis.limits_of(Quantity::Speed));
         config.limit(axis, Quantity::Speed, Limits::between(*min, *max));
     }
-    let mut rig = Rig::start(config, ring![SimPlain]).unwrap();
+    let mut rig = Rig::start(config, ring![driver]).unwrap();
     let held = &rig.port.description.targets[usize::from(wanted.id())];
     assert_eq!(held.limits_of(Quantity::Value), Some(Limits::between(lowest, highest)));
     for (value, expected) in [
@@ -263,7 +208,7 @@ fn a_number_held_to_a_quantity_of_axes_has_the_limits_all_of_them_have_for_it(
 /// Only a virtual signal is held to the limits of an axis.
 #[test]
 fn a_devices_signal_held_to_the_limits_of_an_axis_stops_the_start() {
-    let mut config = stating(&[Positioning], &[], &HIGHEST);
+    let mut config = stating(&StatedAxis::with(&[Positioning]), &[], &HIGHEST);
     let axis = config.axis(AXIS);
     config.limit(axis, Quantity::Position, axis.limits_of(Quantity::Speed));
     assert!(matches!(check(config), Err(StartError::Config(problems)) if problems.len() == 1));
@@ -271,10 +216,11 @@ fn a_devices_signal_held_to_the_limits_of_an_axis_stops_the_start() {
 
 #[test]
 fn limits_stated_for_a_setting_of_an_axis_narrow_those_of_the_axis() {
-    let mut config = stating(&[Positioning], &[], &HIGHEST);
+    let driver = StatedAxis::with(&[Positioning]);
+    let mut config = stating(&driver, &[], &HIGHEST);
     let speed = config.float_output(&setting(MOVE_SPEED));
     config.limit(speed, Quantity::Value, Limits::between(2, 50));
-    let mut rig = Rig::start(config, ring![SimPlain]).unwrap();
+    let mut rig = Rig::start(config, ring![driver]).unwrap();
     rig.step();
     assert_eq!(rig.reading(&setting(MOVE_SPEED)).value, Value::Float(Some(50.0)));
     let beyond = rig.command(&setting(MOVE_SPEED), Value::Float(Some(51.0)));

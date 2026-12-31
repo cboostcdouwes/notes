@@ -187,10 +187,10 @@ pub(crate) async fn log_machine_changes(clients: Clients) {
 mod tests {
     use super::*;
     use ethercat_frontend::ClientLimits;
-    use ethercat_port::{AxisState, Capacities, CycleEnd, Description, State};
+    use ethercat_port::AxisState;
     use ethercat_testkit::log_lines::{LogLine, ReadLog};
+    use ethercat_testkit::played_cycle::PlayedCycle;
     use rstest::rstest;
-    use std::sync::Arc;
     use tracing::Level;
 
     const ON: Value = Value::Boolean(true);
@@ -211,32 +211,10 @@ mod tests {
     const NAMES: [&str; 8] =
         ["Axis", "Axis.drive_fault", "Axis.fault_code", "Valve", "Switch", "Heartbeat", "Alive", "Door"];
 
-    /// The cycle, played by the test.
-    struct Cycle {
-        port: CycleEnd,
-        period: u64,
-        readings: [Reading; NAMES.len()],
-    }
-
-    impl Cycle {
-        /// One period, in which these targets change one after the other.
-        fn step(&mut self, changes: &[(TargetId, Value)]) {
-            self.period += 1;
-            for (target, value) in changes {
-                self.readings[usize::from(*target)].value = *value;
-                self.port.changed(*target, *value, self.period);
-            }
-            let state = self.port.state_mut();
-            state.period = self.period;
-            state.readings.copy_from_slice(&self.readings);
-            self.port.publish();
-        }
-    }
-
     /// The front end over a machine with an axis, its drive fault and its fault code, an
     /// output, an input, a virtual signal a client writes, one a function block states, and a
     /// safety function block.
-    fn machine(limits: ClientLimits) -> (Clients, Cycle) {
+    fn machine(limits: ClientLimits) -> (Clients, PlayedCycle) {
         let target = |id: TargetId, kind, writable, origin, device| TargetInfo {
             writable,
             origin,
@@ -260,52 +238,31 @@ mod tests {
             target(DOOR, TargetKind::Integer, false, Origin::Wired, terminal_at),
         ];
         let first = [Value::Axis(AxisState::Disabled), OFF, Value::Integer(0), OFF, OFF, OFF, ON, Value::Integer(1)];
-        let readings = first.map(|value| Reading { value, fresh_at: Some(0) });
-        let description = Description {
-            machine: String::new(),
-            simulated: true,
-            boot_id: 0,
-            fingerprint: 0,
-            period: Duration::from_millis(1),
-            targets,
-            devices: vec![],
-            functions: vec![],
-            ring_mismatches: vec![],
-        };
-        let initial = State { period: 0, at: Instant::now(), readings: readings.into() };
-        let (port, cycle, _mailbox) = ethercat_port::port(Arc::new(description), initial, Capacities::default());
+        let (port, cycle) = PlayedCycle::new(targets.into_iter().zip(first).collect());
         let clients = ethercat_frontend::start(port, Vec::new(), limits).unwrap();
-        (clients, Cycle { port: cycle, period: 0, readings })
+        (clients, cycle)
     }
 
     /// The log's lines once it has as many of the target, while the cycle goes on.
-    async fn lines_with(log: &ReadLog, cycle: &mut Cycle, target: TargetId, count: usize) -> Vec<LogLine> {
+    async fn lines_with(log: &ReadLog, cycle: &mut PlayedCycle, target: TargetId, count: usize) -> Vec<LogLine> {
         let until = Instant::now() + Duration::from_secs(20);
         while log.lines_of(NAMES[usize::from(target)]).len() < count {
             assert!(Instant::now() < until, "{:?}", log.lines());
-            cycle.step(&[]);
+            cycle.period_with(&[]);
             tokio::time::sleep(Duration::from_millis(5)).await;
         }
         log.lines()
     }
 
     /// Starts the task that writes the lines. What changes from here on is a change to it.
-    async fn logged(clients: &Clients, cycle: &mut Cycle) {
+    async fn logged(clients: &Clients, cycle: &mut PlayedCycle) {
         tokio::spawn(log_machine_changes(clients.clone()));
         // It asks for its targets, and the pump gives it the first readings with this period.
         tokio::task::yield_now().await;
-        cycle.step(&[]);
-        until_the_pump_is_at(clients, cycle);
-    }
-
-    /// Holds this thread, and with it the task that writes the lines, until the pump has come
-    /// to the cycle's last period.
-    fn until_the_pump_is_at(clients: &Clients, cycle: &Cycle) {
-        let until = Instant::now() + Duration::from_secs(20);
-        while clients.readings(&[]).0 < cycle.period {
-            assert!(Instant::now() < until, "the pump reads the periods");
-            std::thread::sleep(Duration::from_millis(1));
-        }
+        let first_exchange = cycle.period + 1;
+        cycle.readings.iter_mut().for_each(|reading| reading.fresh_at = Some(first_exchange));
+        cycle.period_with(&[]);
+        cycle.waits_for_the_reader(|| clients.readings(&[]).0);
     }
 
     /// Of every line its target, its level and its value.
@@ -326,7 +283,7 @@ mod tests {
         let log = ReadLog::start();
         let (clients, mut cycle) = machine(ClientLimits::default());
         logged(&clients, &mut cycle).await;
-        cycle.step(&[(DRIVE_FAULT, ON), (DRIVE_FAULT, OFF)]);
+        cycle.period_with(&[(DRIVE_FAULT, ON), (DRIVE_FAULT, OFF)]);
         let lines = lines_with(&log, &mut cycle, DRIVE_FAULT, 2).await;
         let name = NAMES[usize::from(DRIVE_FAULT)];
         assert_eq!(told(&lines), [(name, Level::WARN, "Boolean(true)"), (name, Level::INFO, "Boolean(false)")]);
@@ -345,7 +302,7 @@ mod tests {
         let log = ReadLog::start();
         let (clients, mut cycle) = machine(ClientLimits::default());
         logged(&clients, &mut cycle).await;
-        cycle.step(&[(DRIVE_FAULT, ON), (FAULT_CODE, Value::Integer(code.into()))]);
+        cycle.period_with(&[(DRIVE_FAULT, ON), (FAULT_CODE, Value::Integer(code.into()))]);
         let lines = lines_with(&log, &mut cycle, DRIVE_FAULT, 1).await;
         assert_eq!((lines[0].field("fault_code"), lines[0].field("fault")), (Some(told), meaning));
     }
@@ -354,11 +311,11 @@ mod tests {
     async fn a_condition_raised_before_the_first_reading_is_logged_and_what_an_axis_and_an_output_start_with_is_not() {
         let log = ReadLog::start();
         let (clients, mut cycle) = machine(ClientLimits::default());
-        cycle.step(&[(AXIS, Value::Axis(AxisState::Idle)), (VALVE, ON), (DRIVE_FAULT, ON)]);
-        until_the_pump_is_at(&clients, &cycle);
+        cycle.period_with(&[(AXIS, Value::Axis(AxisState::Idle)), (VALVE, ON), (DRIVE_FAULT, ON)]);
+        cycle.waits_for_the_reader(|| clients.readings(&[]).0);
         logged(&clients, &mut cycle).await;
         // A change of the valve after it, by which every first reading was taken.
-        cycle.step(&[(VALVE, OFF)]);
+        cycle.period_with(&[(VALVE, OFF)]);
         let lines = lines_with(&log, &mut cycle, VALVE, 1).await;
         let [fault, valve] = [DRIVE_FAULT, VALVE].map(|target| NAMES[usize::from(target)]);
         assert_eq!(told(&lines), [(fault, Level::WARN, "Boolean(true)"), (valve, Level::INFO, "Boolean(false)")]);
@@ -372,8 +329,8 @@ mod tests {
         logged(&clients, &mut cycle).await;
         let moving = Value::Axis(AxisState::Moving);
         let [fault, open] = [FAULT, DOOR_OPEN].map(|(code, _)| Value::Integer(code.into()));
-        cycle.step(&[(HEARTBEAT, ON), (FAULT_CODE, fault)]);
-        cycle.step(&[(SWITCH, ON), (AXIS, moving), (ALIVE, OFF), (DOOR, open), (VALVE, ON)]);
+        cycle.period_with(&[(HEARTBEAT, ON), (FAULT_CODE, fault)]);
+        cycle.period_with(&[(SWITCH, ON), (AXIS, moving), (ALIVE, OFF), (DOOR, open), (VALVE, ON)]);
         let lines = lines_with(&log, &mut cycle, VALVE, 1).await;
         let [switch, axis, alive, door, valve] =
             [SWITCH, AXIS, ALIVE, DOOR, VALVE].map(|target| NAMES[usize::from(target)]);
@@ -418,10 +375,10 @@ mod tests {
         logged(&clients, &mut cycle).await;
         // While this thread is held the task reads nothing.
         for _ in 0..3 {
-            cycle.step(&[(VALVE, ON), (VALVE, OFF)]);
-            until_the_pump_is_at(&clients, &cycle);
+            cycle.period_with(&[(VALVE, ON), (VALVE, OFF)]);
+            cycle.waits_for_the_reader(|| clients.readings(&[]).0);
         }
-        cycle.step(&[(DRIVE_FAULT, ON)]);
+        cycle.period_with(&[(DRIVE_FAULT, ON)]);
         let lines = lines_with(&log, &mut cycle, DRIVE_FAULT, 1).await;
         let behind = lines.iter().position(|line| line.level == Level::WARN && line.field("target").is_none());
         let fault = lines.iter().position(|line| line.field("target") == Some(NAMES[usize::from(DRIVE_FAULT)]));

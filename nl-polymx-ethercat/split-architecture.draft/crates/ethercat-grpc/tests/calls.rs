@@ -1,5 +1,5 @@
-//! The interface's calls, through a tonic client over a connection in memory, on the real
-//! cycle thread with a simulated ring.
+//! The interface's calls, through a tonic client over a connection in memory, on a simulated ring whose
+//! cycle steps while a call is under way.
 
 use ethercat_devices_axis::ecomodul::{EcomodulFactory, SimEcomodul};
 use ethercat_devices_beckhoff::{Channel, NoConfig, SimTerminal, Terminals};
@@ -13,18 +13,15 @@ use ethercat_machine_file::Families;
 use ethercat_port::axis_part::{MOVE_END, MOVE_SPEED, POSITION};
 use ethercat_port::bus_target::FAILED_EXCHANGES;
 use ethercat_port::{
-    AxisRefusal, Capacities, CycleEnd, Description, EEPROM_INTERFACE_REGISTERS, Limits, Quantity, Reading, Reason,
-    State, TargetId, TargetInfo, TargetKind, Value,
+    AxisRefusal, Description, EEPROM_INTERFACE_REGISTERS, Limits, Quantity, Reading, Reason, TargetId, TargetInfo,
+    TargetKind, Value,
 };
-use ethercat_realtime::{
-    ABORT_NO_OBJECT, AxisSetup, Config, CycleThread, Homing, HomingMethod, RealtimeConfig, Side, Signal, SimBus,
-    SimHandle,
-};
+use ethercat_realtime::{ABORT_NO_OBJECT, AxisSetup, Config, Homing, HomingMethod, RealtimeConfig, Side, Signal};
 use ethercat_testkit::log_lines::{LogLine, ReadLog};
-use ethercat_testkit::{ring, wait_until_in_control};
+use ethercat_testkit::ring;
+use ethercat_testkit::stepped_cycle::{SharedCycle, SteppedCycle, Stepping};
 use hyper_util::rt::TokioIo;
 use rstest::rstest;
-use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tokio::io::DuplexStream;
 use tokio::sync::mpsc;
@@ -33,7 +30,7 @@ use tonic::transport::{Endpoint, Server};
 use tonic::{Code, Request, Response, Status, Streaming};
 use tracing::Level;
 
-type Client = MachineClient<tonic::transport::Channel>;
+type Client = MachineClient<Stepping<tonic::transport::Channel>>;
 
 const PERIOD: Duration = Duration::from_millis(5);
 /// Long enough for anything the server or the machine does in these tests.
@@ -42,22 +39,18 @@ const OUTPUTS: u16 = 1;
 const LIGHTS: &str = include_str!("../../ethercat-devices-axis/tests/machines/lights.toml");
 const LIGHTS_DRIVE: u32 = 0;
 
-/// What comes of `awaited`. Panics when it does not come.
-async fn in_time<T>(awaited: impl Future<Output = T>) -> T {
-    tokio::time::timeout(IN_TIME, awaited).await.expect("it comes in time")
-}
-
 /// A service that takes connections in memory.
 struct Served {
     connections: mpsc::Sender<std::io::Result<DuplexStream>>,
+    cycle: SharedCycle,
 }
 
 impl Served {
-    fn new(clients: Clients, options: ServiceOptions) -> Served {
+    fn new(clients: Clients, cycle: &SharedCycle, options: ServiceOptions) -> Served {
         let (connections, incoming) = mpsc::channel(4);
         let server = Server::builder().add_service(service(clients, options));
         tokio::spawn(server.serve_with_incoming(ReceiverStream::new(incoming)));
-        Served { connections }
+        Served { connections, cycle: cycle.clone() }
     }
 
     /// A client on a connection of its own. `stream_window` is how many bytes of one call's
@@ -72,35 +65,42 @@ impl Served {
         });
         let endpoint = Endpoint::from_static("http://in.memory").timeout(IN_TIME);
         let endpoint = endpoint.initial_stream_window_size(stream_window);
-        MachineClient::new(endpoint.connect_with_connector(connector).await.expect("connects"))
+        let connection = endpoint.connect_with_connector(connector).await.expect("connects");
+        MachineClient::new(self.cycle.during_calls(connection))
     }
 }
 
 /// A machine of four lamps.
-fn lamps_with(limits: ClientLimits) -> (Clients, CycleThread, SimHandle) {
+fn lamps_with(limits: ClientLimits) -> (Clients, SharedCycle) {
     let mut config = Config::new("lamps", PERIOD);
     config.device(0, "EK1100", Terminals, NoConfig {}, vec![]);
     let lamps = (0..4).map(|bit| Signal::new(&format!("Lamp{bit}"), Channel::new(bit))).collect();
     config.device(OUTPUTS, "EL2008", Terminals, NoConfig {}, lamps);
     let ring = ring![SimTerminal::new("EK1100"), SimTerminal::new("EL2008")];
-    let (bus, sim) = SimBus::with_ring(ring, PERIOD);
-    let (port, cycle) = ethercat_realtime::start(config, bus, RealtimeConfig::default()).unwrap();
-    wait_until_in_control(&sim);
-    (start(port, Vec::new(), limits).unwrap(), cycle, sim)
+    let (port, cycle) = SteppedCycle::start(config, ring, &RealtimeConfig::default()).unwrap();
+    stepped(start(port, Vec::new(), limits).unwrap(), cycle)
+}
+
+/// The machine in control, whose cycle steps while a client's call is under way.
+fn stepped(clients: Clients, mut cycle: SteppedCycle) -> (Clients, SharedCycle) {
+    let reader = clients.clone();
+    cycle.waits_for_the_reader(move || reader.readings(&[]).0);
+    cycle.steps(2);
+    (clients, SharedCycle::new(cycle))
 }
 
 /// The lamps machine behind a service without object access, and a client of it.
-async fn lamps() -> (Client, CycleThread, SimHandle) {
-    let (clients, cycle, sim) = lamps_with(ClientLimits::default());
-    let served = Served::new(clients, ServiceOptions::default());
-    (served.connect(None).await, cycle, sim)
+async fn lamps() -> (Client, SharedCycle) {
+    let (clients, cycle) = lamps_with(ClientLimits::default());
+    let served = Served::new(clients, &cycle, ServiceOptions::default());
+    (served.connect(None).await, cycle)
 }
 
 /// Two lights on a simulated drive, behind a service with these options.
-async fn lights(options: ServiceOptions) -> (Client, CycleThread, SimHandle) {
-    let (clients, cycle, sim) = lights_machine();
-    let served = Served::new(clients, options);
-    (served.connect(None).await, cycle, sim)
+async fn lights(options: ServiceOptions) -> (Client, SharedCycle) {
+    let (clients, cycle) = lights_machine();
+    let served = Served::new(clients, &cycle, options);
+    (served.connect(None).await, cycle)
 }
 
 /// An abstraction made of the lights that takes no command now.
@@ -127,7 +127,7 @@ impl FrontTarget for Pair {
 }
 
 /// Two lights on a simulated drive, and what is made of both.
-fn lights_machine() -> (Clients, CycleThread, SimHandle) {
+fn lights_machine() -> (Clients, SharedCycle) {
     let families = Families::new().family(EcomodulFactory);
     let mut config = ethercat_machine_file::config(LIGHTS, &families).unwrap();
     let at_the_limit_switch = HomingMethod::LimitSwitch { at: Side::Positive, at_index_pulse: false };
@@ -139,16 +139,9 @@ fn lights_machine() -> (Clients, CycleThread, SimHandle) {
         config.limit(axis, Quantity::Speed, Limits { min: None, max: Some(40_000.0) });
         config.limit(axis, Quantity::Acceleration, Limits { min: None, max: Some(400_000.0) });
     }
-    let (bus, sim) = SimBus::with_ring(ring![SimEcomodul::new()], config.period());
-    let (port, cycle) = ethercat_realtime::start(config, bus, RealtimeConfig::default()).unwrap();
-    wait_until_in_control(&sim);
+    let (port, cycle) = SteppedCycle::start(config, ring![SimEcomodul::new()], &RealtimeConfig::default()).unwrap();
     let pair = Pair(["Light1", "Light2"].map(|light| port.description.target(light).unwrap()));
-    (start(port, vec![Box::new(pair)], ClientLimits::default()).unwrap(), cycle, sim)
-}
-
-fn stop(cycle: CycleThread) {
-    cycle.stop();
-    cycle.join();
+    stepped(start(port, vec![Box::new(pair)], ClientLimits::default()).unwrap(), cycle)
 }
 
 /// A call of a client that states this version of the interface, or none.
@@ -207,20 +200,20 @@ async fn following(client: &mut Client, targets: &[&str], at_most_every_ms: u32)
 }
 
 /// The next reading of a follow, with its value and period.
-async fn told(follow: &mut Streaming<proto::Told>) -> (String, Option<value::Is>, u64) {
-    let told = in_time(follow.message()).await.expect("no error").expect("the follow goes on");
+async fn told(cycle: &SharedCycle, follow: &mut Streaming<proto::Told>) -> (String, Option<value::Is>, u64) {
+    let told = cycle.during(follow.message()).await.expect("no error").expect("the follow goes on");
     (told.target, told.reading.and_then(|reading| reading.value).and_then(|value| value.is), told.period)
 }
 
-fn lit(sim: &SimHandle) -> u8 {
-    sim.outputs(OUTPUTS)[0]
+fn lit(cycle: &SharedCycle) -> u8 {
+    cycle.cycle().sim.outputs(OUTPUTS)[0]
 }
 
 // -- description and version --
 
 #[tokio::test]
 async fn the_description_names_every_target_with_its_kind_and_the_interfaces_version() {
-    let (mut client, cycle, _sim) = lamps().await;
+    let (mut client, _) = lamps().await;
     let description = client.describe(proto::DescribeRequest {}).await.unwrap().into_inner();
     assert_eq!(description.machine, "lamps");
     assert_eq!(description.period_us, PERIOD.as_micros() as u64);
@@ -232,15 +225,14 @@ async fn the_description_names_every_target_with_its_kind_and_the_interfaces_ver
         assert_eq!((target.r#virtual, target.device), (false, Some(OUTPUTS.into())));
     }
     assert_eq!(description.devices.len(), 2);
-    stop(cycle);
 }
 
 #[tokio::test]
 async fn a_target_is_described_with_the_one_it_is_a_part_of_and_the_group_it_is_shown_in() {
-    let (clients, cycle, _sim) = lights_machine();
+    let (clients, cycle) = lights_machine();
     let grouped = clients.with_display_groups(&[("Light1".to_owned(), "Raised".to_owned())]);
     let grouped = grouped.with_device_display_groups(&[(LIGHTS_DRIVE as u16, "Drive".to_owned())]);
-    let mut client = Served::new(grouped, ServiceOptions::default()).connect(None).await;
+    let mut client = Served::new(grouped, &cycle, ServiceOptions::default()).connect(None).await;
     let description = client.describe(proto::DescribeRequest {}).await.unwrap().into_inner();
     for (name, part_of, group) in [
         ("Light1", Some(PAIR), "Raised"),
@@ -251,7 +243,6 @@ async fn a_target_is_described_with_the_one_it_is_a_part_of_and_the_group_it_is_
         let target = description.targets.iter().find(|target| target.name == name).expect(name);
         assert_eq!((target.part_of.as_deref(), target.display_group.as_deref()), (part_of, Some(group)), "{name}");
     }
-    stop(cycle);
 }
 
 #[rstest]
@@ -263,7 +254,7 @@ async fn a_client_commands_only_with_a_compatible_version_and_hello_says_whether
     #[case] version: Option<&str>,
     #[case] may_command: bool,
 ) {
-    let (mut client, cycle, sim) = lamps().await;
+    let (mut client, cycle) = lamps().await;
     let welcome = client.hello(stating(version, proto::HelloRequest {})).await.unwrap().into_inner();
     assert_eq!((welcome.interface_version.as_str(), welcome.may_command), (version::current(), may_command));
     let commanded = client.command(stating(version, one("Lamp0", boolean(true)))).await;
@@ -274,8 +265,7 @@ async fn a_client_commands_only_with_a_compatible_version_and_hello_says_whether
             false => Err(Code::FailedPrecondition),
         }
     );
-    assert_eq!(lit_after_all_before(&mut client, &sim).await, u8::from(may_command));
-    stop(cycle);
+    assert_eq!(lit_after_all_before(&mut client, &cycle).await, u8::from(may_command));
 }
 
 // -- commands --
@@ -313,9 +303,9 @@ fn answered(call: Result<Response<proto::Outcome>, Status>) -> Answered {
 
 /// The lamps that are lit once whatever the calls before this gave has reached the ring: a later
 /// command has. The one it lights, `Lamp2`, is left out.
-async fn lit_after_all_before(client: &mut Client, sim: &SimHandle) -> u8 {
+async fn lit_after_all_before(client: &mut Client, cycle: &SharedCycle) -> u8 {
     assert_eq!(commanded(client, one("Lamp2", boolean(true))).await, APPLIED);
-    lit(sim) & !0b0100
+    lit(cycle) & !0b0100
 }
 
 fn on(lamp: &str) -> proto::TargetValue {
@@ -345,26 +335,20 @@ async fn a_call_has_one_answer_for_all_its_commands(
     #[case] expected: Answered,
     #[case] lights: u8,
 ) {
-    let (mut client, cycle, sim) = lamps().await;
+    let (mut client, cycle) = lamps().await;
     assert_eq!(answered(client.command(current(proto::Commands { commands })).await), expected);
-    assert_eq!(lit_after_all_before(&mut client, &sim).await, lights);
-    stop(cycle);
+    assert_eq!(lit_after_all_before(&mut client, &cycle).await, lights);
 }
 
 /// Before anything is waited for: a call that ends with its caller has then sent them already.
 #[tokio::test]
 async fn a_call_sends_its_commands_at_once_and_a_caller_that_leaves_cancels_none() {
-    let (clients, cycle, sim) = lamps_with(ClientLimits::default());
+    let (clients, cycle) = lamps_with(ClientLimits::default());
     // Without a connection, which would take time of its own.
     let mut client = MachineClient::new(service(clients, ServiceOptions::default()));
     let _ = tokio::time::timeout(Duration::ZERO, client.command(current(one("Lamp3", boolean(true))))).await;
-    let lights = async {
-        while lit(&sim) != 0b1000 {
-            tokio::time::sleep(PERIOD).await;
-        }
-    };
-    in_time(lights).await;
-    stop(cycle);
+    let sim = cycle.cycle().sim.clone();
+    cycle.cycle().until("the lamp lights", || sim.outputs(OUTPUTS)[0] == 0b1000);
 }
 
 // -- the log --
@@ -392,7 +376,7 @@ async fn line_of(log: &ReadLog, client: &mut Client, call: Request<proto::Comman
 #[tokio::test]
 async fn a_call_has_one_line_in_the_log_wherever_it_is_refused() {
     let log = ReadLog::start();
-    let (mut client, cycle, _sim) = lamps().await;
+    let (mut client, _) = lamps().await;
     let applied = line_of(&log, &mut client, current(one("Lamp0", boolean(true)))).await;
     assert_eq!((applied.level, applied.field("reason")), (Level::INFO, None));
     let on = to("Lamp0", boolean(true));
@@ -410,40 +394,36 @@ async fn a_call_has_one_line_in_the_log_wherever_it_is_refused() {
         let line = line_of(&log, &mut client, refused).await;
         assert!(line.level == Level::WARN && line.field("reason").is_some(), "{line:?}");
     }
-    stop(cycle);
 
     // By the front end.
-    let (clients, _cycle) = with_a_full_queue().await;
-    let mut client = Served::new(clients, ServiceOptions::default()).connect(None).await;
-    let line = line_of(&log, &mut client, current(one("Switch", boolean(true)))).await;
+    let (mut client, _cycle) = with_a_full_queue().await;
+    let line = line_of(&log, &mut client, current(one("Lamp0", boolean(true)))).await;
     assert!(line.level == Level::WARN && line.field("reason").is_some(), "{line:?}");
 }
 
 #[tokio::test]
 async fn the_line_of_a_call_refused_before_its_commands_are_queued_tells_which_command_and_what_the_client_is_told() {
     let log = ReadLog::start();
-    let (mut client, cycle, _sim) = lamps().await;
+    let (mut client, _) = lamps().await;
     let call = group(&[to("Lamp0", boolean(true)), to("Lamp1", idle())]);
     let line = line_of(&log, &mut client, current(call.clone())).await;
     let told = outcome(&mut client, call).await.rejection.expect("rejected").explanation;
     assert_eq!(line.field("target"), Some("Lamp0; Lamp1"));
     assert_eq!(line.field("rejected_target"), Some("Lamp1"));
     assert_eq!(line.field("reason"), Some(told.as_str()));
-    stop(cycle);
 }
 
 #[tokio::test]
 async fn a_refused_call_that_is_repeated_does_not_fill_the_log_and_hides_no_other() {
     const REPEATED: usize = 200;
     let log = ReadLog::start();
-    let (mut client, cycle, _sim) = lamps().await;
+    let (mut client, _) = lamps().await;
     for _ in 0..REPEATED {
         client.command(one("Lamp0", boolean(true))).await.unwrap_err();
     }
     assert!(log.lines().len() < REPEATED / 10, "{} lines", log.lines().len());
     client.command(one("Lamp1", boolean(true))).await.unwrap_err();
     assert_eq!(log.lines_of("Lamp1").len(), 1);
-    stop(cycle);
 }
 
 /// Waits until the log has `count` lines with this field, and gives them.
@@ -462,7 +442,7 @@ async fn lines_with(log: &ReadLog, field: &str, count: usize) -> Vec<LogLine> {
 #[tokio::test]
 async fn the_log_tells_who_follows_readings_and_why_they_end() {
     let log = ReadLog::start();
-    let (mut client, cycle, _sim) = lamps().await;
+    let (mut client, cycle) = lamps().await;
     client.follow(proto::FollowRequest { targets: names(&["Lamp9"]), at_most_every_ms: 0 }).await.unwrap_err();
     assert_eq!(log.lines().last().map(|line| line.level), Some(Level::WARN));
 
@@ -471,7 +451,7 @@ async fn the_log_tells_who_follows_readings_and_why_they_end() {
     drop(left);
     lines_with(&log, "because", 1).await;
     let _cut_off = following(&mut client, &["Lamp0"], 0).await;
-    stop(cycle);
+    cycle.realtime_part_ends();
     let ends = lines_with(&log, "because", 2).await;
     assert_ne!(ends[0].field("because"), ends[1].field("because"));
 }
@@ -486,7 +466,7 @@ async fn a_write_to_a_device_is_logged_with_its_data_and_a_read_for_whoever_debu
     #[case] problem: Option<()>,
 ) {
     let log = ReadLog::start();
-    let (mut client, cycle, _sim) = lights(for_debugging()).await;
+    let (mut client, _) = lights(for_debugging()).await;
     client.write_object(current(write(&object, vec![0x40, 0x0A, 0, 0]))).await.unwrap();
     client.read_object(object).await.unwrap();
     let [written, read] = &lines_with(&log, "of", 2).await[..] else { panic!("{:?}", log.lines()) };
@@ -496,14 +476,13 @@ async fn a_write_to_a_device_is_logged_with_its_data_and_a_read_for_whoever_debu
         assert_eq!(line.field("problem").map(drop), problem);
         assert_eq!(line.field("position"), Some(object.device.to_string().as_str()));
     }
-    stop(cycle);
 }
 
 // -- readings --
 
 #[tokio::test]
 async fn a_read_gives_the_readings_asked_for_in_the_order_asked() {
-    let (mut client, cycle, _sim) = lamps().await;
+    let (mut client, _) = lamps().await;
     let lit = outcome(&mut client, one("Lamp1", boolean(true))).await;
     let asked = proto::TargetNames { targets: names(&["Lamp1", "Lamp0"]) };
     let readings = client.read(asked).await.unwrap().into_inner().readings;
@@ -514,13 +493,12 @@ async fn a_read_gives_the_readings_asked_for_in_the_order_asked() {
     // Both are of one cycle, which is not before the one that lit the lamp.
     assert_eq!(readings[0].period, readings[1].period);
     assert!(readings[0].period >= lit.period.expect("a cycle lit it"));
-    assert!(readings[0].reading.as_ref().unwrap().fresh_at.is_some());
-    stop(cycle);
+    assert_eq!(readings[0].reading.as_ref().unwrap().fresh_at, Some(readings[0].period));
 }
 
 #[tokio::test]
 async fn a_read_or_a_follow_of_a_target_the_machine_lacks_fails_and_so_does_a_follow_of_none() {
-    let (mut client, cycle, _sim) = lamps().await;
+    let (mut client, _) = lamps().await;
     let targets = names(&["Lamp0", "Lamp9"]);
     let asked = proto::TargetNames { targets: targets.clone() };
     assert_eq!(client.read(asked).await.unwrap_err().code(), Code::NotFound);
@@ -528,36 +506,21 @@ async fn a_read_or_a_follow_of_a_target_the_machine_lacks_fails_and_so_does_a_fo
         let asked = proto::FollowRequest { targets, at_most_every_ms: 0 };
         assert_eq!(client.follow(asked).await.unwrap_err().code(), code);
     }
-    stop(cycle);
 }
 
-/// A machine of one switch, whose command queue is full and never read, and the cycle's end of it.
-async fn with_a_full_queue() -> (Clients, CycleEnd) {
-    let switch = TargetInfo { writable: true, ..TargetInfo::new("Switch", TargetKind::Boolean) };
-    let description = Description {
-        machine: String::new(),
-        simulated: true,
-        boot_id: 0,
-        fingerprint: 0,
-        period: PERIOD,
-        targets: vec![switch],
-        devices: vec![],
-        functions: vec![],
-        ring_mismatches: vec![],
-    };
-    let readings = [Reading { value: Value::Boolean(false), fresh_at: Some(0) }];
-    let initial = State { period: 0, at: Instant::now(), readings: readings.into() };
-    let (port, cycle, _mailbox) = ethercat_port::port(Arc::new(description), initial, Capacities::default());
-    let clients = start(port, Vec::new(), ClientLimits::default().queue_wait(Duration::ZERO)).unwrap();
-    clients.send(&vec![(0, Value::Boolean(true)); clients.most_commands_together()]).await.unwrap();
-    (clients, cycle)
+/// The lamps with a command queue that is full, whose cycle does not step meanwhile.
+async fn with_a_full_queue() -> (Client, SharedCycle) {
+    let (clients, cycle) = lamps_with(ClientLimits::default().queue_wait(Duration::ZERO));
+    cycle.stands_still();
+    let lamp = clients.description().target("Lamp0").expect("a lamp");
+    clients.send(&vec![(lamp, Value::Boolean(true)); clients.most_commands_together()]).await.unwrap();
+    (Served::new(clients, &cycle, ServiceOptions::default()).connect(None).await, cycle)
 }
 
 #[tokio::test]
 async fn a_command_that_finds_no_room_in_the_queue_in_time_is_not_queued_and_answered_with_the_full_queue() {
-    let (clients, _cycle) = with_a_full_queue().await;
-    let mut client = Served::new(clients, ServiceOptions::default()).connect(None).await;
-    let answer = outcome(&mut client, one("Switch", boolean(true))).await;
+    let (mut client, _cycle) = with_a_full_queue().await;
+    let answer = outcome(&mut client, one("Lamp0", boolean(true))).await;
     let full = rejection::Why::Reason(proto::Reason::QueueFull.into());
     assert_eq!(answer.rejection.and_then(|rejection| rejection.why), Some(full));
     assert_eq!(answer.period, None);
@@ -565,24 +528,24 @@ async fn a_command_that_finds_no_room_in_the_queue_in_time_is_not_queued_and_ans
 
 #[tokio::test]
 async fn a_follow_tells_readings_no_more_often_than_asked_until_the_realtime_part_ends() {
-    let (mut client, cycle, _sim) = lamps().await;
+    let (mut client, cycle) = lamps().await;
     let apart = 40;
     let mut follow = following(&mut client, &["Lamp0"], (apart * PERIOD).as_millis() as u32).await;
-    let (target, present, first) = told(&mut follow).await;
+    let (target, present, first) = told(&cycle, &mut follow).await;
     assert_eq!((target.as_str(), present), ("Lamp0", Some(value::Is::Boolean(false))));
     assert_eq!(commanded(&mut client, one("Lamp0", boolean(true))).await, APPLIED);
-    let (target, changed, second) = told(&mut follow).await;
+    let (target, changed, second) = told(&cycle, &mut follow).await;
     assert_eq!((target.as_str(), changed), ("Lamp0", Some(value::Is::Boolean(true))));
     assert!(second - first >= apart as u64, "{first} then {second}");
-    stop(cycle);
-    assert_eq!(in_time(follow.message()).await.unwrap_err().code(), Code::Aborted);
+    cycle.realtime_part_ends();
+    assert_eq!(cycle.during(follow.message()).await.unwrap_err().code(), Code::Aborted);
 }
 
 #[tokio::test]
 async fn a_follow_whose_caller_does_not_read_is_ended_by_the_server() {
     let limits = ClientLimits::default().unread(2);
-    let (clients, cycle, _sim) = lamps_with(limits);
-    let served = Served::new(clients, ServiceOptions::default());
+    let (clients, cycle) = lamps_with(limits);
+    let served = Served::new(clients, &cycle, ServiceOptions::default());
     // The follower's connection lets the server send little that is not read.
     let (mut follower, mut other) = (served.connect(Some(64)).await, served.connect(None).await);
     let mut follow = following(&mut follower, &["Lamp0"], 0).await;
@@ -595,7 +558,7 @@ async fn a_follow_whose_caller_does_not_read_is_ended_by_the_server() {
     }
     let mut read = 0;
     let ended = loop {
-        match in_time(follow.message()).await {
+        match cycle.during(follow.message()).await {
             Ok(Some(_)) => read += 1,
             Ok(None) => panic!("the follow ended without saying why"),
             Err(status) => break status,
@@ -603,7 +566,6 @@ async fn a_follow_whose_caller_does_not_read_is_ended_by_the_server() {
     };
     assert_eq!(ended.code(), Code::Aborted);
     assert!(read < changes, "every change was kept for a caller that did not read");
-    stop(cycle);
 }
 
 // -- an axis --
@@ -613,9 +575,9 @@ fn axis(command: axis_command::Is) -> proto::Value {
 }
 
 /// Reads the follow until the axis shows this state.
-async fn shows(follow: &mut Streaming<proto::Told>, state: proto::AxisState) {
+async fn shows(cycle: &SharedCycle, follow: &mut Streaming<proto::Told>, state: proto::AxisState) {
     let wanted = Some(value::Is::Axis(state.into()));
-    in_time(async { while told(follow).await.1 != wanted {} }).await;
+    while told(cycle, follow).await.1 != wanted {}
 }
 
 /// What one measured part of an axis reads now.
@@ -633,35 +595,33 @@ async fn measured(client: &mut Client, axis: &str, part: &str) -> Option<f64> {
 #[tokio::test]
 async fn an_axis_is_enabled_homed_and_moved_to_a_position_through_the_interface() {
     const MOVED: &str = "Light1";
-    let (mut client, cycle, _sim) = lights(ServiceOptions::default()).await;
+    let (mut client, cycle) = lights(ServiceOptions::default()).await;
     let mut follow = following(&mut client, &[MOVED], 0).await;
-    shows(&mut follow, proto::AxisState::Disabled).await;
+    shows(&cycle, &mut follow, proto::AxisState::Disabled).await;
     let nothing = proto::Nothing {};
     assert_eq!(commanded(&mut client, one(MOVED, axis(axis_command::Is::Enable(nothing)))).await, APPLIED);
-    shows(&mut follow, proto::AxisState::NotHomed).await;
+    shows(&cycle, &mut follow, proto::AxisState::NotHomed).await;
     assert_eq!(commanded(&mut client, one(MOVED, axis(axis_command::Is::Home(nothing)))).await, APPLIED);
-    shows(&mut follow, proto::AxisState::Homing).await;
-    shows(&mut follow, proto::AxisState::Idle).await;
+    shows(&cycle, &mut follow, proto::AxisState::Homing).await;
+    shows(&cycle, &mut follow, proto::AxisState::Idle).await;
     let there = 2_000.0;
     let speed = to(&format!("{MOVED}.{MOVE_SPEED}"), float(10_000.0));
     let to_there = to(MOVED, axis(axis_command::Is::MoveTo(proto::MoveTo { position: there, direction: None })));
     assert_eq!(commanded(&mut client, group(&[speed, to_there])).await, APPLIED);
-    shows(&mut follow, proto::AxisState::Moving).await;
+    shows(&cycle, &mut follow, proto::AxisState::Moving).await;
     assert_eq!(measured(&mut client, MOVED, MOVE_END).await, Some(there));
-    shows(&mut follow, proto::AxisState::Idle).await;
+    shows(&cycle, &mut follow, proto::AxisState::Idle).await;
     assert_eq!(measured(&mut client, MOVED, POSITION).await, Some(there));
-    stop(cycle);
 }
 
 #[tokio::test]
 async fn a_command_an_abstraction_refuses_is_answered_with_its_reason_and_place() {
-    let (mut client, cycle, _sim) = lights(ServiceOptions::default()).await;
+    let (mut client, _) = lights(ServiceOptions::default()).await;
     let answer = outcome(&mut client, one(PAIR, axis(axis_command::Is::ResetFault(proto::Nothing {})))).await;
     assert_eq!(answer.period, None);
     let rejected = answer.rejection.expect("rejected");
     assert_eq!(rejected.why, Some(rejection::Why::Axis(proto::AxisRefusal::NotFaulted.into())));
     assert_eq!((rejected.explanation, rejected.command), (AxisRefusal::NotFaulted.to_string(), Some(0)));
-    stop(cycle);
 }
 
 // -- objects --
@@ -680,14 +640,13 @@ fn for_debugging() -> ServiceOptions {
 #[tokio::test]
 async fn a_server_started_for_debugging_says_so_and_reads_what_a_caller_wrote_to_an_object() {
     use proto::device_reply::Is;
-    let (mut client, cycle, _sim) = lights(for_debugging()).await;
+    let (mut client, _) = lights(for_debugging()).await;
     assert!(client.describe(proto::DescribeRequest {}).await.unwrap().into_inner().object_access);
     let wanted = 123_456i32.to_le_bytes().to_vec();
     let written = client.write_object(current(write(&KEPT, wanted.clone()))).await.unwrap().into_inner();
     assert_eq!(written.is, Some(Is::Data(vec![])));
     let read = client.read_object(KEPT).await.unwrap().into_inner();
     assert_eq!(read.is, Some(Is::Data(wanted)));
-    stop(cycle);
 }
 
 #[test]
@@ -697,30 +656,31 @@ fn an_object_read_under_way_holds_no_thread_of_the_runtime() {
     let runtime = tokio::runtime::Builder::new_current_thread().enable_all().max_blocking_threads(1).build().unwrap();
     runtime.block_on(async {
         let device_answers_after = Duration::from_secs(1);
-        let (mut client, cycle, sim) = lights(for_debugging()).await;
-        sim.set_mailbox_delay(device_answers_after);
-        let read = tokio::spawn(async move { client.read_object(KEPT).await });
-        // Long enough for the call to reach the mailbox thread, short against the device's answer.
-        tokio::time::sleep(device_answers_after / 10).await;
-        let begun = Instant::now();
-        tokio::task::spawn_blocking(|| ()).await.unwrap();
-        assert!(begun.elapsed() < device_answers_after / 2, "{:?}", begun.elapsed());
-        let read = read.await.unwrap().unwrap().into_inner();
+        let (mut client, cycle) = lights(for_debugging()).await;
+        cycle.cycle().serves_the_mailbox_meanwhile();
+        cycle.cycle().sim.set_mailbox_delay(device_answers_after);
+        let another_job = async {
+            // Long enough for the call to reach the mailbox thread, short against the device's answer.
+            tokio::time::sleep(device_answers_after / 10).await;
+            let begun = Instant::now();
+            tokio::task::spawn_blocking(|| ()).await.unwrap();
+            assert!(begun.elapsed() < device_answers_after / 2, "{:?}", begun.elapsed());
+        };
+        let (read, ()) = tokio::join!(client.read_object(KEPT), another_job);
+        let read = read.unwrap().into_inner();
         assert!(matches!(read.is, Some(proto::device_reply::Is::Data(_))), "{read:?}");
-        stop(cycle);
     });
 }
 
 #[tokio::test]
 async fn an_object_the_device_lacks_is_answered_with_the_devices_abort_code() {
     use proto::device_reply::Is;
-    let (mut client, cycle, _sim) = lights(for_debugging()).await;
+    let (mut client, _) = lights(for_debugging()).await;
     let missing = proto::ObjectRequest { device: LIGHTS_DRIVE, index: 0x1234, subindex: 0 };
     let read = client.read_object(missing).await.unwrap().into_inner();
     assert_eq!(read.is, Some(Is::Abort(ABORT_NO_OBJECT)));
     let written = client.write_object(current(write(&missing, vec![1]))).await.unwrap().into_inner();
     assert_eq!(written.is, Some(Is::Abort(ABORT_NO_OBJECT)));
-    stop(cycle);
 }
 
 // -- registers --
@@ -738,7 +698,7 @@ fn written_to(register: &proto::RegisterRequest, data: Vec<u8>) -> proto::Regist
 #[tokio::test]
 async fn a_server_started_for_debugging_reads_what_a_caller_wrote_to_a_register() {
     use proto::device_reply::Is;
-    let (mut client, cycle, _sim) = lights(for_debugging()).await;
+    let (mut client, _) = lights(for_debugging()).await;
     let (register, wanted) = (beside_the_eeprom(2), vec![0x34, 0x12]);
     let written = client.write_register(current(written_to(&register, wanted.clone()))).await.unwrap().into_inner();
     assert_eq!(written.is, Some(Is::Data(vec![])));
@@ -748,20 +708,18 @@ async fn a_server_started_for_debugging_reads_what_a_caller_wrote_to_a_register(
     let longer = beside_the_eeprom(register.bytes + (1 << 16));
     let read = client.read_register(longer).await.unwrap().into_inner();
     assert_ne!(read.is, Some(Is::Data(wanted)));
-    stop(cycle);
 }
 
 #[tokio::test]
 async fn a_register_write_that_reaches_the_eeprom_interface_is_answered_as_a_failure_and_writes_nothing() {
     use proto::device_reply::Is;
-    let (mut client, cycle, _sim) = lights(for_debugging()).await;
+    let (mut client, _) = lights(for_debugging()).await;
     let eeprom =
         proto::RegisterRequest { address: (*EEPROM_INTERFACE_REGISTERS.start()).into(), ..beside_the_eeprom(2) };
     let written = client.write_register(current(written_to(&eeprom, vec![0xFF; 2]))).await.unwrap().into_inner();
     assert!(matches!(written.is, Some(Is::Failure(_))), "{written:?}");
     let read = client.read_register(eeprom).await.unwrap().into_inner();
     assert_eq!(read.is, Some(Is::Data(vec![0; 2])));
-    stop(cycle);
 }
 
 // -- who may read and write a device outside the cycle --
@@ -837,11 +795,11 @@ async fn a_device_is_read_and_written_only_by_whom_the_server_lets(
     #[case] read: CameTo,
     #[case] written: CameTo,
 ) {
-    let (clients, cycle, _sim) = lights_machine();
-    let asked = Served::new(clients.clone(), ServiceOptions::default().object_access(debugging));
+    let (clients, cycle) = lights_machine();
+    let asked = Served::new(clients.clone(), &cycle, ServiceOptions::default().object_access(debugging));
     let mut client = asked.connect(None).await;
     // The same machine, behind a server that shows what its device holds.
-    let mut looking = Served::new(clients, for_debugging()).connect(None).await;
+    let mut looking = Served::new(clients, &cycle, for_debugging()).connect(None).await;
     let mut held = async || {
         let object = looking.read_object(KEPT).await.unwrap().into_inner();
         (object, looking.read_register(beside_the_eeprom(2)).await.unwrap().into_inner())
@@ -859,5 +817,4 @@ async fn a_device_is_read_and_written_only_by_whom_the_server_lets(
     assert_eq!(came_to(client.write_register(stating(version, register)).await), written, "a register");
 
     assert_eq!(held().await, before);
-    stop(cycle);
 }

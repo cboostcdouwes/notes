@@ -93,23 +93,12 @@ impl MachineOf005 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ethercat_port::FunctionInfo;
-    use std::time::Duration;
+    use ethercat_testkit::played_cycle::machine_with_blocks;
 
     const BLOCKS: [&str; 2] = ["Interlock", "Guard"];
 
     fn machine() -> Description {
-        Description {
-            machine: String::new(),
-            simulated: true,
-            boot_id: 0,
-            fingerprint: 0,
-            period: Duration::ZERO,
-            targets: Vec::new(),
-            devices: Vec::new(),
-            functions: BLOCKS.map(|name| FunctionInfo { name: name.to_owned() }).into(),
-            ring_mismatches: Vec::new(),
-        }
+        machine_with_blocks(Vec::new(), &BLOCKS)
     }
 
     #[test]

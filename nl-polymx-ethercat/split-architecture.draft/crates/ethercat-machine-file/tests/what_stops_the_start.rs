@@ -9,7 +9,7 @@ use ethercat_port::axis_part::MOVE_SPEED;
 use ethercat_port::{AxisFeature, AxisState, Limits, Quantity, TargetId, Value};
 use ethercat_realtime::{
     AxisSetup, AxisTargetSetup, Binder, Capabilities, Config, Conversion, Device, DeviceIo, Factory, Inverted, Local,
-    RealtimeConfig, Scale, Signal, SimDevice, SimulatedFamily, StartError, TargetSetup, described,
+    Scale, Signal, SimDevice, SimulatedFamily, StartError, TargetSetup, described,
 };
 use rstest::rstest;
 use serde::Deserialize;
@@ -98,7 +98,7 @@ fn problems(stated: &str, code: fn(&mut Config)) -> Vec<String> {
         code(&mut config);
         config
     };
-    let problems = match Rig::start(configuration(), clamp_ring(), &RealtimeConfig::default()) {
+    let problems = match Rig::start(configuration(), clamp_ring()) {
         Ok(_) => Vec::new(),
         Err(StartError::Config(problems)) => problems,
         Err(other) => panic!("the start got as far as the ring: {other}"),

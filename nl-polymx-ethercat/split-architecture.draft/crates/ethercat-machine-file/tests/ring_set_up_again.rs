@@ -4,7 +4,7 @@
 
 mod common;
 
-use common::{EL2008, EL4002, Rig, clamp, clamp_ring};
+use common::{EL2008, EL4002, Rig, clamp, clamp_ring, set_input};
 use ethercat_devices_beckhoff::SimTerminal;
 use ethercat_port::bus_target::CONTROL_LOSS;
 use ethercat_port::device_condition::NOT_ANSWERING;
@@ -27,7 +27,7 @@ const SET_UP_WITHIN: usize = 3_000;
 const THE_STARTS: u64 = 1;
 
 fn started(config: Config) -> Rig {
-    let mut rig = Rig::new(config);
+    let mut rig = common::started(config);
     rig.steps(2);
     assert!(rig.in_control());
     rig
@@ -149,10 +149,10 @@ fn while_a_device_is_still_missing_there_is_no_set_up_and_the_others_get_what_fu
 #[test]
 fn an_input_reads_what_its_terminal_reports_after_the_set_up() {
     let mut rig = started(clamp());
-    rig.set_input(1, 0, true);
+    set_input(&rig, 1, 0, true);
     rig.step();
     loses_its_supply(&mut rig, 1);
-    rig.set_input(1, 0, false);
+    set_input(&rig, 1, 0, false);
     until_in_control(&mut rig);
     let closed = rig.reading("Closed");
     assert_eq!(closed.value, OFF);
@@ -332,7 +332,7 @@ fn a_device_that_is_back_is_told_as_missing_until_the_ring_is_set_up() {
 fn a_ring_with_a_device_nothing_declares_is_set_up_again_once_that_one_is_there_too() {
     let file = common::clamp_without_its_coupler()
         .replace("period_us = 1000", "period_us = 1000\nallow_undeclared_devices = true");
-    let mut rig = Rig::start(common::devices(&file), clamp_ring(), &Default::default()).unwrap();
+    let mut rig = Rig::start(common::devices(&file), clamp_ring()).unwrap();
     rig.steps(2);
     rig.sim.lose_supply(0);
     loses_its_supply(&mut rig, EL2008);
@@ -346,12 +346,12 @@ fn a_ring_with_a_device_nothing_declares_is_set_up_again_once_that_one_is_there_
 #[test]
 fn a_cycle_whose_mailbox_thread_is_gone_ends_once_the_ring_has_to_be_looked_at() {
     let mut rig = started(clamp());
-    drop(rig.mailbox);
-    let mut goes_on = || {
+    rig.mailbox = None;
+    let goes_on = |rig: &mut Rig| {
         let steps = || (0..5).for_each(|_| rig.cycle.step(WakeUp::ON_TIME));
         catch_unwind(AssertUnwindSafe(steps)).is_ok()
     };
-    assert!(goes_on());
+    assert!(goes_on(&mut rig));
     rig.sim.lose_supply(EL2008);
-    assert!(!goes_on());
+    assert!(!goes_on(&mut rig));
 }

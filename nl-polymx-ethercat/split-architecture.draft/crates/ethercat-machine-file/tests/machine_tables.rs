@@ -4,7 +4,7 @@
 
 mod common;
 
-use common::{CLAMP, EL2008, Rig, families};
+use common::{CLAMP, EL2008, families};
 use ethercat_machine_file::{Machine, StatedClientLimits};
 use ethercat_realtime::{RealtimeConfig, check};
 use rstest::rstest;
@@ -42,7 +42,7 @@ fn the_time_after_which_control_is_lost_is_the_files_where_it_states_one() {
     // Within the time a machine that states none has.
     let stated = Duration::from_millis(40);
     let in_control_after_a_stall = |text: &str| {
-        let mut rig = Rig::new(Machine::parse(text).unwrap().config(&families()));
+        let mut rig = common::started(Machine::parse(text).unwrap().config(&families()));
         rig.steps(2);
         rig.stall(stated);
         rig.step();

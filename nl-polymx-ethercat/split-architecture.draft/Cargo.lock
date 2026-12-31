@@ -875,6 +875,8 @@ dependencies = [
  "ethercat-realtime",
  "proptest",
  "rstest",
+ "tokio",
+ "tower-service",
  "tracing",
  "tracing-subscriber",
 ]

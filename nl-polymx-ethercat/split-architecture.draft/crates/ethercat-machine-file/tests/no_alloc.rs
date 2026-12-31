@@ -4,7 +4,7 @@
 
 mod common;
 
-use common::{EL2008, KEEP_CLOSED, Rig, clamp};
+use common::{EL2008, KEEP_CLOSED, Rig, clamp, set_input};
 use ethercat_port::Value;
 use ethercat_port::bus_target::CONTROL_LOSS;
 use ethercat_realtime::{OUTPUTS_LET_GO_AFTER, SetUpStep, WakeUp};
@@ -49,7 +49,7 @@ fn counted_step(rig: &mut Rig) {
 
 #[test]
 fn a_period_in_which_the_ring_is_looked_at_or_set_up_again_neither_allocates_nor_frees() {
-    let mut rig = Rig::new(clamp());
+    let mut rig = common::started(clamp());
     rig.steps(2);
     let set_ups = rig.sim.set_ups();
     rig.sim.lose_supply(EL2008);
@@ -62,7 +62,7 @@ fn a_period_in_which_the_ring_is_looked_at_or_set_up_again_neither_allocates_nor
         if period == 5_000 {
             rig.sim.fail_set_ups_at(None);
         }
-        rig.mailbox.serve_pending();
+        rig.serve_the_mailbox();
         rig.clock.pass(rig.port.description.period);
         counted_step(&mut rig);
         rig.read();
@@ -99,7 +99,7 @@ fn a_period_with_commands_functions_a_sequence_a_failed_exchange_and_a_loss_of_c
             io.set(blinks, false);
         }
     });
-    let mut rig = Rig::new(config);
+    let mut rig = common::started(config);
     rig.steps(2);
     let lamp = rig.port.description.target("Lamp").unwrap();
     let close = rig.port.description.target("Close").unwrap();
@@ -108,7 +108,7 @@ fn a_period_with_commands_functions_a_sequence_a_failed_exchange_and_a_loss_of_c
 
     let mut id = 0;
     for round in 0..50 {
-        rig.set_input(1, 0, round % 7 != 3);
+        set_input(&rig, 1, 0, round % 7 != 3);
         for (target, value) in [(lamp, round % 2 == 0), (close, true), (guard, round % 2 == 0), (blink, true)] {
             id += 1;
             rig.port.commands.submit(ethercat_port::Command { id, target, value: Value::Boolean(value) }).unwrap();

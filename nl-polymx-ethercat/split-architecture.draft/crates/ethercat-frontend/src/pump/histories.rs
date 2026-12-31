@@ -4,12 +4,13 @@
 
 use super::*;
 use crate::client::FollowedReadings;
-use ethercat_port::{Capacities, CycleEnd, TargetKind};
+use ethercat_port::{Capacities, TargetKind};
+use ethercat_testkit::played_cycle::{PlayedCycle, machine_of};
 use proptest::prelude::*;
 use proptest::sample::Index;
 use std::pin::{Pin, pin};
 use std::task::{Context, Poll, Waker};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 const PERIOD: Duration = Duration::from_millis(2);
 
@@ -39,7 +40,7 @@ impl FrontTarget for ReadsAsTheFirst {
 /// The cycle's end of the port, and a front end over it whose pump runs when the test says so.
 struct Rig {
     /// `None` once the realtime part has ended.
-    cycle: Option<CycleEnd>,
+    cycle: Option<PlayedCycle>,
     clients: Clients,
     pump: Option<Pump>,
     updates: Updates,
@@ -48,36 +49,25 @@ struct Rig {
 impl Rig {
     fn new(limits: ClientLimits) -> Rig {
         let targets = (0..MACHINES).map(|target| TargetInfo::new(format!("Target{target}"), TargetKind::Integer));
-        let description = Description {
-            machine: String::new(),
-            simulated: true,
-            boot_id: 0,
-            fingerprint: 0,
-            period: PERIOD,
-            targets: targets.collect(),
-            devices: vec![],
-            functions: vec![],
-            ring_mismatches: vec![],
-        };
-        let readings = [Reading { value: Value::Integer(0), fresh_at: None }; MACHINES as usize];
-        let initial = State { period: 0, at: Instant::now(), readings: readings.into() };
+        let machine = Description { period: PERIOD, ..machine_of(targets.collect()) };
+        let first = vec![Value::Integer(0); MACHINES.into()];
         let capacities = Capacities { events: 10_000, ..Capacities::default() };
-        let (port, cycle, _mailbox) = ethercat_port::port(Arc::new(description), initial, capacities);
+        let (port, cycle) = PlayedCycle::with(machine, first, capacities);
         let own: Vec<Box<dyn FrontTarget>> = vec![Box::new(ReadsAsTheFirst)];
         let (clients, pump, updates) = prepared(port, own, limits).unwrap();
         Rig { cycle: Some(cycle), clients, pump: Some(pump), updates }
     }
 
-    fn cycle(&mut self) -> &mut CycleEnd {
+    fn cycle(&mut self) -> &mut PlayedCycle {
         self.cycle.as_mut().expect("the realtime part runs")
     }
 
     /// The cycle publishes these readings, and the pump tells what came since its last update.
     fn publish(&mut self, period: u64, readings: &[Reading]) {
-        let state = self.cycle().state_mut();
-        state.period = period;
-        state.readings.copy_from_slice(readings);
-        self.cycle().publish();
+        let cycle = self.cycle();
+        cycle.readings.copy_from_slice(readings);
+        cycle.period = period - 1;
+        cycle.period_with(&[]);
         assert!(self.pump.as_mut().unwrap().update(&mut self.updates));
     }
 
@@ -244,7 +234,7 @@ proptest! {
                             let value = Value::Integer(value);
                             readings[usize::from(target)].value = value;
                             if reported {
-                                rig.cycle().changed(target, value, period);
+                                rig.cycle().end.changed(target, value, period);
                                 changes.push((target, value, period));
                             }
                         }

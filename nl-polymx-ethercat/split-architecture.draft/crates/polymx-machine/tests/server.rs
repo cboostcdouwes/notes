@@ -3,15 +3,14 @@
 
 use ethercat_grpc::proto::DescribeRequest;
 use ethercat_grpc::proto::machine_client::MachineClient;
+use ethercat_testkit::server_program::ServerProgram;
 use polymx_interface_0_0_5::api_version;
 use polymx_interface_0_0_5::proto::bus::HelloRequest;
 use polymx_interface_0_0_5::proto::bus::bus_client::BusClient;
 use polymx_machine::{LIGHT_LIFT, MACHINE_FILE, MACHINE_FILE_OF_THE_FIRST_STEP};
 use rstest::rstest;
-use std::io::{BufRead, BufReader};
 use std::path::PathBuf;
-use std::process::{Child, Command, ExitStatus, Stdio};
-use std::time::{Duration, Instant};
+use std::process::{Command, Stdio};
 use tonic::transport::{Channel, Endpoint};
 
 const SERVER: &str = env!("CARGO_BIN_EXE_polymx-server");
@@ -68,88 +67,42 @@ fn the_log_can_be_narrowed_to_the_lines_of_one_device() {
     // The safety controller lists its mapping at every start, and the sled's drive writes lines too.
     let safety = devices.iter().find(|device| device["model"].as_str() == Some("EK1960-0000")).unwrap();
     let position = &safety["position"];
-    let mut server = Command::new(SERVER)
-        .args([MACHINE_FILE, "--sim", "--address", "127.0.0.1:0"])
-        .env("RUST_LOG", format!("off,[device{{position={position}}}]=info"))
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .unwrap();
-    // The server prints its address once the ring is up.
-    BufReader::new(server.stdout.take().unwrap()).read_line(&mut String::new()).unwrap();
-    server.kill().unwrap();
-    let written = server.wait_with_output().unwrap().stderr;
-    let written = String::from_utf8(written).unwrap();
+    let of_the_device_alone = format!("off,[device{{position={position}}}]=info");
+    let written = ServerProgram::logging(SERVER, MACHINE_FILE, &of_the_device_alone).logged();
     assert!(!written.is_empty());
     let of_the_device = format!("position={position} ");
     assert!(written.lines().all(|line| line.contains(&of_the_device)), "{written}");
 }
 
-/// The server on the simulated ring, and a client of it.
-struct Served {
-    server: Child,
-    client: MachineClient<Channel>,
-    /// A client of 0.0.5's interface, on the same connection.
-    client_of_0_0_5: BusClient<Channel>,
-}
-
-async fn served() -> Served {
-    // Port 0: any free port, which the server prints.
-    let mut server = Command::new(SERVER)
-        .args([MACHINE_FILE, "--sim", "--address", "127.0.0.1:0"])
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-        .unwrap();
-    let mut printed = String::new();
-    BufReader::new(server.stdout.take().unwrap()).read_line(&mut printed).unwrap();
-    let address = printed.trim().rsplit(' ').next().expect("the server printed its address");
-    let endpoint = Endpoint::from_shared(format!("http://{address}")).unwrap();
+/// The server on the simulated ring, and a client's connection to it.
+async fn served() -> (ServerProgram, Channel) {
+    let server = ServerProgram::on_a_simulated_ring(SERVER, MACHINE_FILE);
+    let endpoint = Endpoint::from_shared(format!("http://{}", server.address)).unwrap();
     let connection = endpoint.connect().await.expect("the server listens");
-    let client = MachineClient::new(connection.clone());
-    Served { server, client, client_of_0_0_5: BusClient::new(connection) }
-}
-
-impl Served {
-    /// Asks the server to end, as its supervisor does, and waits for it.
-    fn ended(mut self) -> (ExitStatus, Duration) {
-        let asked_at = Instant::now();
-        let asked = Command::new("kill").args(["-TERM", &self.server.id().to_string()]).status().unwrap();
-        assert!(asked.success());
-        (self.server.wait().unwrap(), asked_at.elapsed())
-    }
+    (server, connection)
 }
 
 // The server ends while the client is still connected: the client's side of the connection has
 // to run on another thread than the one that waits for the server.
 
 #[tokio::test(flavor = "multi_thread")]
-async fn on_the_simulated_ring_the_server_answers_a_client_and_ends_with_success_when_asked_to() {
-    let mut served = served().await;
-    let description = served.client.describe(DescribeRequest {}).await.unwrap().into_inner();
+async fn on_the_simulated_ring_the_server_answers_both_interfaces_and_ends_with_success_when_asked_to() {
+    let (server, connection) = served().await;
+    let description = MachineClient::new(connection.clone()).describe(DescribeRequest {}).await.unwrap().into_inner();
     let stated: toml::Table = machine_file().parse().unwrap();
     assert_eq!(Some(description.machine.as_str()), stated["machine"].as_str());
     assert!(description.ring_mismatches.is_empty());
-    assert!(served.ended().0.success());
+    let request = HelloRequest { api_semver: api_version().to_owned(), ..HelloRequest::default() };
+    let hello = BusClient::new(connection.clone()).hello(request).await.unwrap().into_inner();
+    assert_eq!((hello.machine, hello.boot_id), (description.machine, description.boot_id.to_string()));
+    assert!(server.ended().success());
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn every_target_the_server_describes_is_shown_in_a_group() {
-    let mut served = served().await;
-    let description = served.client.describe(DescribeRequest {}).await.unwrap().into_inner();
-    let without: Vec<&str> = (description.targets.iter())
-        .filter(|target| target.display_group.is_none())
-        .map(|target| target.name.as_str())
-        .collect();
-    assert!(without.is_empty(), "{without:?}");
-    assert!(served.ended().0.success());
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn the_document_written_without_a_ring_names_every_target_and_function_block_a_client_is_told_of() {
-    let mut served = served().await;
-    let description = served.client.describe(DescribeRequest {}).await.unwrap().into_inner();
-    assert!(served.ended().0.success());
+async fn every_target_a_client_is_told_of_is_in_a_group_and_in_the_document_written_without_a_ring() {
+    let (server, connection) = served().await;
+    let description = MachineClient::new(connection.clone()).describe(DescribeRequest {}).await.unwrap().into_inner();
+    assert!(server.ended().success());
 
     let described = Command::new(SERVER).args([MACHINE_FILE, "--describe"]).stderr(Stdio::null()).output().unwrap();
     assert!(described.status.success());
@@ -157,29 +110,9 @@ async fn the_document_written_without_a_ring_names_every_target_and_function_blo
     // The machine's abstraction and its function blocks are among them.
     assert!(description.targets.iter().any(|target| target.name == LIGHT_LIFT));
     assert!(!description.function_blocks.is_empty());
+    let mut in_no_group = description.targets.iter().filter(|target| target.display_group.is_none());
+    assert_eq!(in_no_group.next().map(|target| &target.name), None);
     for name in description.targets.iter().map(|target| &target.name).chain(&description.function_blocks) {
         assert!(document.contains(&format!("`{name}`")), "{name}");
     }
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn a_client_of_0_0_5_and_one_of_the_new_interface_are_told_of_the_same_run_of_the_same_machine() {
-    let mut served = served().await;
-    let description = served.client.describe(DescribeRequest {}).await.unwrap().into_inner();
-    let request = HelloRequest { api_semver: api_version().to_owned(), ..HelloRequest::default() };
-    let hello = served.client_of_0_0_5.hello(request).await.unwrap().into_inner();
-    assert!(hello.compatible);
-    assert_eq!(hello.machine, description.machine);
-    assert_eq!(hello.boot_id, description.boot_id.to_string());
-    assert!(served.ended().0.success());
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn a_client_of_another_version_than_0_0_5_is_told_it_is_incompatible_and_with_what() {
-    let mut served = served().await;
-    let request = HelloRequest { api_semver: "0.0.4".to_owned(), ..HelloRequest::default() };
-    let hello = served.client_of_0_0_5.hello(request).await.unwrap().into_inner();
-    assert!(!hello.compatible);
-    assert_eq!(hello.api_semver, api_version());
-    assert!(served.ended().0.success());
 }

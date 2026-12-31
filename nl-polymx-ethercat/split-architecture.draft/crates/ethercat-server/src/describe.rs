@@ -98,8 +98,8 @@ pub(crate) fn markdown(machine: &DescribedMachine) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ethercat_port::{Description, FunctionInfo, Origin, Quantity};
-    use std::time::Duration;
+    use ethercat_port::{Origin, Quantity};
+    use ethercat_testkit::played_cycle::machine_with_blocks;
 
     fn target(name: &str, kind: TargetKind) -> TargetInfo {
         TargetInfo { writable: true, origin: Origin::Wired, ..TargetInfo::new(name, kind) }
@@ -110,17 +110,10 @@ mod tests {
         let mut valve = target("Valve", TargetKind::Float);
         valve.limits = vec![(Quantity::Value, Limits::between(0, 40))];
         valve.unit = Some("bar".into());
-        let description = Description {
-            machine: "press".into(),
-            simulated: true,
-            boot_id: 0,
-            fingerprint: 0,
-            period: Duration::from_millis(1),
-            targets: vec![valve, target("Lamp", TargetKind::Boolean), target("Guard.bypass", TargetKind::Boolean)],
-            devices: vec![],
-            functions: vec![FunctionInfo { name: "Guard".into() }, FunctionInfo { name: "Interlock".into() }],
-            ring_mismatches: vec![],
-        };
+        let description = machine_with_blocks(
+            vec![valve, target("Lamp", TargetKind::Boolean), target("Guard.bypass", TargetKind::Boolean)],
+            &["Guard", "Interlock"],
+        );
         let grouped = [("Valve".to_owned(), "Pneumatics".to_owned())];
         ethercat_frontend::described(&description, &[]).unwrap().with_display_groups(&grouped)
     }

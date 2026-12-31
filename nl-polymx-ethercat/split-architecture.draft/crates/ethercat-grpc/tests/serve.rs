@@ -9,13 +9,12 @@ use ethercat_grpc::proto::machine_server::SERVICE_NAME;
 use ethercat_grpc::proto::value;
 use ethercat_grpc::{ExtraServices, ServeError, ServiceOptions, VERSION_KEY, serve, version};
 use ethercat_port::bus_target::EXCHANGE_FAILED;
-use ethercat_realtime::{Config, CycleThread, RealtimeConfig, Signal, SimBus};
+use ethercat_realtime::{Config, Signal};
 use ethercat_testkit::log_lines::ReadLog;
-use ethercat_testkit::{ring, wait_until_in_control};
-use std::net::{SocketAddr, TcpListener};
+use ethercat_testkit::ring;
+use ethercat_testkit::served_machine::{ServedMachine, end};
+use std::net::SocketAddr;
 use std::time::Duration;
-use tokio::sync::oneshot;
-use tokio::task::JoinHandle;
 use tokio_stream::StreamExt;
 use tonic::server::NamedService;
 use tonic::transport::{Channel, Endpoint};
@@ -33,13 +32,8 @@ const PERIOD: Duration = Duration::from_millis(5);
 
 const LAMP: &str = "Lamp";
 
-/// A machine of a coupler and one lamp, served on a free port of this computer.
-struct Served {
-    address: SocketAddr,
-    stop: oneshot::Sender<()>,
-    serving: JoinHandle<Result<(), ServeError>>,
-    cycle: CycleThread,
-}
+/// A machine of a coupler and one lamp.
+type Served = ServedMachine<ServeError>;
 
 fn served() -> Served {
     served_every(PERIOD)
@@ -55,26 +49,15 @@ fn served_with(period: Duration, extra_services: ExtraServices) -> Served {
     config.device(0, "EK1100", Terminals, NoConfig {}, vec![]);
     config.device(1, "EL2008", Terminals, NoConfig {}, vec![Signal::new(LAMP, TerminalChannel::new(0))]);
     let ring = ring![SimTerminal::new("EK1100"), SimTerminal::new("EL2008")];
-    let (bus, sim) = SimBus::with_ring(ring, period);
-    let (port, cycle) = ethercat_realtime::start(config, bus, RealtimeConfig::default()).unwrap();
-    wait_until_in_control(&sim);
-    let clients = start(port, Vec::new(), ClientLimits::default()).unwrap();
-    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    let address = listener.local_addr().unwrap();
-    let (stop, stopped) = oneshot::channel();
-    let until = async { drop(stopped.await) };
-    let serving = tokio::spawn(serve(clients, ServiceOptions::default(), extra_services, listener, until));
-    Served { address, stop, serving, cycle }
+    Served::start(config, ring, |port, listener, told_to_end| {
+        let clients = start(port, Vec::new(), ClientLimits::default()).unwrap();
+        serve(clients, ServiceOptions::default(), extra_services, listener, told_to_end)
+    })
 }
 
 async fn connected(served: &Served) -> Channel {
     let endpoint = Endpoint::from_shared(format!("http://{}", served.address)).unwrap();
     endpoint.connect().await.expect("the server listens")
-}
-
-fn end(cycle: CycleThread) {
-    cycle.stop();
-    cycle.join();
 }
 
 #[tokio::test]

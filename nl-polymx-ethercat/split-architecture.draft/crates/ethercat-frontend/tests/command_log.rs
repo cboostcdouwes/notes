@@ -5,12 +5,11 @@ mod common;
 use common::in_time;
 use ethercat_frontend::{ClientLimits, Clients, start};
 use ethercat_port::{
-    AxisCommand, AxisRefusal, Capacities, CycleEnd, Description, FunctionInfo, Origin, Outcome, Reading, Reason, State,
-    TargetId, TargetInfo, TargetKind, Value,
+    AxisCommand, AxisRefusal, Capacities, Origin, Outcome, Reason, TargetId, TargetInfo, TargetKind, Value,
 };
 use ethercat_testkit::log_lines::{LogLine, ReadLog};
-use std::sync::Arc;
-use std::time::{Duration, Instant};
+use ethercat_testkit::played_cycle::{PlayedCycle, machine_with_blocks};
+use std::time::Duration;
 use tracing::{Instrument, Level};
 
 const ON: Value = Value::Boolean(true);
@@ -33,8 +32,7 @@ const ROOM: usize = 4;
 
 struct Played {
     clients: Clients,
-    cycle: CycleEnd,
-    period: u64,
+    cycle: PlayedCycle,
 }
 
 impl Played {
@@ -53,42 +51,19 @@ impl Played {
             target(LIFT, TargetKind::Axis, None, None),
             target(LIFT_SPEED, TargetKind::Float, None, Some(LIFT)),
         ];
-        let readings = vec![Reading { value: Value::Boolean(false), fresh_at: None }; targets.len()];
-        let description = Description {
-            machine: "played".into(),
-            simulated: true,
-            boot_id: 0,
-            fingerprint: 0,
-            period: Duration::from_millis(1),
-            targets,
-            devices: vec![],
-            functions: BLOCKS.map(|name| FunctionInfo { name: name.to_owned() }).into(),
-            ring_mismatches: vec![],
-        };
-        let initial = State { period: 0, at: Instant::now(), readings: readings.into() };
+        let first = vec![Value::Boolean(false); targets.len()];
+        let machine = machine_with_blocks(targets, &BLOCKS);
         let capacities = Capacities { commands: ROOM, ..Capacities::default() };
-        let (port, cycle, _mailbox) = ethercat_port::port(Arc::new(description), initial, capacities);
+        let (port, cycle) = PlayedCycle::with(machine, first, capacities);
         let limits = ClientLimits::default().queue_wait(Duration::ZERO);
-        Played { clients: start(port, Vec::new(), limits).unwrap(), cycle, period: 0 }
-    }
-
-    /// One period, in which every queued command is read and comes to this.
-    fn step(&mut self, outcomes: &[Outcome]) {
-        self.period += 1;
-        assert_eq!(self.cycle.read_commands(), outcomes.len());
-        for outcome in outcomes {
-            let queued = self.cycle.pop_command().expect("a queued command");
-            self.cycle.outcome(queued.command.id, *outcome, self.period);
-        }
-        self.cycle.state_mut().period = self.period;
-        self.cycle.publish();
+        Played { clients: start(port, Vec::new(), limits).unwrap(), cycle }
     }
 
     /// A call that sends these commands through a handle of its own, and is answered once each
     /// has come to the outcome at its place.
     async fn call(&mut self, commands: &[(TargetId, Value)], outcomes: &[Outcome]) {
         let queued = in_time(self.clients.clone().send(commands)).await.unwrap();
-        self.step(outcomes);
+        self.cycle.comes_to(outcomes);
         in_time(queued.answer()).await.expect("the realtime part runs");
     }
 }
@@ -131,7 +106,7 @@ async fn a_line_is_written_in_the_span_its_commands_were_sent_in_wherever_the_an
     let mut machine = Played::new();
     let [one, other] = ["one", "other"].map(|caller| tracing::error_span!("call", caller));
     let queued = in_time(machine.clients.send(&[(VALVE, ON)]).instrument(one.clone())).await.unwrap();
-    machine.step(&[Outcome::Applied]);
+    machine.cycle.comes_to(&[Outcome::Applied]);
     in_time(queued.answer().instrument(other)).await.unwrap();
     in_time(machine.clients.send(&[(NOBODYS, ON)]).instrument(one)).await.unwrap_err();
     let callers: Vec<_> = log.lines().iter().map(|line| line.field("caller").map(str::to_owned)).collect();
@@ -232,7 +207,7 @@ async fn a_call_whose_caller_left_before_the_answer_is_logged_and_stays_queued()
     let log = ReadLog::start();
     let mut machine = Played::new();
     drop(in_time(machine.clients.send(&[(VALVE, ON)])).await.unwrap());
-    assert_eq!(machine.cycle.read_commands(), 1);
+    assert_eq!(machine.cycle.sent().len(), 1);
     let line = only(log.lines());
     assert_eq!(line.field("target"), Some(name(VALVE)));
     assert_eq!((line.level, line.field("period")), (Level::INFO, None));

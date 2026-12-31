@@ -2,7 +2,7 @@
 
 mod common;
 
-use common::{EL2008, EL4002, Rig, clamp, clamp_stating, devices};
+use common::{EL2008, EL4002, Rig, clamp, clamp_stating, devices, set_input};
 use ethercat_port::{Limits, Outcome, Quantity, Reason, Value};
 use ethercat_realtime::{Config, Conversion, Scale};
 use rstest::rstest;
@@ -70,7 +70,7 @@ fn a_number_reaches_its_terminal_as_stated_and_none_beyond_its_limits_does(
 ) {
     let mut config = devices(&clamp_stating(&format!("[signal.Light]\n{light}")));
     code(&mut config);
-    let mut rig = Rig::new(config);
+    let mut rig = common::started(config);
     let described = rig.described("Light");
     assert_eq!(described.unit.as_deref(), unit);
     assert_eq!(described.limits_of(Quantity::Value), Some(Limits { min: Some(min), max: Some(max) }));
@@ -123,7 +123,7 @@ fn a_virtual_number_takes_every_value_of_its_kind_within_its_limits(
     }
     let target = config.target(NAME);
     limits.into_iter().for_each(|limits| config.limit(target, Quantity::Value, limits));
-    let mut rig = Rig::new(config);
+    let mut rig = common::started(config);
     assert_eq!(rig.described(NAME).limits_of(Quantity::Value), limits);
     rig.step();
     for value in accepted {
@@ -140,14 +140,14 @@ fn a_virtual_number_takes_every_value_of_its_kind_within_its_limits(
 #[rstest]
 fn a_level_is_the_opposite_of_its_wire_where_it_is_active_low(#[values(false, true)] active_low: bool) {
     let shown = |wire: bool| Value::Boolean(wire != active_low);
-    let mut rig = Rig::new(devices(&clamp_stating(&format!(
+    let mut rig = common::started(devices(&clamp_stating(&format!(
         "signal = {{ Opened.active_low = {active_low}, Lamp.active_low = {active_low} }}"
     ))));
 
     let mut changed = Vec::new();
     let mut before = false;
     for (period, wire) in (1..).zip([false, false, true, true, false]) {
-        rig.set_input(1, 1, wire);
+        set_input(&rig, 1, 1, wire);
         rig.step();
         assert_eq!(rig.reading("Opened").value, shown(wire));
         if std::mem::replace(&mut before, wire) != wire {

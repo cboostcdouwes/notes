@@ -18,7 +18,7 @@ fn machine() -> Rig {
     config.virtual_signal("Count", 0).read_only();
     config.virtual_signal("Amount", 0.0).client_writable();
     config.virtual_signal("Average", 0.0).read_only();
-    Rig::new(config)
+    common::started(config)
 }
 
 /// The targets a client writes. Every other one only the server writes.

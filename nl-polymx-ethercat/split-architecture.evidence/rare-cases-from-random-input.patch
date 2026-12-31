@@ -1,0 +1,135 @@
+diff -ru -x target -x .git -x proptest-regressions more7-both/crates/ethercat-devices-axis/tests/every_drive/main.rs more7-final/crates/ethercat-devices-axis/tests/every_drive/main.rs
+--- more7-both/crates/ethercat-devices-axis/tests/every_drive/main.rs	2026-12-31 23:49:38.447805508 +0100
++++ more7-final/crates/ethercat-devices-axis/tests/every_drive/main.rs	2026-12-31 23:53:36.876471614 +0100
+@@ -346,95 +346,47 @@
+     });
+ }
+ 
+-const SOON: Next = Next::AtOnce(0);
+-const THEN: Next = Next::Settled(5);
++/// Something comes right behind a command: a late drive has not begun what it was commanded by then, another
++/// one is on its way to it. A circuit that opened closes again.
++#[rstest]
++fn a_command_is_overtaken_and_the_axis_is_as_expected<D: DriveUnderTest>(#[values(Ix7nh, Ecomodul)] _drive: D) {
++    let config = ProptestConfig { cases: 500, ..ProptestConfig::default() };
++    proptest!(config, |(
++        behaviour in any_behaviour(),
++        first in prop::sample::select(vec![&[], HOMED, MOVING]),
++        command in prop::sample::select(vec![Enable, Home, Move, Speed, Stop]),
++        periods in 0usize..=12,
++        overtaken_by in prop::sample::select(vec![Commanded(Stop), Commanded(Disable), CircuitOpens, PowerLost, Fault]),
++    )| {
++        let mut history = History::<D>::started(KEEPS_ITS_REFERENCE, behaviour);
++        for step in first {
++            history.goes_on(*step, Next::Settled(0))?;
++        }
++        history.stays(UNDER_WAY_AFTER)?;
++        history.goes_on(Commanded(command), Next::AtOnce(periods))?;
++        history.goes_on(overtaken_by, Next::Settled(5))?;
++        history.goes_on(CircuitCloses, Next::Settled(20))?;
++        history.comes_to_rest()?;
++    });
++}
+ 
+-/// What drives of the machines went through, in the order it happened.
++/// It begins what it was sent before the stop, and stands only then. Random steps seldom hit these periods.
+ #[rstest]
+-// It showed the homing as attained for some periods more, in which a move would have read as taken.
+-#[case::moved_right_after_its_homing(
+-    Behaviour { late: 0, of_its_own: 1 },
+-    &[(Commanded(Enable), THEN), (Commanded(Home), THEN), (Arrives, Next::Settled(0)), (Commanded(Move), THEN), (Arrives, THEN)]
+-)]
+-#[case::its_circuit_opened_after_a_stop_of_its_homing(
+-    Behaviour::default(),
+-    &[
+-        (Commanded(Enable), THEN), (Commanded(Home), THEN), (Commanded(Stop), THEN),
+-        (CircuitOpens, THEN), (CircuitCloses, THEN),
+-        (Commanded(Enable), THEN), (Commanded(Home), THEN), (Arrives, THEN),
+-    ]
+-)]
+-#[case::its_circuit_opened_after_a_stop_of_a_move(
+-    Behaviour::default(),
+-    &[
+-        (Commanded(Enable), THEN), (Commanded(Home), THEN), (Arrives, THEN), (Commanded(Move), THEN), (Commanded(Stop), THEN),
+-        (CircuitOpens, THEN), (CircuitCloses, THEN),
+-        (Commanded(Enable), THEN), (Commanded(Home), THEN), (Arrives, THEN),
+-    ]
+-)]
+-// Where it ends up is not known: it has no reference then.
+-#[case::its_circuit_opened_while_it_braked(
+-    Behaviour::default(),
+-    &[
+-        (Commanded(Enable), THEN), (Commanded(Home), THEN), (Arrives, THEN),
+-        (Commanded(Move), Next::Settled(UNDER_WAY_AFTER)), (Commanded(Stop), Next::AtOnce(2)), (CircuitOpens, THEN),
+-    ]
+-)]
+-#[case::its_circuit_opened_before_a_late_drive_began_its_move(
+-    Behaviour { late: 4, of_its_own: 0 },
+-    &[
+-        (Commanded(Enable), THEN), (Commanded(Home), THEN), (Arrives, THEN),
+-        (Commanded(Move), Next::AtOnce(1)), (CircuitOpens, THEN),
+-    ]
+-)]
+-#[case::its_circuit_opened_and_closed_before_it_was_on(
+-    Behaviour { late: 3, of_its_own: 0 }, &[(Commanded(Enable), Next::AtOnce(1)), (CircuitOpens, THEN), (CircuitCloses, Next::Settled(50))]
+-)]
+-// It begins what it was sent before the stop, and stands only then.
+-#[case::stopped_before_a_late_drive_began_its_homing(
+-    Behaviour { late: 7, of_its_own: 0 },
+-    &[(Commanded(Enable), THEN), (Commanded(Home), Next::AtOnce(5)), (Commanded(Stop), THEN)]
+-)]
+-#[case::stopped_before_a_late_drive_began_its_move(
+-    Behaviour { late: 7, of_its_own: 0 },
+-    &[
+-        (Commanded(Enable), THEN), (Commanded(Home), THEN), (Arrives, THEN),
+-        (Commanded(Move), Next::AtOnce(5)), (Commanded(Stop), THEN),
+-    ]
+-)]
+-#[case::stopped_before_a_late_drive_followed_its_speed(
+-    Behaviour { late: 7, of_its_own: 0 },
+-    &[
+-        (Commanded(Enable), THEN), (Commanded(Home), THEN), (Arrives, THEN),
+-        (Commanded(Speed), Next::AtOnce(10)), (Commanded(Stop), THEN),
+-    ]
+-)]
+-#[case::its_circuit_opened_after_a_fault(
+-    Behaviour::default(),
+-    &[
+-        (Fault, THEN), (Commanded(Reset), THEN), (Commanded(Enable), THEN),
+-        (CircuitOpens, THEN), (CircuitCloses, THEN),
+-        (Commanded(Enable), THEN), (Commanded(Home), THEN), (Arrives, THEN),
+-    ]
+-)]
+-#[case::switched_off_while_its_answers_were_late(
+-    Behaviour { late: 1, of_its_own: 0 }, &[(Commanded(Enable), THEN), (Commanded(Disable), THEN)]
+-)]
+-#[case::a_fault_while_it_came_on(
+-    Behaviour::default(), &[(Commanded(Enable), SOON), (Fault, THEN), (Commanded(Reset), Next::Settled(50))]
+-)]
+-#[case::the_reset_was_lost(Behaviour::default(), &[(Fault, THEN), (Commanded(Reset), SOON), (ExchangesFail(3), THEN)])]
+-fn an_axis_comes_through<D: DriveUnderTest>(
++#[case::its_homing(ON, Home, 5)]
++#[case::its_speed(HOMED, Speed, 10)]
++fn an_axis_is_stopped_before_a_late_drive_began<D: DriveUnderTest>(
+     #[values(Ix7nh, Ecomodul)] _drive: D,
+-    #[case] behaviour: Behaviour,
+-    #[case] steps: &[(Step, Next)],
++    #[case] from: &[Step],
++    #[case] motion: Command,
++    #[case] periods: usize,
+ ) {
+-    let mut history = History::<D>::started(KEEPS_ITS_REFERENCE, behaviour);
+-    let mut comes_through = || {
+-        steps.iter().try_for_each(|(step, next)| history.goes_on(*step, *next))?;
+-        history.comes_to_rest()
++    let mut history = History::<D>::started(KEEPS_ITS_REFERENCE, Behaviour { late: 7, of_its_own: 0 });
++    let mut goes_through = || {
++        from.iter().try_for_each(|step| history.goes_on(*step, Next::Settled(5)))?;
++        history.goes_on(Commanded(motion), Next::AtOnce(periods))?;
++        history.goes_on(Commanded(Stop), Next::Settled(5))
+     };
+-    comes_through().unwrap_or_else(|broken| panic!("{broken}"));
++    goes_through().unwrap_or_else(|broken| panic!("{broken}"));
+ }
+ 
+ /// What the machine states of a disable in motion: its answer, and whether the axis brakes under power

@@ -34,8 +34,6 @@ mod io;
 mod light_lift;
 mod machine;
 mod on_change;
-#[cfg(test)]
-mod played_cycle;
 mod safety;
 mod session_metadata;
 mod sessions;

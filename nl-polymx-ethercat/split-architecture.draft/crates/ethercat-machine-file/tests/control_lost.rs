@@ -360,7 +360,7 @@ proptest! {
     fn whatever_happens_the_machine_is_controlled_as_its_rules_say(
         history in prop::collection::vec((prop::collection::vec(commands(), 0..3), happens()), 1..25)
     ) {
-        let rig = Rig::new(machine());
+        let rig = common::started(machine());
         let mut machine = Checked { rules: Rules::new(&rig), rig, sent: Vec::new() };
         let set_ups = 1 + history.iter().filter(|(_, happens)| matches!(happens, Happens::LostSupply { .. })).count();
         for (commands, happens) in history {
@@ -400,7 +400,7 @@ fn an_output_that_its_terminal_let_go_of_by_itself_does_not_come_on_again_when_f
         for periods in let_go_after - 5..let_go_after + 5 {
             let mut config = clamp();
             config.control_lost_after(OUTPUTS_LET_GO_AFTER - MS);
-            let mut rig = Rig::new(config);
+            let mut rig = common::started(config);
             rig.steps(2);
             rig.send("Lamp", ON);
             rig.steps(2);

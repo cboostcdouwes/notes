@@ -1,6 +1,6 @@
 [package]
 name = "ethercat-testkit"
-description = "What a device crate's tests need: a stepped cycle on a simulated ring and an allocation counter"
+description = "What the tests of every crate run on, and an allocation counter"
 version.workspace = true
 edition.workspace = true
 publish.workspace = true
@@ -12,6 +12,10 @@ ethercat-realtime = { workspace = true, features = ["simulated-ring"] }
 # The log as a test reads it ([`log_lines`]).
 tracing.workspace = true
 tracing-subscriber.workspace = true
+# Stands between a client of a service and it ([`stepped_cycle::SharedCycle`]).
+tower-service = "0.3"
+# Serves a machine beside the test ([`served_machine`]).
+tokio = { version = "1", default-features = false, features = ["rt", "sync"] }
 # The property every axis driver's tests run ([`axis_rules`]).
 proptest.workspace = true
 rstest = { version = "0.29.1", default-features = false }

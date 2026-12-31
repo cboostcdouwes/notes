@@ -56,10 +56,13 @@
 - [x] The second set of described tests is merged: [described-tests-second-set.patch](split-architecture.evidence/described-tests-second-set.patch)
 - [ ] User: whether the simplifications session's repair of the iX7NH (a `Stop` right behind a `Move` or `Home`) is merged. Until then `whatever_happens_the_axis_is_as_expected` fails in about 1 of 30 runs
 - [x] User: new tests use the four fixtures, and the existing tests are converted (2026-12-31)
-- [ ] Convert the existing tests to the four fixtures (scratch copy `more7-fixtures` in `~/.cache/split-draft-ideas/`)
+- [x] The existing tests are converted to the shared fixtures (2026-12-31)
+- [x] Merged (2026-12-31): [tests-on-shared-fixtures.patch](split-architecture.evidence/tests-on-shared-fixtures.patch), on the draft of 2026-12-31 after the second set
+- [ ] Low: `ethercat-testkit/tests/axis_at_rest_first.rs` looks redundant beside `moving_axis_without_control.rs`; only its case of a device that is back before the server first looks is nowhere else
 - [ ] iX7NH, before the machine: a `Stop` or `Disable` right behind a `Home` or `Move` reads as standing while the drive still begins. Repaired in the scratch copy `more7-driver` by the status bits. The second set's random histories fail on it in about 1 of 30 runs until the repair is merged. User: decide on the merge
 - [ ] Every drive, before the machine: a safety circuit that opens during an `Enable` and closes within 10 s lets the power stage come on without a new `Enable` (`ethercat-devices-axis/src/axis.rs`, `Stage::ComingOn`). Repaired in the same scratch copy. User: decide on the merge
 - [ ] Every drive, low: `Enable`, `Disable`, `Enable` within a few periods leaves the axis off with `power_lost`, and needs one more `Enable`, where the drive acts 4 or more periods late (recorded: 2). It takes the on of the first `Enable` for that of the second (`ethercat-devices-axis/src/axis.rs`, `next_stage`). The random histories hit it about once in 100,000
+- [ ] User: decide on [rare-cases-from-random-input.patch](split-architecture.evidence/rare-cases-from-random-input.patch): eleven fixed histories of the axis tests replaced by a second random test. After the repair of the late stop
 - [ ] Next machine test: `Stop` right behind a `Move`, and right behind a `Home`, on the iX7NH, recorded. Not in any recording: whether the drive takes a motion while Halt is on, and what bit 10 then shows
 - [x] User: the gaps in the driver tests are closed in the most general way, and `end-of-a-move-forgotten-once.patch` is merged (2026-12-31)
 - [x] User: the other "Do" rows of that report are accepted (2026-12-31)

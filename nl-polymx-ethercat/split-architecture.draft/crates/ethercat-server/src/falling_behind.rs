@@ -72,24 +72,10 @@ pub(crate) async fn log_falling_behind(clients: Clients) {
 mod tests {
     use super::*;
     use ethercat_frontend::ClientLimits;
-    use ethercat_port::{Capacities, State, TargetInfo, TargetKind, Value};
+    use ethercat_port::{Capacities, TargetInfo, TargetKind, Value};
     use ethercat_testkit::log_lines::ReadLog;
-    use std::sync::Arc;
+    use ethercat_testkit::played_cycle::{PlayedCycle, machine_of};
     use std::time::Instant;
-
-    fn machine_of(targets: Vec<TargetInfo>) -> Description {
-        Description {
-            machine: String::new(),
-            simulated: true,
-            boot_id: 0,
-            fingerprint: 0,
-            period: Duration::ZERO,
-            targets,
-            devices: Vec::new(),
-            functions: Vec::new(),
-            ring_mismatches: Vec::new(),
-        }
-    }
 
     #[test]
     fn what_a_count_grew_by_is_told_once() {
@@ -118,16 +104,10 @@ mod tests {
         const ROOM: usize = 2;
         const CHANGES: u64 = 5;
         let machine = machine_of(vec![TargetInfo::new(bus_target::OVERRUNS, TargetKind::Integer)]);
-        let first = Reading { value: Value::Integer(0), fresh_at: Some(0) };
-        let initial = State { period: 0, at: Instant::now(), readings: [first].into() };
         let capacities = Capacities { commands: 1, events: ROOM, ..Capacities::default() };
-        let (port, mut cycle, _mailbox) = ethercat_port::port(Arc::new(machine), initial, capacities);
+        let (port, mut cycle) = PlayedCycle::with(machine, vec![Value::Integer(0)], capacities);
         let clients = ethercat_frontend::start(port, Vec::new(), ClientLimits::default()).unwrap();
-        for _ in 0..CHANGES {
-            cycle.changed(0, first.value, 1);
-        }
-        cycle.state_mut().period = 1;
-        cycle.publish();
+        cycle.period_with(&[(0, Value::Integer(0)); CHANGES as usize]);
 
         let log = ReadLog::start();
         tokio::spawn(log_falling_behind(clients));

@@ -172,7 +172,7 @@ fn an_axis_is_described_with_the_limits_the_machine_states() {
 /// What the axis told since `from`, in the order of its targets where it is told in one period.
 fn told_since(rig: &Rig, from: usize) -> Vec<(String, Value)> {
     let targets = &rig.port.description.targets;
-    rig.changes[from..].iter().map(|(target, value)| (targets[usize::from(*target)].name.clone(), *value)).collect()
+    rig.changes[from..].iter().map(|(target, value, _)| (targets[usize::from(*target)].name.clone(), *value)).collect()
 }
 
 /// A change of what an axis is comes as one event each; where it is and how fast it goes is read.

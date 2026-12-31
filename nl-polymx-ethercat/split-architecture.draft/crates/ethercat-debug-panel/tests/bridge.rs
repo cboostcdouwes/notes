@@ -11,17 +11,16 @@ use ethercat_grpc::proto::machine_client::MachineClient;
 use ethercat_grpc::proto::{FollowRequest, TargetNames, Told, value};
 use ethercat_grpc::{ExtraServices, ServeError, ServiceOptions, serve};
 use ethercat_port::bus_target::EXCHANGE_FAILED;
-use ethercat_realtime::{Config, CycleThread, RealtimeConfig, Signal, SimBus};
-use ethercat_testkit::{ring, wait_until_in_control};
+use ethercat_realtime::{Config, Signal};
+use ethercat_testkit::ring;
+use ethercat_testkit::served_machine::{ServedMachine, end};
 use futures_util::StreamExt;
 use http_body_util::BodyExt;
 use serde_json::{Value, json};
 use std::io::{BufRead, BufReader, Read, Write};
-use std::net::{SocketAddr, TcpListener, TcpStream};
+use std::net::{TcpListener, TcpStream};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
-use tokio::sync::oneshot;
-use tokio::task::JoinHandle;
 use tokio::time::timeout;
 use tonic::Streaming;
 use tower::ServiceExt;
@@ -47,11 +46,8 @@ const IN_TIME: Duration = Duration::from_secs(5);
 /// A simulated machine behind its gRPC interface, and its panel.
 struct Bench {
     panel: Router,
-    /// Where the machine's gRPC interface is served.
-    server: SocketAddr,
-    stop: oneshot::Sender<()>,
-    serving: JoinHandle<Result<(), ServeError>>,
-    cycle: CycleThread,
+    /// The machine's gRPC interface.
+    server: ServedMachine<ServeError>,
 }
 
 impl Bench {
@@ -62,19 +58,12 @@ impl Bench {
         config.device(OUTPUTS, OUTPUT_TERMINAL, Terminals, NoConfig {}, vec![Signal::new(LAMP, Channel::new(0))]);
         config.virtual_signal(COUNT, 0).client_writable();
         let ring = ring![SimTerminal::new(COUPLER), SimTerminal::new(OUTPUT_TERMINAL)];
-        let (bus, sim) = SimBus::with_ring(ring, PERIOD);
-        let (port, cycle) = ethercat_realtime::start(config, bus, RealtimeConfig::default()).unwrap();
-        wait_until_in_control(&sim);
-        let clients = start(port, Vec::new(), ClientLimits::default()).unwrap();
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        let server = listener.local_addr().unwrap();
-        let machine = Machine::at(&server.to_string()).unwrap();
-        let (stop, stopped) = oneshot::channel();
-        let serving =
-            tokio::spawn(serve(clients, ServiceOptions::default(), ExtraServices::default(), listener, async {
-                drop(stopped.await)
-            }));
-        Bench { panel: panel(machine, options), server, stop, serving, cycle }
+        let server = ServedMachine::start(config, ring, |port, listener, told_to_end| {
+            let clients = start(port, Vec::new(), ClientLimits::default()).unwrap();
+            serve(clients, ServiceOptions::default(), ExtraServices::default(), listener, told_to_end)
+        });
+        let machine = Machine::at(&server.address.to_string()).unwrap();
+        Bench { panel: panel(machine, options), server }
     }
 
     async fn asked(&self, request: Request<Body>) -> (StatusCode, Vec<u8>) {
@@ -133,7 +122,7 @@ impl Bench {
 
     /// A client of the machine beside the panel.
     async fn another_client(&self) -> MachineClient<tonic::transport::Channel> {
-        MachineClient::connect(format!("http://{}", self.server)).await.unwrap()
+        MachineClient::connect(format!("http://{}", self.server.address)).await.unwrap()
     }
 
     /// What another client reads of a target.
@@ -182,10 +171,7 @@ impl Bench {
     }
 
     async fn end(self) {
-        let _ = self.stop.send(());
-        self.serving.await.unwrap().unwrap();
-        self.cycle.stop();
-        self.cycle.join();
+        self.server.end().await;
     }
 }
 
@@ -331,7 +317,7 @@ async fn a_stream_the_machines_server_ends_says_why_in_its_last_line() {
     let bench = Bench::new(PanelOptions::default());
     let mut readings = bench.page(20).await;
     readings.next().await;
-    let Bench { stop, serving, cycle, .. } = bench;
+    let ServedMachine { stop, serving, cycle, .. } = bench.server;
     stop.send(()).unwrap();
     let last = async {
         loop {
@@ -344,8 +330,7 @@ async fn a_stream_the_machines_server_ends_says_why_in_its_last_line() {
     assert_eq!(timeout(IN_TIME, last).await.expect("the stream ends"), "Unavailable");
     assert!(readings.body.frame().await.is_none());
     serving.await.unwrap().unwrap();
-    cycle.stop();
-    cycle.join();
+    end(cycle);
 }
 
 /// Has the lamp toggle for a page that is never taken for gone: a test may take as long as it
@@ -474,7 +459,7 @@ async fn a_browser_with_many_pages_open_gets_no_stream_for_another_until_one_clo
 async fn the_program_ends_when_it_is_asked_to_while_a_page_is_open() {
     let bench = Bench::new(PanelOptions::default());
     let mut program = Command::new(env!("CARGO_BIN_EXE_ethercat-debug-panel"))
-        .args(["--server", &bench.server.to_string(), "--listen", "127.0.0.1:0"])
+        .args(["--server", &bench.server.address.to_string(), "--listen", "127.0.0.1:0"])
         .stdout(Stdio::piped())
         .spawn()
         .unwrap();
@@ -533,7 +518,7 @@ async fn the_page_is_told_the_rate_it_starts_at_and_where_the_machine_is() {
     let (_, about) = bench.asked(Request::get("/panel.json").body(Body::empty()).unwrap()).await;
     let about: Value = serde_json::from_slice(&about).unwrap();
     assert_eq!(about["at_most_every_ms"], starts_at.as_millis() as u64);
-    assert_eq!(about["server"], bench.server.to_string());
+    assert_eq!(about["server"], bench.server.address.to_string());
     assert_eq!(about["schematic"], false);
     bench.end().await;
 }

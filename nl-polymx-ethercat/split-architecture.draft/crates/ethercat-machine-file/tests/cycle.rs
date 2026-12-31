@@ -2,7 +2,7 @@ mod common;
 
 use common::{
     CLAMP_VALVES, EL2008, EL4002, KEEP_CLOSED, Rig, assert_each_is_named, clamp, clamp_ring, clamp_without_its_coupler,
-    devices,
+    devices, set_input,
 };
 use ethercat_devices_beckhoff::SimTerminal;
 use ethercat_port::{NotReached, Outcome, Reason, Value};
@@ -17,7 +17,7 @@ const ON: Value = Value::Boolean(true);
 #[test]
 fn a_description_without_a_ring_has_the_started_machines_targets_and_blocks_and_nothing_of_the_ring() {
     let without_a_ring = ethercat_realtime::described(clamp()).unwrap();
-    let started = Rig::new(clamp()).port.description.clone();
+    let started = common::started(clamp()).port.description.clone();
     assert_eq!(without_a_ring.targets, started.targets);
     assert_eq!(without_a_ring.functions, started.functions);
     assert_eq!((without_a_ring.fingerprint, without_a_ring.period), (started.fingerprint, started.period));
@@ -29,7 +29,7 @@ fn a_description_without_a_ring_has_the_started_machines_targets_and_blocks_and_
 fn a_machine_file_that_allows_undeclared_devices_may_leave_ring_positions_out() {
     let text =
         clamp_without_its_coupler().replace("period_us = 1000", "period_us = 1000\nallow_undeclared_devices = true");
-    let mut rig = Rig::new(devices(&text));
+    let mut rig = common::started(devices(&text));
     assert!(rig.port.description.ring_mismatches.is_empty());
 
     rig.step();
@@ -49,7 +49,7 @@ fn a_command_is_rejected_when_an_earlier_one_of_its_group_was_and_whatever_came_
     for name in NAMES {
         config.virtual_signal(name, 0).client_writable();
     }
-    let mut rig = Rig::new(config);
+    let mut rig = common::started(config);
     rig.step();
     let sizes = (1..=3).flat_map(|first| (1..=3).map(move |second| (first, second)));
     let cases = sizes.flat_map(|sizes| (0..1 << (sizes.0 + sizes.1)).map(move |accepted: usize| (sizes, accepted)));
@@ -153,7 +153,7 @@ fn a_machine_is_controlled_only_on_its_own_ring_and_every_difference_is_told(
     if undeclared_allowed {
         config.allow_undeclared_devices();
     }
-    let mut rig = Rig::start(config, ring_of(models), &RealtimeConfig::default()).unwrap();
+    let mut rig = Rig::start(config, ring_of(models)).unwrap();
     assert_each_is_named(&rig.port.description.ring_mismatches, differences);
     let found: Vec<Identity> = ring_of(models).iter().map(|device| device.identity()).collect();
     assert_eq!(rig.port.description.devices, found);
@@ -188,7 +188,7 @@ fn a_bus_finds_no_device_at_a_position_that_was_not_declared_at_its_discovery() 
 #[test]
 fn a_period_reads_every_queued_command_and_the_queue_holds_no_more_than_one_period_reads() {
     let config = RealtimeConfig { max_commands_per_period: 4, ..RealtimeConfig::default() };
-    let mut rig = Rig::start(clamp(), clamp_ring(), &config).unwrap();
+    let mut rig = Rig::start_with(clamp(), clamp_ring(), &config).unwrap();
     rig.step();
     let target = rig.port.description.target("Lamp").unwrap();
     let submit = |rig: &mut Rig, ids: std::ops::Range<u64>| -> Vec<u64> {
@@ -220,7 +220,7 @@ fn the_event_queue_holds_every_change_of_the_periods_the_front_end_may_leave_unp
             level = !level;
             io.set(flag, level);
         });
-        let mut rig = Rig::start(config, clamp_ring(), &realtime).unwrap();
+        let mut rig = Rig::start_with(config, clamp_ring(), &realtime).unwrap();
         rig.step();
         for _ in 0..unread {
             rig.cycle.step(WakeUp::ON_TIME);
@@ -254,7 +254,7 @@ impl SimDevice for Oversized {
 fn a_device_that_cant_work_with_the_image_the_ring_grants_stops_the_start_naming_it() {
     let mut ring = clamp_ring();
     ring[1] = Box::new(Oversized(SimTerminal::new("EL1008")));
-    let Err(StartError::Bus(message)) = Rig::start(clamp(), ring, &RealtimeConfig::default()) else {
+    let Err(StartError::Bus(message)) = Rig::start(clamp(), ring) else {
         panic!("expected the start to fail on the bus")
     };
     assert!(message.contains("position 1"), "{message}");
@@ -313,11 +313,11 @@ proptest! {
     fn the_valves_are_never_both_on_and_a_client_holds_the_clamp_closed_until_it_releases_it(
         history in prop::collection::vec((prop::bool::weighted(0.8), prop::collection::vec(clamps(), 0..4)), 1..30)
     ) {
-        let mut rig = Rig::new(clamp());
+        let mut rig = common::started(clamp());
         rig.step();
         let mut clamp = Clamp::default();
         for (is_closed, commands) in history {
-            rig.set_input(1, 0, is_closed);
+            set_input(&rig, 1, 0, is_closed);
             let sent: Vec<_> = commands
                 .into_iter()
                 .map(|command| match command {

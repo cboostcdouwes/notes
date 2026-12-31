@@ -1,23 +1,63 @@
-//! What a device crate's tests need: a cycle on a simulated ring that the test steps, and a
-//! counter for allocations on the stepping thread.
+//! What the tests of every crate run on, and a counter for allocations on the stepping thread.
+//!
+//! A new test takes the first of these that can show its situation:
+//! 1. [`Rig`]: the real cycle on simulated devices, which the test steps and whose port it reads.
+//!    [`SharedCycle`](stepped_cycle::SharedCycle) for what clients call: periods pass during a call.
+//!    For a function block with an axis, the axis is on a simulated drive.
+//! 2. [`StatedAxis`](stated_axis::StatedAxis): what the cycle does with any axis, where no
+//!    simulated drive has the features or the readings.
+//! 3. [`PlayedCycle`](played_cycle::PlayedCycle): what the real cycle never sends, or not on
+//!    demand, such as lost events and outcomes in another order.
+//!
+//! Only where sockets, real time or a program are what is tested:
+//! [`ServedMachine`](served_machine::ServedMachine) and
+//! [`ServerProgram`](server_program::ServerProgram).
 
 #![deny(unsafe_code)]
 
 pub mod log_lines;
+pub mod played_cycle;
+pub mod served_machine;
+pub mod server_program;
+pub mod stated_axis;
+pub mod stepped_cycle;
 
+use crate::stepped_cycle::SteppedCycle;
 use ethercat_port::{
-    Command, CommandId, Event, FunctionId, Outcome, Port, Reading, State, TargetId, Value, axis_part, bus_target,
+    Command, CommandId, Event, FunctionId, Outcome, Port, Reading, Reason, State, TargetId, TargetInfo, Value,
+    axis_part, bus_target,
 };
 pub use ethercat_realtime::SimDevice;
-use ethercat_realtime::{
-    AxisReading, Config, Cycle, MailboxServer, RealtimeConfig, SimBus, SimHandle, StartError, Started, WakeUp, build,
-};
+use ethercat_realtime::{AxisReading, Config, RealtimeConfig, SimHandle, StartError, WakeUp};
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::task::Poll;
 use std::time::{Duration, Instant};
+
+/// The turns the test's other tasks and connections get before another period passes: more than a
+/// call to a server in the test's runtime and its answer take. So few periods pass during a call,
+/// and a client's heartbeats arrive in time also on a busy computer.
+const TURNS_IN_A_PERIOD: usize = 20;
+
+/// What comes of `awaited`, with a `period` each time it does not come by itself.
+async fn passing<T>(mut period: impl FnMut(), awaited: impl Future<Output = T>) -> T {
+    let mut awaited = std::pin::pin!(awaited);
+    let since = Instant::now();
+    loop {
+        for _ in 0..TURNS_IN_A_PERIOD {
+            let looked = std::future::poll_fn(|context| Poll::Ready(awaited.as_mut().poll(context)));
+            if let Poll::Ready(result) = looked.await {
+                return result;
+            }
+            tokio::task::yield_now().await;
+        }
+        assert!(since.elapsed() < Duration::from_secs(20), "what the test waits for does not come");
+        period();
+    }
+}
 
 /// A clock that stands still until a test tells it that time passed, to time a cycle by: what
 /// the cycle does then depends on nothing the computer does meanwhile.
@@ -43,19 +83,27 @@ impl SteppedClock {
 
 /// A cycle on a simulated ring, stepped by the test, with its port read after every step.
 pub struct Rig {
-    pub cycle: Cycle<SimBus>,
-    /// The cycle's clock. Every step begins a period after the one before, and later after a
-    /// [`stall`](Rig::stall).
-    pub clock: SteppedClock,
-    /// Carries out what was asked of the mailbox before every step, on the stepping thread.
-    pub mailbox: MailboxServer<SimBus>,
+    stepped: SteppedCycle,
     pub port: Port,
-    pub sim: SimHandle,
     pub state: Option<State>,
     pub outcomes: HashMap<CommandId, (Outcome, u64)>,
-    /// Every change event so far, in order.
-    pub changes: Vec<(TargetId, Value)>,
+    /// Every change event so far, in order: target, value, period.
+    pub changes: Vec<(TargetId, Value, u64)>,
     next_id: CommandId,
+}
+
+impl std::ops::Deref for Rig {
+    type Target = SteppedCycle;
+
+    fn deref(&self) -> &SteppedCycle {
+        &self.stepped
+    }
+}
+
+impl std::ops::DerefMut for Rig {
+    fn deref_mut(&mut self) -> &mut SteppedCycle {
+        &mut self.stepped
+    }
 }
 
 impl Rig {
@@ -73,35 +121,19 @@ impl Rig {
         ring: Vec<Box<dyn SimDevice>>,
         realtime: &RealtimeConfig,
     ) -> Result<Rig, StartError> {
-        let (bus, sim) = SimBus::with_ring(ring, config.period());
-        let Started { mut cycle, port, mailbox } = build(config, bus, realtime)?;
-        let clock = SteppedClock::new();
-        let timed_by = clock.clone();
-        cycle.time_by(move || timed_by.now());
-        Ok(Rig {
-            cycle,
-            clock,
-            mailbox,
-            port,
-            sim,
-            state: None,
-            outcomes: HashMap::new(),
-            changes: Vec::new(),
-            next_id: 0,
-        })
+        let (port, stepped) = SteppedCycle::start(config, ring, realtime)?;
+        Ok(Rig { stepped, port, state: None, outcomes: HashMap::new(), changes: Vec::new(), next_id: 0 })
     }
 
     pub fn step(&mut self) {
-        self.mailbox.serve_pending();
-        self.clock.pass(self.port.description.period);
-        self.cycle.step(WakeUp::ON_TIME);
+        self.stepped.step();
         self.read();
     }
 
-    /// The server is late for its next period by this time, in which the devices hear nothing.
-    pub fn stall(&self, time: Duration) {
-        self.clock.pass(time);
-        self.sim.pass_without_a_frame(time);
+    /// One period in which the mailbox thread is still at something it was given before.
+    pub fn step_with_the_mailbox_busy(&mut self) {
+        self.stepped.step_with_the_mailbox_busy();
+        self.read();
     }
 
     pub fn steps(&mut self, count: usize) {
@@ -129,7 +161,7 @@ impl Rig {
                 Event::Outcome { id, outcome, period, .. } => {
                     assert!(self.outcomes.insert(id, (outcome, period)).is_none(), "two outcomes for command {id}")
                 }
-                Event::Changed { target, value, .. } => self.changes.push((target, value)),
+                Event::Changed { target, value, period, .. } => self.changes.push((target, value, period)),
                 _ => {}
             }
         }
@@ -140,6 +172,18 @@ impl Rig {
         self.next_id += 1;
         self.port.commands.submit(Command { id: self.next_id, target, value }).expect("queue has room");
         self.next_id
+    }
+
+    /// Submits the commands as one group; their ids in the order sent.
+    pub fn send_group(&mut self, commands: &[(&str, Value)]) -> Vec<CommandId> {
+        let mut command = |(name, value): &(&str, Value)| {
+            let target = self.port.description.target(name).unwrap_or_else(|| panic!("no target {name}"));
+            self.next_id += 1;
+            Command { id: self.next_id, target, value: *value }
+        };
+        let group: Vec<Command> = commands.iter().map(&mut command).collect();
+        self.port.commands.submit_all(&group).expect("queue has room");
+        group.iter().map(|command| command.id).collect()
     }
 
     /// Sends a command and steps until its outcome is there: one period for a refusal, one
@@ -162,6 +206,11 @@ impl Rig {
     pub fn reading(&self, name: &str) -> Reading {
         let target = self.port.description.target(name).unwrap();
         self.state.as_ref().expect("stepped at least once").readings[usize::from(target)]
+    }
+
+    pub fn described(&self, name: &str) -> &TargetInfo {
+        let description = &self.port.description;
+        &description.targets[usize::from(description.target(name).unwrap())]
     }
 
     /// Whether the server controlled the machine in the last period.
@@ -209,10 +258,24 @@ impl Rig {
         index.unwrap_or_else(|| panic!("no function {name}")) as FunctionId
     }
 
+    /// Whether the command was refused by the `on_command` function of this name.
+    pub fn refused_by(&self, id: CommandId, function: &str) -> bool {
+        matches!(
+            self.outcome(id),
+            Some(Outcome::Rejected(Reason::Refused { function: by, .. })) if by == self.function(function)
+        )
+    }
+
     /// Every value the change events reported for a target so far, in order.
     pub fn changes(&self, name: &str) -> Vec<Value> {
         let target = self.port.description.target(name).unwrap();
-        self.changes.iter().filter(|(changed, _)| *changed == target).map(|(_, value)| *value).collect()
+        self.changes.iter().filter(|(changed, ..)| *changed == target).map(|(_, value, _)| *value).collect()
+    }
+
+    /// The period of every change event for a target so far.
+    pub fn change_periods(&self, name: &str) -> Vec<u64> {
+        let target = self.port.description.target(name).unwrap();
+        self.changes.iter().filter(|(changed, ..)| *changed == target).map(|(.., period)| *period).collect()
     }
 
     /// How often a digital signal was reported true and false so far.
@@ -225,9 +288,9 @@ impl Rig {
     /// Runs one period and returns how many allocations its step made. The test binary must
     /// install [`CountingAllocator`] as its global allocator.
     pub fn step_counting_allocations(&mut self) -> u64 {
-        self.mailbox.serve_pending();
-        self.clock.pass(self.port.description.period);
-        let allocations = count_allocations(|| self.cycle.step(WakeUp::ON_TIME));
+        self.serve_the_mailbox();
+        self.clock.pass(self.period);
+        let allocations = count_allocations(|| self.stepped.cycle.step(WakeUp::ON_TIME));
         self.read();
         allocations
     }

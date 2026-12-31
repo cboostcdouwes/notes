@@ -280,6 +280,7 @@ fn port_direction(of: i32) -> Result<port::Direction, NotACommand> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ethercat_testkit::played_cycle::machine_with_blocks;
 
     fn through_the_interface(command: port::AxisCommand) -> Result<port::Value, NotACommand> {
         command_value(Some(value(port::Value::AxisCommand(command))))
@@ -335,7 +336,7 @@ mod tests {
         let not_reached = port::NotReached::ONE_OF_EACH.into_iter().map(port::Reason::DevicesNotReached);
         for reason in port::Reason::ONE_OF_EACH.into_iter().chain(axis).chain(not_reached) {
             use proto::rejection::Why;
-            let sent = match rejection(reason, None, &machine_with_blocks(&[])).why.expect("a reason") {
+            let sent = match rejection(reason, None, &machine_with_blocks(Vec::new(), &[])).why.expect("a reason") {
                 Why::Reason(sent) => proto::Reason::try_from(sent).unwrap().as_str_name(),
                 Why::Axis(sent) => proto::AxisRefusal::try_from(sent).unwrap().as_str_name(),
                 Why::NotReached(sent) => proto::NotReached::try_from(sent).unwrap().as_str_name(),
@@ -348,21 +349,6 @@ mod tests {
                 other => format!("REASON_{}", spelled(&other)),
             };
             assert_eq!(sent, named);
-        }
-    }
-
-    /// A machine that runs function blocks of these names, in this order, and has nothing else.
-    fn machine_with_blocks(blocks: &[&str]) -> port::Description {
-        port::Description {
-            machine: String::new(),
-            simulated: true,
-            boot_id: 0,
-            fingerprint: 0,
-            period: std::time::Duration::from_millis(1),
-            targets: Vec::new(),
-            devices: Vec::new(),
-            functions: blocks.iter().map(|block| port::FunctionInfo { name: (*block).to_owned() }).collect(),
-            ring_mismatches: Vec::new(),
         }
     }
 
@@ -381,7 +367,7 @@ mod tests {
     #[test]
     fn a_refusal_names_its_function_block_as_the_machine_does_and_else_by_its_place() {
         let blocks = ["Interlock", "Guard"];
-        let machine = machine_with_blocks(&blocks);
+        let machine = machine_with_blocks(Vec::new(), &blocks);
         assert_eq!(description(&machine, "", false, |_| None).function_blocks, blocks);
         for (function, told) in [(0, "Interlock"), (1, "Guard"), (7, "7")] {
             assert_eq!(block_told(port::Reason::Refused { function, why: "not now" }, &machine), told);

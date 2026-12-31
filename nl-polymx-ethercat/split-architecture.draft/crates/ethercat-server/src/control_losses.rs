@@ -123,10 +123,10 @@ pub(crate) async fn log_control_losses(clients: Clients) {
 mod tests {
     use super::*;
     use ethercat_frontend::ClientLimits;
-    use ethercat_port::{Capacities, CycleEnd, Description, Reading, State, TargetInfo, TargetKind, device_condition};
+    use ethercat_port::{TargetInfo, TargetKind, device_condition};
     use ethercat_testkit::log_lines::ReadLog;
+    use ethercat_testkit::played_cycle::PlayedCycle;
     use rstest::rstest;
-    use std::sync::Arc;
     use tracing::Level;
 
     const HELD: Value = Value::Integer(0);
@@ -137,30 +137,21 @@ mod tests {
         Value::Integer(code.into())
     }
 
-    /// The front end over a machine of which one device answers and two do not, and the end its
-    /// cycle would have.
-    fn machine() -> (Clients, CycleEnd) {
-        let device = |name: &str, position| TargetInfo {
-            device: Some(position),
-            ..TargetInfo::new(format!("{name}.{}", device_condition::NOT_ANSWERING), TargetKind::Boolean)
+    /// The front end over a machine of which one device answers and two do not, and its cycle.
+    fn machine() -> (Clients, PlayedCycle) {
+        let device = |name: &str, position, not_answering| {
+            let name = format!("{name}.{}", device_condition::NOT_ANSWERING);
+            let condition = TargetInfo { device: Some(position), ..TargetInfo::new(name, TargetKind::Boolean) };
+            (condition, Value::Boolean(not_answering))
         };
         let codes = [MISSING, ASKED].map(|(code, cause)| (code, cause.to_owned())).into();
         let control = TargetInfo { codes, ..TargetInfo::new(bus_target::CONTROL_LOSS, TargetKind::Integer) };
-        let description = Description {
-            machine: String::new(),
-            simulated: true,
-            boot_id: 0,
-            fingerprint: 0,
-            period: Duration::from_millis(1),
-            targets: vec![device("EL2008@3", 3), device("EL1008@4", 4), device("EL2008@5", 5), control],
-            devices: Vec::new(),
-            functions: Vec::new(),
-            ring_mismatches: Vec::new(),
-        };
-        let first = [Value::Boolean(false), Value::Boolean(true), Value::Boolean(true), lost_for(MISSING)];
-        let readings = first.map(|value| Reading { value, fresh_at: Some(0) });
-        let initial = State { period: 0, at: Instant::now(), readings: readings.into() };
-        let (port, cycle, _mailbox) = ethercat_port::port(Arc::new(description), initial, Capacities::default());
+        let (port, cycle) = PlayedCycle::new(vec![
+            device("EL2008@3", 3, false),
+            device("EL1008@4", 4, true),
+            device("EL2008@5", 5, true),
+            (control, lost_for(MISSING)),
+        ]);
         (ethercat_frontend::start(port, Vec::new(), ClientLimits::default()).unwrap(), cycle)
     }
 
@@ -236,18 +227,11 @@ mod tests {
         tokio::spawn(log_control_losses(clients.clone()));
         // It asks for its target before the first period.
         tokio::task::yield_now().await;
-        let until = Instant::now() + Duration::from_secs(20);
-        for (period, value) in (1..).zip([HELD, lost_for(MISSING), HELD]) {
-            cycle.changed(control, value, period);
-            let state = cycle.state_mut();
-            state.period = period;
-            state.readings[usize::from(control)].value = value;
-            cycle.publish();
-            while clients.readings(&[]).0 < period {
-                assert!(Instant::now() < until, "the front end reads the period");
-                std::thread::sleep(Duration::from_millis(1));
-            }
+        for value in [HELD, lost_for(MISSING), HELD] {
+            cycle.period_with(&[(control, value)]);
+            cycle.waits_for_the_reader(|| clients.readings(&[]).0);
         }
+        let until = Instant::now() + Duration::from_secs(20);
         while log.lines().len() < 3 {
             assert!(Instant::now() < until, "{:?}", log.lines());
             tokio::time::sleep(Duration::from_millis(5)).await;
