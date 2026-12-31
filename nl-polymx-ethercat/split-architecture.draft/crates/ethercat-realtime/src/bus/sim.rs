@@ -12,7 +12,7 @@ use super::{
     expected_working_counter,
 };
 use std::any::Any;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
@@ -123,6 +123,9 @@ struct World {
     /// Per ring position: the device takes no part in the exchanges for now, as one that is
     /// off the ring.
     silent: Vec<bool>,
+    /// Per ring position: the outputs of the last periods the device has not acted on yet, the
+    /// oldest first, and `None` for a period without a frame.
+    late: Vec<VecDeque<Option<Vec<u8>>>>,
     /// Per ring position.
     supply: Vec<Supply>,
     /// How often the ring's set-up began.
@@ -149,6 +152,7 @@ impl SimBus {
         let world = World {
             declared: vec![true; devices.len()],
             silent: vec![false; devices.len()],
+            late: vec![VecDeque::new(); devices.len()],
             supply: vec![Supply::On; devices.len()],
             set_ups: 0,
             set_ups_fail_at: None,
@@ -177,8 +181,29 @@ impl SimBus {
 impl World {
     /// A period passes in which no frame reaches any device.
     fn without_a_frame(&mut self) {
-        for (device, _) in self.devices.iter_mut().zip(&self.declared).filter(|(_, declared)| **declared) {
-            device.without_a_frame(self.period);
+        for position in 0..self.devices.len() {
+            if self.declared[position] {
+                self.pass_a_period(position, false);
+            }
+        }
+    }
+
+    /// A period of the device at a position, in which a frame reaches it or none does.
+    fn pass_a_period(&mut self, position: usize, reached: bool) {
+        let sent = reached.then_some(&self.outputs[position][..]);
+        let late = &mut self.late[position];
+        let before;
+        let acts_on = if late.is_empty() {
+            sent
+        } else {
+            late.push_back(sent.map(<[u8]>::to_vec));
+            before = late.pop_front().flatten();
+            before.as_deref()
+        };
+        let device = &mut self.devices[position];
+        match acts_on {
+            Some(outputs) => device.exchange(outputs, &mut self.inputs[position], self.period),
+            None => device.without_a_frame(self.period),
         }
     }
 
@@ -323,15 +348,15 @@ impl Bus for SimBus {
         // The frame passes every device that is on the ring, also when another is not: those
         // take their outputs and give their inputs, and the counter tells that one did not.
         let mut working_counter = 0;
-        for (position, device) in world.devices.iter_mut().enumerate() {
+        for position in 0..world.devices.len() {
             if !world.declared[position] {
                 continue;
             }
             if world.silent[position] || world.supply[position] != Supply::On {
-                device.without_a_frame(world.period);
+                world.pass_a_period(position, false);
                 continue;
             }
-            device.exchange(&world.outputs[position], &mut world.inputs[position], world.period);
+            world.pass_a_period(position, true);
             world.exchanged[position].copy_from_slice(&world.outputs[position]);
             let image_sizes = (world.inputs[position].len(), world.outputs[position].len());
             working_counter += expected_working_counter([image_sizes]);
@@ -450,6 +475,13 @@ impl SimHandle {
         for _ in 0..time.as_nanos().div_ceil(world.period.as_nanos().max(1)) {
             world.without_a_frame();
         }
+    }
+
+    /// The device at a position acts on what it is sent so many periods later from now on.
+    pub fn set_late(&self, position: u16, periods: usize) {
+        let world = &mut *lock(&self.world);
+        let position = usize::from(position);
+        world.late[position] = vec![None; periods].into();
     }
 
     /// Takes the device at `position` off the ring until set back: the frame still comes back,

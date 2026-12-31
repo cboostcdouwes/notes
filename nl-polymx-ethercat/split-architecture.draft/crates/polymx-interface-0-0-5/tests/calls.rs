@@ -14,23 +14,20 @@ use ethercat_port::{Quantity, Value, axis_part, bus_target};
 use ethercat_realtime::{CycleThread, RealtimeConfig, SimBus, SimDevice, SimHandle};
 use ethercat_testkit::log_lines::ReadLog;
 use ethercat_testkit::wait_until_in_control;
-use polymx_machine::interface_of_0_0_5::api_version;
-use polymx_machine::interface_of_0_0_5::proto::bus::bus_client::BusClient;
-use polymx_machine::interface_of_0_0_5::proto::diagnostics::diagnostics_client::DiagnosticsClient;
-use polymx_machine::interface_of_0_0_5::proto::distance_sensor::distance_sensor_client::DistanceSensorClient;
-use polymx_machine::interface_of_0_0_5::proto::faults::faults_client::FaultsClient;
-use polymx_machine::interface_of_0_0_5::proto::io::io_client::IoClient;
-use polymx_machine::interface_of_0_0_5::proto::light_lift::light_lift_client::LightLiftClient;
-use polymx_machine::interface_of_0_0_5::proto::safety::safety_client::SafetyClient;
-use polymx_machine::interface_of_0_0_5::proto::signal::signal_client::SignalClient;
-use polymx_machine::interface_of_0_0_5::proto::signal::value::Value as Given;
-use polymx_machine::interface_of_0_0_5::proto::sled::sled_client::SledClient;
-use polymx_machine::interface_of_0_0_5::proto::{
-    bus, diagnostics, distance_sensor, faults, io, light_lift, safety, signal, sled,
-};
-use polymx_machine::{
-    LIGHTS, MACHINE_FILE_OF_THE_FIRST_STEP, SLED, at_stop, distance, families, function_block_types, services_of_0_0_5,
-};
+use polymx_interface_0_0_5::api_version;
+use polymx_interface_0_0_5::proto::bus::bus_client::BusClient;
+use polymx_interface_0_0_5::proto::diagnostics::diagnostics_client::DiagnosticsClient;
+use polymx_interface_0_0_5::proto::distance_sensor::distance_sensor_client::DistanceSensorClient;
+use polymx_interface_0_0_5::proto::faults::faults_client::FaultsClient;
+use polymx_interface_0_0_5::proto::io::io_client::IoClient;
+use polymx_interface_0_0_5::proto::light_lift::light_lift_client::LightLiftClient;
+use polymx_interface_0_0_5::proto::safety::safety_client::SafetyClient;
+use polymx_interface_0_0_5::proto::signal::signal_client::SignalClient;
+use polymx_interface_0_0_5::proto::signal::value::Value as Given;
+use polymx_interface_0_0_5::proto::sled::sled_client::SledClient;
+use polymx_interface_0_0_5::proto::{bus, diagnostics, distance_sensor, faults, io, light_lift, safety, signal, sled};
+use polymx_interface_0_0_5::{LIGHTS, SLED, at_stop, distance};
+use polymx_machine::{MACHINE_FILE_OF_THE_FIRST_STEP, families, function_block_types, services_of_0_0_5};
 use std::collections::BTreeSet;
 use std::future::Future;
 use std::net::TcpListener;

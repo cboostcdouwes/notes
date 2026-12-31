@@ -10,20 +10,22 @@
 
 #![forbid(unsafe_code)]
 
-pub mod interface_of_0_0_5;
 mod light_lift;
 
-pub use interface_of_0_0_5::services_of_0_0_5;
 use light_lift::LIGHT_LIFT_SECOND_HIGHER_BY;
-pub use light_lift::{LIGHT_LIFT, light_lift};
+pub use light_lift::light_lift;
+use polymx_interface_0_0_5::QUIET_MS;
+pub use polymx_interface_0_0_5::{LIGHT_LIFT, LIGHTS, SLED, SLED_PROFILE, at_stop, distance, distance_quality};
 
 use ethercat_devices_axis::ecomodul::{self, EcomodulFactory};
 use ethercat_devices_axis::ix7nh::{self, Ix7nhFactory};
 use ethercat_devices_beckhoff::{Ek1960Factory, El6224Factory, Terminals};
 use ethercat_devices_iolink::Ilr1040;
-use ethercat_machine_file::{Families, FunctionBlockTypes};
+use ethercat_frontend::Clients;
+use ethercat_machine_file::{Families, FunctionBlockTypes, Machine};
 use ethercat_port::AxisFeature;
 use ethercat_realtime::{DisableWhileMoving, Homing};
+use ethercat_server::ExtraServices;
 use toml::{Table, Value};
 
 /// Every device model the machine's file may name.
@@ -41,6 +43,11 @@ pub fn function_block_types() -> FunctionBlockTypes {
     FunctionBlockTypes::every_machines()
 }
 
+/// 0.0.5's gRPC services on the machine behind `clients`, whose machine file is `file`.
+pub fn services_of_0_0_5(clients: &Clients, file: &Machine) -> ExtraServices {
+    polymx_interface_0_0_5::services_of_0_0_5(clients, file, light_lift::second_light_higher_by(file))
+}
+
 /// 0.0.5's bus period, which it keeps in code.
 pub const PERIOD_US: u64 = 10_000;
 
@@ -51,26 +58,6 @@ pub const CONFIG_OF_0_0_5: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/config-0
 /// The machine file of the switch's first step, in which 0.0.5's clients command the new back end:
 /// kept by hand, without the function blocks 0.0.5 has nothing like.
 pub const MACHINE_FILE_OF_THE_FIRST_STEP: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/first-step/machine.toml");
-
-/// How long a client's heartbeat may stay away, in milliseconds: 0.0.5's default lease, which
-/// it keeps in code (`server/lib/src/sessions.rs`, `DEFAULT_LEASE`).
-const QUIET_MS: u32 = 200;
-
-/// The names this translation gives to what 0.0.5 reaches through a service of its own.
-pub const SLED: &str = "Sled";
-pub const LIGHTS: [&str; 2] = ["Light1", "Light2"];
-/// The distance sensor on `port`.
-pub fn distance(port: usize) -> String {
-    format!("Distance{port}")
-}
-/// That sensor's own grade of its distance.
-pub fn distance_quality(port: usize) -> String {
-    format!("{}.quality", distance(port))
-}
-/// A safety block's reading as of the last stop.
-pub fn at_stop(block: &str) -> String {
-    format!("{block}.at_stop")
-}
 
 /// The groups a display shows in what 0.0.5's file gives no group: the sled's drive with
 /// everything of it, the distance sensors, and what the safety controller has beside the
@@ -287,10 +274,6 @@ fn light_mechanics(lift: &Table) -> Result<Vec<(&'static str, Value)>, String> {
         ("homing", homing_keys(run)?),
     ])
 }
-
-/// The function block that makes the sled's moves with speed changes: what 0.0.5's
-/// `Sled.MoveProfile` is served with. Its signals are named after it.
-pub const SLED_PROFILE: &str = "SledProfile";
 
 /// The function block for clients that go quiet: 0.0.5's supervision of outputs and axes. Its
 /// signals are named after it.

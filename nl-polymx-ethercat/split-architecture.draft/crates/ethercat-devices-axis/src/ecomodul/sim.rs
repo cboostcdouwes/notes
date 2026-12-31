@@ -248,6 +248,8 @@ pub struct SimEcomodul {
     /// current mode.
     pub acceleration_per_current: f64,
     answering: bool,
+    /// Bits the next statusword lacks.
+    hidden_status_bits: u16,
 }
 
 impl Default for SimEcomodul {
@@ -361,6 +363,7 @@ impl SimEcomodul {
             homing_periods: 20,
             acceleration_per_current: 100.0,
             answering: true,
+            hidden_status_bits: 0,
         }
     }
 
@@ -408,6 +411,11 @@ impl SimEcomodul {
     /// Axis `axis`'s next homing run ends in the homing error.
     pub fn fail_next_homing(&mut self, axis: usize) {
         self.axes[axis - 1].fail_homing = true;
+    }
+
+    /// The next statusword lacks these bits.
+    pub fn hide_status_bits(&mut self, bits: u16) {
+        self.hidden_status_bits = bits;
     }
 
     /// Whether the module acts on what the ring sends it. While it does not, it goes on with
@@ -849,13 +857,14 @@ impl SimDevice for SimEcomodul {
         for number in 0..AXES {
             self.advance(number, period);
         }
+        let hidden = std::mem::take(&mut self.hidden_status_bits);
         let mut at = 0;
         for &(index, bytes) in &self.layout.1 {
             let raw: u32 = match axis_object(index) {
                 Some((number, base)) => {
                     let axis = &self.axes[number];
                     match base {
-                        0x6041 => u32::from(axis.statusword()),
+                        0x6041 => u32::from(axis.statusword() & !hidden),
                         0x6061 => axis.mode as u8 as u32,
                         0x6064 => axis.position.round() as i32 as u32,
                         0x606C => (axis.velocity * 64.0).round() as i32 as u32,

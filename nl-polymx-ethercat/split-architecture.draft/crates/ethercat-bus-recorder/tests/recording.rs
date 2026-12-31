@@ -2,9 +2,13 @@
 
 use ethercat_bus_recorder::{RecordedBus, Recording};
 use ethercat_realtime::{Bus, BusError, BusMailbox, ExchangeError, Identity, MailboxError};
+use flate2::read::GzDecoder;
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
-use std::path::PathBuf;
+use std::fs::File;
+use std::io::{self, Read};
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
 const POSITION: u16 = 1;
 
@@ -80,11 +84,25 @@ impl BusMailbox for EchoMailbox {
     }
 }
 
-/// The lines of what `asks` asks of the ring once its process data is mapped.
-fn recorded(test: &str, asks: impl FnOnce(&mut RecordedBus<Echo>)) -> Vec<String> {
+/// An empty directory.
+fn directory_for(test: &str) -> PathBuf {
     let directory = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(test);
     let _ = std::fs::remove_dir_all(&directory);
     std::fs::create_dir(&directory).unwrap();
+    directory
+}
+
+/// What can be read of the one recording in `directory`, and whether its end is there.
+fn read(directory: &Path) -> (String, io::Result<usize>) {
+    let file = std::fs::read_dir(directory).unwrap().next().unwrap().unwrap().path();
+    let mut text = Vec::new();
+    let end = GzDecoder::new(File::open(file).unwrap()).read_to_end(&mut text);
+    (String::from_utf8(text).unwrap(), end)
+}
+
+/// The lines of what `asks` asks of the ring once its process data is mapped.
+fn recorded(test: &str, asks: impl FnOnce(&mut RecordedBus<Echo>)) -> Vec<String> {
+    let directory = directory_for(test);
     let recording = Recording::start(&directory).unwrap();
     let mut bus = recording.of(Echo::default());
     bus.discover(&[POSITION]).unwrap();
@@ -92,8 +110,8 @@ fn recorded(test: &str, asks: impl FnOnce(&mut RecordedBus<Echo>)) -> Vec<String
     asks(&mut bus);
     drop(bus);
     drop(recording);
-    let file = std::fs::read_dir(&directory).unwrap().next().unwrap().unwrap().path();
-    let text = std::fs::read_to_string(file).unwrap();
+    let (text, end) = read(&directory);
+    end.unwrap();
     let mapped = |line: &&str| !line.contains(" map-process-data ");
     text.lines().skip_while(mapped).skip(1).map(str::to_owned).collect()
 }
@@ -139,6 +157,24 @@ fn what_is_asked_outside_the_period_is_recorded_with_its_answer() {
     assert_eq!(read, "0 1 sdo-read 0x605a:00 -> Ok([0a, 00])");
     assert!(op.starts_with("0 - op -> Err(") && op.contains("refused"), "{op}");
     assert!(beside.starts_with("1 1 sdo-read 0x2000:01 -> Err(Abort("), "{beside}");
+}
+
+#[test]
+fn a_recording_that_was_not_ended_can_be_read_up_to_what_was_written() {
+    let directory = directory_for("not_ended");
+    let recording = Recording::start(&directory).unwrap();
+    let mut bus = recording.of(Echo::default());
+    bus.sdo_read(POSITION, 0x605a, 0).unwrap();
+    let begin = Instant::now();
+    let end = loop {
+        let (text, end) = read(&directory);
+        if text.contains("0x605a:00") {
+            break end;
+        }
+        assert!(begin.elapsed() < Duration::from_secs(20), "{text}");
+        std::thread::sleep(Duration::from_millis(10));
+    };
+    assert_eq!(end.unwrap_err().kind(), io::ErrorKind::UnexpectedEof);
 }
 
 struct Counting;

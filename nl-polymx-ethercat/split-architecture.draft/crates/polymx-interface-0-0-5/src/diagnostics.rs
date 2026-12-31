@@ -108,7 +108,7 @@ const LONGEST_READ_MS: u32 = 1000;
 const USUAL_READ_MS: u32 = 250;
 
 /// The devices as 0.0.5's diagnostics list them, and the turn to read one.
-pub(super) struct ReadDevices {
+pub(crate) struct ReadDevices {
     /// By ring position.
     devices: Vec<Device>,
     /// One request reads at a time.

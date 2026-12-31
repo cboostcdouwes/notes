@@ -13,7 +13,7 @@ use tonic::Status;
 const POWER_STAGE_ON_WITHIN: Duration = Duration::from_millis(700);
 
 /// An axis that is homed and stopped, as a client names it: the sled or the lift.
-pub(super) struct HomedAxis {
+pub(crate) struct HomedAxis {
     pub axis: TargetId,
     pub place: Place,
     /// Counts the commands that end a homing that still waits for the power stage.
@@ -51,7 +51,7 @@ impl MachineOf005 {
     }
 
     /// Homes the axis, once its power stage is on. The answer comes when the homing was taken.
-    pub(super) async fn home(&self, authority: &Authority, axis: &HomedAxis) -> Result<Receipt, Status> {
+    pub(crate) async fn home(&self, authority: &Authority, axis: &HomedAxis) -> Result<Receipt, Status> {
         self.renewed(authority)?;
         let stopped = || Status::aborted("the homing was stopped before the power stage was on");
         let mut ended = axis.ended.subscribe();
@@ -77,7 +77,7 @@ impl MachineOf005 {
     }
 
     /// Gives a command after which no homing given before it may start.
-    pub(super) async fn end_homing_with(
+    pub(crate) async fn end_homing_with(
         &self,
         authority: &Authority,
         axis: &HomedAxis,

@@ -7,7 +7,6 @@ use super::safety::SafetyController;
 use super::sessions::{Place, Sessions};
 use super::signal::FULL_SCALE_PER_MILLE;
 use super::supervision_stub::CREDITED_OUTPUTS;
-use crate::light_lift::second_light_higher_by;
 use crate::{LIGHT_LIFT, LIGHTS, SLED, SLED_PROFILE};
 use ethercat_devices_beckhoff::Terminals;
 use ethercat_frontend::{Clients, fault_code};
@@ -21,7 +20,7 @@ use std::sync::Arc;
 
 /// How a client of 0.0.5 reads or sets a signal.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum SignalUse {
+pub(crate) enum SignalUse {
     Input,
     Output,
     /// An output between 0 and 1000 per mille of its range.
@@ -29,7 +28,7 @@ pub(super) enum SignalUse {
 }
 
 /// One of the machine's signals as 0.0.5 has them: a level or an amount a terminal carries.
-pub(super) struct Signal {
+pub(crate) struct Signal {
     pub target: TargetId,
     pub used_as: SignalUse,
     pub place: Place,
@@ -44,7 +43,7 @@ pub(super) struct Signal {
 
 /// An analog output as 0.0.5 commands it: in per mille of the highest count its terminal takes,
 /// whatever unit the machine file gives the signal.
-pub(super) struct CountRange {
+pub(crate) struct CountRange {
     scale: StatedScale,
     highest: f64,
 }
@@ -59,7 +58,7 @@ impl CountRange {
     }
 }
 
-pub(super) struct Sled {
+pub(crate) struct Sled {
     pub homed: HomedAxis,
     pub position: TargetId,
     pub speed: TargetId,
@@ -73,13 +72,13 @@ pub(super) struct Sled {
 }
 
 /// What a move with speed changes is given with.
-pub(super) struct SpeedChanges {
+pub(crate) struct SpeedChanges {
     /// Of each change, its position and its speed.
     pub changes: [(TargetId, TargetId); MOVE_PROFILE_CHANGES],
     pub count: TargetId,
 }
 
-pub(super) struct LightLift {
+pub(crate) struct LightLift {
     pub homed: HomedAxis,
     pub height: TargetId,
     pub fault_codes: [TargetId; LIGHTS.len()],
@@ -87,7 +86,7 @@ pub(super) struct LightLift {
     pub offset_um: i32,
 }
 
-pub(super) struct MachineOf005 {
+pub(crate) struct MachineOf005 {
     pub clients: Clients,
     pub sessions: Arc<Sessions>,
     /// By name.
@@ -175,7 +174,7 @@ fn sled(machine: &Description) -> Option<Sled> {
     })
 }
 
-fn light_lift(machine: &Description, file: &Machine) -> Option<LightLift> {
+fn light_lift(machine: &Description, second_light_higher_by: f64) -> Option<LightLift> {
     let lift = machine.target(LIGHT_LIFT)?;
     let [first, second] = LIGHTS;
     let device = device_of(machine, machine.target(first)?)?;
@@ -184,12 +183,12 @@ fn light_lift(machine: &Description, file: &Machine) -> Option<LightLift> {
         homed: HomedAxis::new(lift, (device, AXIS_CHANNEL)),
         height: part(machine, LIGHT_LIFT, axis_part::POSITION)?,
         fault_codes: [fault_code(first)?, fault_code(second)?],
-        offset_um: whole(second_light_higher_by(file)),
+        offset_um: whole(second_light_higher_by),
     })
 }
 
 impl MachineOf005 {
-    pub fn new(clients: Clients, file: &Machine) -> MachineOf005 {
+    pub fn new(clients: Clients, file: &Machine, second_light_higher_by: f64) -> MachineOf005 {
         let machine = clients.description().clone();
         let signals = signals(&machine, file);
         let sessions = Arc::new(Sessions::new(machine.boot_id.to_string()));
@@ -197,7 +196,7 @@ impl MachineOf005 {
         MachineOf005 {
             sessions,
             sled: sled(&machine),
-            light_lift: light_lift(&machine, file),
+            light_lift: light_lift(&machine, second_light_higher_by),
             safety: SafetyController::of(&clients, file, &signals),
             diagnostics: ReadDevices::new(&machine, file, &signals),
             signals,
@@ -212,31 +211,31 @@ impl MachineOf005 {
 }
 
 /// So many periods as milliseconds, which is how 0.0.5 tells times and ages.
-pub(super) fn milliseconds(machine: &Description, periods: u64) -> u64 {
+pub(crate) fn milliseconds(machine: &Description, periods: u64) -> u64 {
     let milliseconds = machine.period.as_nanos() * u128::from(periods) / 1_000_000;
     u64::try_from(milliseconds).unwrap_or(u64::MAX)
 }
 
-pub(super) fn whole(amount: f64) -> i32 {
+pub(crate) fn whole(amount: f64) -> i32 {
     amount.round() as i32
 }
 
-pub(super) fn level(reading: &Reading) -> bool {
+pub(crate) fn level(reading: &Reading) -> bool {
     reading.value == Value::Boolean(true)
 }
 
-pub(super) fn measured(reading: &Reading) -> Option<f64> {
+pub(crate) fn measured(reading: &Reading) -> Option<f64> {
     reading.value.float().ok()
 }
 
 /// 0.0.5 tells an integer in 32 bits: one beyond them as the last that fits.
-pub(super) fn number(reading: &Reading) -> i32 {
+pub(crate) fn number(reading: &Reading) -> i32 {
     let number = reading.value.integer().unwrap_or(0);
     i32::try_from(number).unwrap_or(if number < 0 { i32::MIN } else { i32::MAX })
 }
 
 /// An axis nobody can read is in error.
-pub(super) fn axis_state(reading: &Reading) -> AxisState {
+pub(crate) fn axis_state(reading: &Reading) -> AxisState {
     match reading.value {
         Value::Axis(state) => state,
         _ => AxisState::Error,
@@ -244,7 +243,7 @@ pub(super) fn axis_state(reading: &Reading) -> AxisState {
 }
 
 /// The code an axis's `fault_code` part reads, where it is in a fault, with the drive's text.
-pub(super) fn fault(machine: &Description, part: TargetId, reading: &Reading) -> Option<(u32, String)> {
+pub(crate) fn fault(machine: &Description, part: TargetId, reading: &Reading) -> Option<(u32, String)> {
     let code = fault_code(reading.value)?;
     let text = machine.targets[usize::from(part)].meaning_of(code);
     Some((code, text.map_or_else(|| format!("unknown drive alarm 0x{code:04X}"), str::to_owned)))

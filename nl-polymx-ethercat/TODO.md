@@ -46,7 +46,9 @@
 - [x] Merge `one-limit-method.patch` ([evidence](split-architecture.evidence/)): `limit` takes the limits of an axis too, `limit_as` goes, and an axis's limits on a device's signal are a configuration error (user, 2026-12-30; 1217 tests pass)
 - [x] Report on tests that become one described system with properties, for the whole draft ([report](split-architecture.simplifications.md), "Tests combined into described systems", 2026-12-30)
 - [x] Rebuild the axis's combined tests on the draft with `rstest` (table) and `proptest` (sequences), and once with `proptest-state-machine` to compare, after the three kinds of values are merged (user, 2026-12-31); by the session of the simplifications. Also (user, 2026-12-31): simulated drives whose behavior varies in delays, bits that stay or drop out, commands not taken; then `cargo-mutants` on the two drivers, and once on the simulated drives to see what comes of it
-- [ ] User: choose the version of the axis tests ([comparison](split-architecture.simplifications.md), "The axis tests rebuilt in two versions"); then its patch is made on the present draft
+- [x] User: version 1 of the axis tests, `rstest` + `proptest` (2026-12-31)
+- [ ] Merge `one-table-and-sequences-for-every-drive.patch` ([evidence](split-architecture.evidence/)), after the user's yes
+- [ ] User: "given" and "taken" get other names before the interfaces are fixed (asked for on 2026-12-31): send, queue, accept or refuse, drive acts or ignores. The axis tests have them; the draft, the port and the comments of `machine.proto` wait for the names to be confirmed
 - [ ] User: whether the gaps in the driver tests listed there are closed, and whether `end-of-a-move-forgotten-once.patch` is merged
 - [ ] User: decide on the other rows of that report after seeing the axis
 - [ ] Combined test of the names on the wire (`ethercat-grpc/src/convert.rs`), when it is moved to the draft: also the three directions of a move, and the commands by name, since a round trip does not see two that are swapped both ways. Needs the user's yes, because the port changes: drop `Value::ONE_OF_EACH`, generate `NotReached::ONE_OF_EACH` (suggested by the split session, 2026-12-31)
@@ -57,12 +59,12 @@
 - [x] One `Conversion<T>` with `Points`; the light bars set as a brightness (merged 2026-12-30). With integers as a kind of their own, how it is attached to a device's number changes ([three kinds](device-support-growth.rounds.md))
 - [x] The draft formatted with `cargo fmt` (user, 2026-12-31). Before a patch or copy from before that day is merged: format its base and its patched files with the draft's `rustfmt.toml` too
 - [ ] User: `cargo fmt --check` in the checks of the split's pull requests (proposed 2026-12-31)
-- [ ] Put 0.0.5's interface in a crate of its own, approved by the user on 2026-12-30 ([report](split-architecture.simplifications.md), "Found last"); after "One kind of number", by moving the files in the draft
+- [x] 0.0.5's interface is a crate of its own in the draft, `polymx-interface-0-0-5` (2026-12-31)
 - [x] Merged (2026-12-30): the test that the simulated drives answer the recorded start-up ([patch](split-architecture.evidence/simulated-drives-answer-the-recorded-start-up.patch)), before "One CoE module" and the shared object dictionary
 - [ ] Merge the shared object dictionary for the simulated drives, approved by the user on 2026-12-30 on two conditions ([report](split-architecture.simplifications.md), "Found last"). The first condition is built here, after "One CoE module" and "One simulated CiA 402 drive"; suggested by the session on the simplifications: a device's own rule for an object is asked before the standard's check (`coe_sim.rs`, `Objects::check`) and answers take, refuse with a code, or as the standard says
 - [x] `move_profile` as a sequence is merged (2026-12-30), with tests for the five faults nothing noticed
 - [ ] A slow move of the sled with speed changes, one of them with a hold, on the machine with the draft: `move_profile` was rewritten since it last ran there
-- [ ] Merge the stock server that runs any machine file (the one log task for dropped changes and missed deadlines is merged), approved by the user on 2026-12-30 ([report](split-architecture.simplifications.md), "Maybe")
+- [x] Merged (2026-12-31): the stock server that runs any machine file ([crate](split-architecture.draft/crates/ethercat-stock-server/)), and one log task for dropped changes and missed deadlines
 - [ ] User: decide on the section "Tests" of that report
 - [x] The lights' moves at a lower acceleration than their homing (2026-12-30, `LIGHTS_MOVE_ACCELERATION_UM_S2`)
 - [ ] Findings of the [review of the draft](split-architecture.review.md) (2026-12-29): 13 to fix before the machine, 6 checks on the machine
@@ -237,7 +239,7 @@
 - [x] The model `ILR1040-smart-sensor-profile` is in the draft (2026-12-29)
 - [x] `ILR1040-smart-sensor-profile` tried on the bytes of the machine's three sensors (2026-12-30, end of the [rounds file](device-support-growth.rounds.md))
 - [x] One ILR1040 model in millimeters, on the generic profile driver, with the `quality` added (user, 2026-12-30; built the same day)
-- [ ] Two tests wait for a distance without a time limit, so a wrong one hangs the suite in place of failing it (`polymx-machine/tests/interface_of_0_0_5.rs`, the loops around `distance`); before CI runs them
+- [ ] Two tests wait for a distance without a time limit, so a wrong one hangs the suite in place of failing it (`polymx-interface-0-0-5/tests/calls.rs`, the loops around `distance`); before CI runs them
 - [x] The distance sensors covered while their bytes were read (2026-12-30): too near and no measurement decoded right, too far not seen
 - [ ] Review: extra gRPC services and the whole 0.0.5 layer, with the draft ([as built](first-step-call-map.proposal.md#8-as-built-2026-12-29))
 - [x] Which `io.proto` the 0.0.5 layer serves: that of `deploy/test-machine` (you, 2026-12-29)

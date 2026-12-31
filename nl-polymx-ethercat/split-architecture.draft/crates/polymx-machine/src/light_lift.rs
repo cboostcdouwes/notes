@@ -1,7 +1,7 @@
 //! The light lift: the machine's two lights as one axis, for clients. An abstraction of the
 //! front end, above the port; the two lights stay axes a client commands on their own.
 
-use crate::LIGHTS;
+use crate::{LIGHT_LIFT, LIGHTS};
 use ethercat_frontend::targets::FrontTarget;
 use ethercat_machine_file::Machine;
 use ethercat_port::{
@@ -10,9 +10,6 @@ use ethercat_port::{
 };
 use ethercat_realtime::Config;
 use serde::Deserialize;
-
-/// The lift's name as clients see it, and the name of its table in the machine file.
-pub const LIGHT_LIFT: &str = "LightLift";
 
 /// The key of the lift's table that [`LightLiftKeys::second_light_higher_by`] is read from.
 pub(crate) const LIGHT_LIFT_SECOND_HIGHER_BY: &str = "second_light_higher_by";

@@ -7,10 +7,10 @@ use std::pin::Pin;
 use std::time::Duration;
 use tonic::Status;
 
-pub(super) type Changes<M> = Pin<Box<dyn Stream<Item = Result<M, Status>> + Send>>;
+pub(crate) type Changes<M> = Pin<Box<dyn Stream<Item = Result<M, Status>> + Send>>;
 
 /// The readings of `targets`, all of one state, and the period it is of.
-pub(super) fn readings(clients: &Clients, targets: &[TargetId]) -> (u64, Vec<Reading>) {
+pub(crate) fn readings(clients: &Clients, targets: &[TargetId]) -> (u64, Vec<Reading>) {
     let (period, readings) = clients.readings(targets);
     let there = readings.into_iter().map(|reading| reading.expect("a target of the description"));
     (period, there.collect())
@@ -27,7 +27,7 @@ struct Following<Shown> {
 /// A message made of the readings of `targets`: at once, and again whenever what it `shows`
 /// differs from the message before. A caller that reads slowly misses changes and gets the
 /// latest. The stream ends with the realtime part.
-pub(super) fn on_change<M, Shown>(
+pub(crate) fn on_change<M, Shown>(
     clients: &Clients,
     targets: Vec<TargetId>,
     message: impl Fn(u64, &[Reading]) -> M + Send + 'static,

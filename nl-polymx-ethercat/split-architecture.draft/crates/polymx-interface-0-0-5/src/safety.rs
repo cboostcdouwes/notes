@@ -28,7 +28,7 @@ struct LatestStop {
     latched: Vec<Reading>,
 }
 
-pub(super) struct SafetyController {
+pub(crate) struct SafetyController {
     /// The blocks' names, in the machine file's order.
     names: Arc<[String]>,
     /// Of each block its state and its diagnosis.
@@ -226,8 +226,8 @@ impl Safety for MachineOf005 {
 
 #[cfg(test)]
 mod tests {
-    use super::super::played_cycle::PlayedCycle;
     use super::*;
+    use crate::played_cycle::PlayedCycle;
     use ethercat_frontend::ClientLimits;
     use ethercat_port::{TargetInfo, TargetKind, Value};
 

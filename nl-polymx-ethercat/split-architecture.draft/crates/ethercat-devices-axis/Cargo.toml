@@ -25,6 +25,9 @@ ethercat-devices-axis = { path = ".", features = ["simulated-ring"] }
 ethercat-devices-beckhoff = { path = "../ethercat-devices-beckhoff", features = ["machine-file", "simulated-ring"] }
 ethercat-machine-file = { workspace = true, features = ["simulated-ring"] }
 ethercat-testkit = { path = "../ethercat-testkit" }
+# The table and the sequences of `every_drive`.
+proptest.workspace = true
+rstest = { version = "0.29.1", default-features = false }
 
 [[test]]
 name = "ix7nh"
@@ -32,4 +35,8 @@ required-features = ["machine-file"]
 
 [[test]]
 name = "ecomodul"
+required-features = ["machine-file"]
+
+[[test]]
+name = "every_drive"
 required-features = ["machine-file"]

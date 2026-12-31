@@ -741,7 +741,11 @@ What a machine's server crate takes from the generic server:
 | `ethercat-testkit` (provisional name; tests only) | Running its configuration and function blocks on a simulated ring |
 
 What it writes itself: `main`, the list of its device families, its function blocks, its abstractions, its
-machine file, and the tests of those.
+machine file, and the tests of those. PolyMX's also serves 0.0.5's gRPC interface, a crate of its own
+(`polymx-interface-0-0-5`, provisional name) that goes when 0.0.5's clients use the new one.
+
+A machine whose file says all there is to say of it writes only that file: `ethercat-stock-server` (provisional name)
+runs it, with every device model there is a driver for and the function block types every machine has.
 
 Two things a build can leave out are cargo features: `simulated-ring`, the simulated devices and the server's
 `--sim` (*Testing without hardware*), and `describe`, the server's `--describe` (*A machine's server: `main`*).

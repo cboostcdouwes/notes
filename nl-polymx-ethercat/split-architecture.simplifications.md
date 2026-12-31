@@ -237,6 +237,8 @@ Both replace 66 tests, run every rule on both drives and let the simulated drive
 | Changes by `cargo-mutants` in the drivers noticed, with the tests that stay | about 500 of 537 | about 500 of 537 |
 | Repeats that passed under load | 32 of 32 | 32 of 32 |
 
+**Chosen: version 1 (user, 2026-12-31)**, on the condition that a shared test assumes little about the drivers. [Patch on the present draft](split-architecture.evidence/one-table-and-sequences-for-every-drive.patch): the table, the rules, the machine, the travel and the speeds are the same for every drive. A new drive gets one file in `tests/drives` (its entry in a machine file, a homing, and how its simulated drive gets a fault, loses its power, fails a homing, ignores commands). Which commands it has comes from the features its driver lists. 37 of 38 faults found, three times each; the workspace passes. Not merged yet.
+
 The fault neither finds is in code that does nothing: [patch that removes it](split-architecture.evidence/end-of-a-move-forgotten-once.patch). Recommended: version 1. Version 2 has to predict every answer, so its model repeats the table.
 
 **No test notices these changes in the drivers** (about 10 more make no difference):

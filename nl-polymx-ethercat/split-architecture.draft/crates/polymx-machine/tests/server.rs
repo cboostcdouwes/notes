@@ -4,9 +4,9 @@
 use ethercat_grpc::proto::machine_client::MachineClient;
 use ethercat_grpc::proto::{DescribeRequest, FollowRequest};
 use ethercat_port::bus_target::EXCHANGE_FAILED;
-use polymx_machine::interface_of_0_0_5::api_version;
-use polymx_machine::interface_of_0_0_5::proto::bus::HelloRequest;
-use polymx_machine::interface_of_0_0_5::proto::bus::bus_client::BusClient;
+use polymx_interface_0_0_5::api_version;
+use polymx_interface_0_0_5::proto::bus::HelloRequest;
+use polymx_interface_0_0_5::proto::bus::bus_client::BusClient;
 use polymx_machine::{LIGHT_LIFT, MACHINE_FILE_OF_THE_FIRST_STEP, PERIOD_US, translate};
 use std::io::{BufRead, BufReader};
 use std::path::PathBuf;

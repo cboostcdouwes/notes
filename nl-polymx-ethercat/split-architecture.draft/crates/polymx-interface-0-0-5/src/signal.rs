@@ -12,7 +12,7 @@ use ethercat_port::{TargetId, Value};
 use tonic::{Request, Response, Status};
 
 /// The whole range of an analog output.
-pub(super) const FULL_SCALE_PER_MILLE: i32 = 1000;
+pub(crate) const FULL_SCALE_PER_MILLE: i32 = 1000;
 
 impl MachineOf005 {
     fn signal(&self, name: &str) -> Result<&Signal, Status> {
@@ -20,11 +20,11 @@ impl MachineOf005 {
         signal.ok_or_else(|| Status::not_found(format!("this machine declares no signal {name:?}")))
     }
 
-    pub(super) fn level_of(&self, signal: &Signal) -> bool {
+    pub(crate) fn level_of(&self, signal: &Signal) -> bool {
         level(&self.reading(signal.target))
     }
 
-    pub(super) fn per_mille_of(&self, signal: &Signal) -> i32 {
+    pub(crate) fn per_mille_of(&self, signal: &Signal) -> i32 {
         let value = measured(&self.reading(signal.target));
         let per_mille = signal.range.as_ref().zip(value).map(|(range, value)| range.per_mille_of(value));
         per_mille.map_or(0, whole)
@@ -32,7 +32,7 @@ impl MachineOf005 {
 
     /// Switches an output. On, the outputs an interlock keeps off with it are switched off
     /// first, in the same period.
-    pub(super) async fn switched(&self, authority: &Authority, output: &Signal, on: bool) -> Result<Receipt, Status> {
+    pub(crate) async fn switched(&self, authority: &Authority, output: &Signal, on: bool) -> Result<Receipt, Status> {
         let partners = output.interlocked_with.iter().filter(|_| on);
         let partners: Vec<&Signal> = partners.filter_map(|partner| self.signals.get(partner)).collect();
         let off = partners.iter().map(|partner| (partner.target, Value::Boolean(false)));
@@ -43,7 +43,7 @@ impl MachineOf005 {
     }
 
     /// Sets an analog output to a share of its range.
-    pub(super) async fn dimmed(
+    pub(crate) async fn dimmed(
         &self,
         authority: &Authority,
         output: &Signal,
@@ -60,7 +60,7 @@ impl MachineOf005 {
     }
 
     /// The level of an input, on every change.
-    pub(super) fn levels<M: PartialEq + Clone + Send + 'static>(
+    pub(crate) fn levels<M: PartialEq + Clone + Send + 'static>(
         &self,
         input: &Signal,
         message: impl Fn(bool) -> M + Send + 'static,

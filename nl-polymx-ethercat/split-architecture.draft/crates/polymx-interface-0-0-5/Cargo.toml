@@ -1,0 +1,32 @@
+[package]
+name = "polymx-interface-0-0-5"
+description = "0.0.5's gRPC interface over the front end, for the clients that were written for it. Goes when they use the new one"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+ethercat-port.workspace = true
+ethercat-realtime.workspace = true
+ethercat-machine-file.workspace = true
+ethercat-frontend.workspace = true
+ethercat-grpc = { path = "../ethercat-grpc" }
+ethercat-devices-beckhoff = { path = "../ethercat-devices-beckhoff", features = ["machine-file"] }
+tonic = "0.12"
+prost = "0.13"
+futures-util = { version = "0.3", default-features = false }
+tokio = { version = "1", features = ["macros", "sync", "time"] }
+tokio-stream = "0.1"
+tracing.workspace = true
+
+[build-dependencies]
+tonic-build = "0.12"
+
+[dev-dependencies]
+# The machine the interface is served on, on its simulated ring.
+polymx-machine = { path = "../polymx-machine", default-features = false, features = ["simulated-ring"] }
+ethercat-devices-axis = { path = "../ethercat-devices-axis" }
+ethercat-devices-iolink = { path = "../ethercat-devices-iolink" }
+ethercat-testkit = { path = "../ethercat-testkit" }
+toml.workspace = true
+tokio = { version = "1", features = ["rt", "rt-multi-thread", "macros"] }

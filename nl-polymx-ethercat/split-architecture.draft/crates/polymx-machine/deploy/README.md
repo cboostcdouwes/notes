@@ -87,7 +87,7 @@ For more about one device, by its position on the ring:
 
 ## The recordings
 
-Every start writes what goes over the ring to a new file `ring-<time>.txt` in `recordings/`, and what the drivers of the sled and the lights get and send to `drives-<time>.txt`, with a copy of `machine.toml` beside it. Nothing else reads it on the machine. Docker makes the
+Every start writes what goes over the ring to a new file `ring-<time>.txt.gz` in `recordings/`, and what the drivers of the sled and the lights get and send to `drives-<time>.txt`, with a copy of `machine.toml` beside it. Nothing else reads it on the machine. Docker makes the
 directory: one made by hand stops the start, because the server can't write in it. After the test:
 
 ```sh

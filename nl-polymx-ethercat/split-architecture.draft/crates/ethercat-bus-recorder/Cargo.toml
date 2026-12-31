@@ -7,4 +7,6 @@ publish.workspace = true
 
 [dependencies]
 ethercat-realtime.workspace = true
+# The file is compressed as it is written.
+flate2.workspace = true
 tracing.workspace = true

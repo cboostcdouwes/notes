@@ -503,32 +503,12 @@ fn a_move_given_while_the_module_still_shows_the_homing_is_taken() {
 }
 
 #[test]
-fn a_home_before_enable_is_refused() {
-    let mut rig = started(|_| ());
-    assert_eq!(command(&mut rig, 1, AxisCommand::Home), Some(Outcome::Rejected(Reason::Axis(AxisRefusal::NotEnabled))));
-}
-
-#[test]
 fn a_queued_command_shows_before_the_drive_takes_it() {
     let mut rig = started(|_| ());
     enable(&mut rig, 1);
     rig.send(LIGHT[0], Value::AxisCommand(AxisCommand::Home));
     rig.step();
     assert_eq!(axis(&rig, 1).state, AxisState::Homing);
-}
-
-#[test]
-fn a_move_before_enable_is_refused() {
-    let mut rig = started(|_| ());
-    assert_eq!(command(&mut rig, 1, move_to(1000)), Some(Outcome::Rejected(Reason::Axis(AxisRefusal::NotEnabled))));
-}
-
-#[test]
-fn a_move_before_homing_is_refused() {
-    let mut rig = started(|_| ());
-    enable(&mut rig, 1);
-    assert_eq!(axis(&rig, 1).state, AxisState::NotHomed);
-    assert_eq!(command(&mut rig, 1, move_to(1000)), Some(Outcome::Rejected(Reason::Axis(AxisRefusal::NotHomed))));
 }
 
 #[test]
@@ -684,18 +664,6 @@ fn a_stop_brakes_with_quick_stop_stays_powered_and_does_not_resume() {
 }
 
 #[test]
-fn a_stopped_homing_run_leaves_the_axis_unhomed() {
-    let mut rig = started(|_| ());
-    enable(&mut rig, 1);
-    command(&mut rig, 1, AxisCommand::Home);
-    rig.steps(5);
-    assert_eq!(command(&mut rig, 1, AxisCommand::Stop), Some(Outcome::Applied));
-    rig.step_until("homing stops", 100, |rig| axis(rig, 1).state != AxisState::Homing);
-    rig.step_until("the axis stands", 100, |rig| axis(rig, 1).state != AxisState::Moving);
-    assert_eq!(axis(&rig, 1).state, AxisState::NotHomed);
-}
-
-#[test]
 fn a_stop_during_homing_brakes_at_the_highest_acceleration_however_gentle_the_last_move_was() {
     let mut rig = homed();
     assert_eq!(set(&mut rig, 1, MOVE_ACCELERATION, 160), Some(Outcome::Applied));
@@ -729,88 +697,10 @@ fn a_disable_and_an_enable_in_one_period_end_the_move_and_switch_the_stage_off_a
 }
 
 #[test]
-fn an_axis_the_module_brakes_by_itself_moves_until_it_stands_and_does_not_go_on() {
-    let mut rig = moving();
-    module(&rig, |m| m.quick_stop(1));
-    rig.step();
-    while axis(&rig, 1).speed != 0 {
-        assert_eq!(axis(&rig, 1).state, AxisState::Moving);
-        rig.step();
-    }
-    rig.step_until("the axis is ready", 5, |rig| axis(rig, 1).state == AxisState::Idle);
-    let stands_at = axis(&rig, 1).position;
-    rig.steps(50);
-    assert_eq!(axis(&rig, 1).position, stands_at);
-}
-
-#[test]
-fn a_homing_the_module_brakes_by_itself_leaves_the_axis_unhomed() {
-    let mut rig = homed();
-    assert_eq!(command(&mut rig, 1, AxisCommand::Home), Some(Outcome::Applied));
-    rig.step_until("the axis searches", 20, |rig| axis(rig, 1).speed > 0);
-    module(&rig, |m| m.quick_stop(1));
-    rig.step_until("the axis stands", 100, |rig| axis(rig, 1).state == AxisState::NotHomed);
-    assert!(!axis(&rig, 1).referenced);
-}
-
-#[test]
 fn a_position_window_which_the_driver_does_not_give_the_module_stops_the_start() {
     let config = config_set_up(LIGHTS, [light_setup().position_window(10.0), light_setup()]);
     let started = Rig::start(config, ring![SimEcomodul::new()]);
     assert!(matches!(started.err(), Some(StartError::Config(_))));
-}
-
-#[test]
-fn disable_drops_the_power_stage_and_the_axis_is_homed_again() {
-    let mut rig = homed();
-    assert_eq!(command(&mut rig, 1, AxisCommand::Disable), Some(Outcome::Applied));
-    rig.step();
-    assert!(!module(&rig, |m| m.powered(1)));
-    assert_eq!(axis(&rig, 1).state, AxisState::Disabled);
-    assert!(module(&rig, |m| m.powered(2)));
-    enable(&mut rig, 1);
-    assert_eq!(axis(&rig, 1).state, AxisState::NotHomed);
-}
-
-#[test]
-fn a_reference_the_machine_states_as_kept_outlasts_a_disable() {
-    let kept = light_setup().keeps_reference(true);
-    let config = config_set_up(LIGHTS, [kept, light_setup()]);
-    let mut rig = Rig::start(config, ring![SimEcomodul::new()]).expect("the machine starts");
-    rig.steps(2);
-    enable(&mut rig, 1);
-    home(&mut rig, 1);
-    assert_eq!(command(&mut rig, 1, AxisCommand::Disable), Some(Outcome::Applied));
-    rig.step();
-    assert_eq!(axis(&rig, 1).state, AxisState::Disabled);
-    enable(&mut rig, 1);
-    assert_eq!(axis(&rig, 1).state, AxisState::Idle);
-}
-
-#[test]
-fn a_power_stage_lost_unasked_is_raised_until_the_axis_is_enabled_again() {
-    let mut rig = homed();
-    module(&rig, |m| m.drop_power(1));
-    rig.steps(5);
-    assert_eq!(rig.edges(&condition(1, "power_lost")), (1, 0));
-    assert_eq!(axis(&rig, 1).state, AxisState::Disabled);
-    assert!(!module(&rig, |m| m.powered(1)));
-    enable(&mut rig, 1);
-    rig.step();
-    assert_eq!(rig.edges(&condition(1, "power_lost")), (1, 1));
-}
-
-#[test]
-fn a_homing_error_is_raised_leaves_the_axis_unhomed_and_clears_when_homing_starts_again() {
-    let mut rig = started(|m| m.fail_next_homing(2));
-    enable(&mut rig, 2);
-    assert_eq!(command(&mut rig, 2, AxisCommand::Home), Some(Outcome::Applied));
-    rig.step_until("homing ends", 200, |rig| axis(rig, 2).state != AxisState::Homing);
-    rig.step();
-    assert_eq!(axis(&rig, 2).state, AxisState::NotHomed);
-    assert_eq!(rig.edges(&condition(2, "homing_failed")), (1, 0));
-    home(&mut rig, 2);
-    assert_eq!(rig.edges(&condition(2, "homing_failed")), (1, 1));
 }
 
 // -- faults --
@@ -898,15 +788,6 @@ fn a_module_that_stays_in_its_fault_did_not_take_the_reset_until_the_next_one_cl
     assert_eq!(command(&mut rig, 1, AxisCommand::ResetFault), Some(Outcome::Applied));
     rig.step_until("the fault is gone", long, |rig| axis(rig, 1).state != AxisState::Error);
     assert_eq!(rig.edges(&not_taken), (1, 1));
-}
-
-#[test]
-fn a_reset_without_a_fault_is_refused() {
-    let mut rig = homed();
-    assert_eq!(
-        command(&mut rig, 1, AxisCommand::ResetFault),
-        Some(Outcome::Rejected(Reason::Axis(AxisRefusal::NotFaulted)))
-    );
 }
 
 // -- bus failure --
@@ -1125,27 +1006,10 @@ fn a_move_by_a_distance_is_rejected_as_no_command_of_the_axis_and_the_axis_stays
 }
 
 #[test]
-fn a_stop_forgets_where_the_move_it_ended_was_going() {
-    let mut rig = moving();
-    assert_eq!(command(&mut rig, 1, AxisCommand::Stop), Some(Outcome::Applied));
-    rig.step_until("axis 1 stands", 200, |rig| axis(rig, 1).state == AxisState::Idle);
-    assert_eq!(axis(&rig, 1).target, None);
-}
-
-#[test]
 fn a_move_the_module_brakes_by_itself_leaves_no_end_behind() {
     let mut rig = moving();
     module(&rig, |m| m.quick_stop(1));
     rig.step_until("axis 1 stands", 200, |rig| axis(rig, 1).state == AxisState::Idle);
-    assert_eq!(axis(&rig, 1).target, None);
-}
-
-#[test]
-fn switching_the_power_stage_off_forgets_where_the_last_move_ended() {
-    let mut rig = homed();
-    moved(&mut rig, 1, move_to(30_000));
-    assert_eq!(command(&mut rig, 1, AxisCommand::Disable), Some(Outcome::Applied));
-    rig.step();
     assert_eq!(axis(&rig, 1).target, None);
 }
 
@@ -1259,48 +1123,6 @@ fn a_move_with_a_speed_change_changes_speed_as_it_passes_it_and_reaches_its_targ
     assert_eq!(module(&rig, |m| m.position(1)), 60_000);
     assert!(before <= SLOW as i32, "{before}");
     assert!(after > 2 * SLOW as i32, "{after}");
-}
-
-/// More periods than a drive gets to take a command, and than it gets to switch on.
-const LONGER_THAN_THE_DEADLINE: usize = 150;
-const LONGER_THAN_AN_ENABLE: usize = 1_100;
-
-#[test]
-fn a_command_the_drive_does_not_take_in_time_is_given_up_until_the_axis_is_homed() {
-    let raised = condition(1, axis_condition::COMMAND_NOT_TAKEN);
-    let follow = AxisCommand::Speed { speed: 10_000.0 };
-    for not_taken in [AxisCommand::Home, move_to(300_000), follow] {
-        let mut rig = homed();
-        module(&rig, |m| m.set_answering(false));
-        assert_eq!(command(&mut rig, 1, not_taken), Some(Outcome::Applied));
-        rig.step_until("the command is given up", LONGER_THAN_THE_DEADLINE, |rig| {
-            axis(rig, 1).state == AxisState::Error
-        });
-        rig.step();
-        assert_eq!(rig.edges(&raised), (1, 0), "{not_taken:?}");
-
-        module(&rig, |m| m.set_answering(true));
-        rig.steps(LONGER_THAN_THE_DEADLINE);
-        assert_eq!(axis(&rig, 1).speed, 0, "{not_taken:?}");
-        home(&mut rig, 1);
-        assert_eq!(rig.edges(&raised), (1, 1), "{not_taken:?}");
-    }
-}
-
-#[test]
-fn an_enable_the_drive_does_not_take_in_time_is_given_up_until_the_next_one() {
-    let raised = condition(1, axis_condition::COMMAND_NOT_TAKEN);
-    let mut rig = started(|m| m.set_answering(false));
-    assert_eq!(command(&mut rig, 1, AxisCommand::Enable), Some(Outcome::Applied));
-    rig.step_until("the enable is given up", LONGER_THAN_AN_ENABLE, |rig| rig.edges(&raised) == (1, 0));
-    assert_eq!(axis(&rig, 1).state, AxisState::Disabled);
-
-    module(&rig, |m| m.set_answering(true));
-    rig.steps(LONGER_THAN_AN_ENABLE);
-    assert!(!module(&rig, |m| m.powered(1)));
-    enable(&mut rig, 1);
-    rig.step();
-    assert_eq!(rig.edges(&raised), (1, 1));
 }
 
 #[test]

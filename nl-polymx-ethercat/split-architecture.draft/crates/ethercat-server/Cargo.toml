@@ -32,6 +32,8 @@ thiserror.workspace = true
 tokio = { version = "1", default-features = false, features = ["rt", "rt-multi-thread", "macros", "signal", "time"] }
 
 [dev-dependencies]
+# Reads a recording.
+flate2.workspace = true
 # The log as a test reads it.
 ethercat-testkit = { path = "../ethercat-testkit" }
 # The tests' machine: terminals, and their simulated devices for a ring a machine supplies.

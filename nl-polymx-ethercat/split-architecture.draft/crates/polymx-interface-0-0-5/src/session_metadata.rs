@@ -21,7 +21,7 @@ fn stated<'a, T>(request: &'a Request<T>, key: &str) -> Result<&'a str, Status> 
 }
 
 /// The session id a call states, where its version may command.
-pub(super) fn identity<T>(request: &Request<T>) -> Result<&str, Status> {
+pub(crate) fn identity<T>(request: &Request<T>) -> Result<&str, Status> {
     if !version::compatible(stated(request, VERSION_KEY)?, api_version()) {
         return Err(Status::failed_precondition(format!("incompatible API: server {}", api_version())));
     }
@@ -33,7 +33,7 @@ pub(super) fn identity<T>(request: &Request<T>) -> Result<&str, Status> {
 }
 
 /// The session a call states it is for.
-pub(super) fn authority<T>(request: &Request<T>) -> Result<Authority, Status> {
+pub(crate) fn authority<T>(request: &Request<T>) -> Result<Authority, Status> {
     let id = identity(request)?.to_owned();
     let boot_id = stated(request, BOOT_ID)?.to_owned();
     let generation = stated(request, GENERATION)?.parse().ok().filter(|generation| *generation != 0);
@@ -41,7 +41,7 @@ pub(super) fn authority<T>(request: &Request<T>) -> Result<Authority, Status> {
     Ok(Authority { id, boot_id, generation })
 }
 
-pub(super) fn refused(refusal: SessionRefusal) -> Status {
+pub(crate) fn refused(refusal: SessionRefusal) -> Status {
     match refusal {
         SessionRefusal::IdNotUsable => Status::invalid_argument("invalid or already registered session id"),
         SessionRefusal::Unknown => Status::failed_precondition(
@@ -57,7 +57,7 @@ fn listed(places: &[Place]) -> String {
 }
 
 /// The answer `value` with the session's receipt.
-pub(super) fn answered<T>(value: T, sessions: &Sessions, receipt: &Receipt) -> Response<T> {
+pub(crate) fn answered<T>(value: T, sessions: &Sessions, receipt: &Receipt) -> Response<T> {
     let mut response = Response::new(value);
     for (key, value) in [
         (BOOT_ID, sessions.boot_id().to_owned()),

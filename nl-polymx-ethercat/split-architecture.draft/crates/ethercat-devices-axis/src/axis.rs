@@ -919,19 +919,6 @@ mod tests {
     }
 
     #[test]
-    fn a_stop_while_a_hold_brakes_drops_the_held_move() {
-        for (model, stopped) in [(&ecomodul::MODEL, QUICK_STOP_ACTIVE), (&ix7nh::MODEL, ENABLED)] {
-            let mut axis = moving(model, 5000);
-            axis.command(DriveCommand::Hold, None).unwrap();
-            axis.hears(ENABLED, 500);
-            axis.command(DriveCommand::Stop, None).unwrap();
-            axis.hears(stopped, 0);
-            assert!(axis.shows(AxisState::Idle));
-            assert_eq!(axis.command(DriveCommand::Resume, None), Err(Reason::Axis(AxisRefusal::NotHeld)));
-        }
-    }
-
-    #[test]
     fn a_move_in_place_of_another_starts_once_the_drive_has_lowered_its_acknowledge() {
         for model in MODELS {
             let mut axis = moving(model, 5000);

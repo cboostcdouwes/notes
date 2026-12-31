@@ -5,7 +5,7 @@ use ethercat_port::{Capacities, CycleEnd, Description, Reading, State, TargetId,
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-pub(super) struct PlayedCycle {
+pub(crate) struct PlayedCycle {
     pub clients: Clients,
     end: CycleEnd,
     period: u64,
@@ -58,7 +58,7 @@ impl PlayedCycle {
     }
 }
 
-pub(super) fn until(what: &str, mut is_so: impl FnMut() -> bool) {
+pub(crate) fn until(what: &str, mut is_so: impl FnMut() -> bool) {
     let begin = Instant::now();
     while !is_so() {
         assert!(begin.elapsed() < Duration::from_secs(20), "not within 20 s: {what}");

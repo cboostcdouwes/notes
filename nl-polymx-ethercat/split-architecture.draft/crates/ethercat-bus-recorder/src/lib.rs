@@ -8,6 +8,8 @@
 #![forbid(unsafe_code)]
 
 use ethercat_realtime::{Bus, BusError, BusMailbox, ExchangeError, Identity, MailboxError};
+use flate2::Compression;
+use flate2::write::GzEncoder;
 use std::fmt::{self, Arguments, Debug, Display, Write as _};
 use std::fs::File;
 use std::io::{self, Write as _};
@@ -42,20 +44,25 @@ impl Shared {
         self.waiting.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    fn write_to(&self, mut file: File) {
+    fn write_to(&self, file: File) {
+        let mut file = GzEncoder::new(file, Compression::default());
         let mut lines = String::with_capacity(WAITING);
         let mut written = Ok(());
         loop {
             let last = self.ends.load(Ordering::Acquire);
             std::mem::swap(&mut *self.waiting(), &mut lines);
-            if written.is_ok() {
-                written = file.write_all(lines.as_bytes());
+            if written.is_ok() && !lines.is_empty() {
+                // Flushed, so that a server that is killed leaves a file that reads up to here.
+                written = file.write_all(lines.as_bytes()).and_then(|()| file.flush());
                 if let Err(error) = &written {
                     tracing::error!("the recording of the ring ends here: {error}");
                 }
             }
             lines.clear();
             if last {
+                if let (Ok(()), Err(error)) = (written, file.finish()) {
+                    tracing::error!("the end of the recording of the ring is missing: {error}");
+                }
                 return;
             }
             std::thread::park_timeout(WRITTEN_EVERY);
@@ -67,7 +74,7 @@ impl Recording {
     /// Starts a recording in a new file in `directory`, named after the present time.
     pub fn start(directory: &Path) -> io::Result<Recording> {
         let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_millis();
-        let file = File::create_new(directory.join(format!("ring-{now}.txt")))?;
+        let file = File::create_new(directory.join(format!("ring-{now}.txt.gz")))?;
         let shared = Arc::new(Shared {
             waiting: Mutex::new(String::with_capacity(WAITING)),
             exchanges: AtomicU64::new(0),

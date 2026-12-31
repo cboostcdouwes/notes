@@ -25,6 +25,8 @@ tracing-subscriber = { version = "0.3", default-features = false, features = ["e
 derive_setters = "0.1.9"
 thiserror = "2"
 ethercrab-wire = "0.3"
+# With its default back end, which is Rust.
+flate2 = "1.1"
 proptest = { version = "1", default-features = false, features = ["std"] }
 # Lists and counts an enum's values, so that a test can see every one of them.
 strum = { version = "0.28", features = ["derive"] }

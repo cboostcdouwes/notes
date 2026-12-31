@@ -143,6 +143,8 @@ pub struct SimIx7nh {
     /// The acceleration, in UU/s², that 0.1% of rated torque gives the axis.
     pub acceleration_per_torque: f64,
     answering: bool,
+    /// Bits the next statusword lacks.
+    hidden_status_bits: u16,
 }
 
 fn mappable(mapping: u16, entry: u32) -> bool {
@@ -238,6 +240,7 @@ impl SimIx7nh {
             torque: 0,
             acceleration_per_torque: 1000.0,
             answering: true,
+            hidden_status_bits: 0,
         }
     }
 
@@ -276,6 +279,11 @@ impl SimIx7nh {
     pub fn drop_power(&mut self) {
         self.power = Power::SwitchOnDisabled;
         self.stop_dead();
+    }
+
+    /// The next statusword lacks these bits.
+    pub fn hide_status_bits(&mut self, bits: u16) {
+        self.hidden_status_bits = bits;
     }
 
     /// Whether the drive acts on what the ring sends it. While it does not, it goes on with
@@ -705,7 +713,7 @@ impl SimDevice for SimIx7nh {
         }
         self.advance(rising, period.as_secs_f64());
 
-        let statusword = self.statusword();
+        let statusword = self.statusword() & !std::mem::take(&mut self.hidden_status_bits);
         let mut at = 0;
         for &(index, bytes) in &self.layout.1 {
             let value: u32 = match index {

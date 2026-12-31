@@ -14,7 +14,7 @@ use tracing::Instrument;
 /// DEADLINE_EXCEEDED, UNKNOWN, UNAVAILABLE, INTERNAL or DATA_LOSS its Python client takes the
 /// command for one that may have been carried out, and gives no other until its session is
 /// released: a refusal is never one of them.
-pub(super) fn refusal_status(reason: Reason, machine: &Description) -> Status {
+pub(crate) fn refusal_status(reason: Reason, machine: &Description) -> Status {
     let code = match reason {
         Reason::OutOfRange | Reason::Axis(AxisRefusal::SpeedNotStated | AxisRefusal::AccelerationNotStated) => {
             Code::InvalidArgument
@@ -36,7 +36,7 @@ fn not_given_status(why: NotGiven, machine: &Description) -> Status {
 
 impl MachineOf005 {
     /// Gives a session's commands together, as one group where they are several.
-    pub(super) async fn give(
+    pub(crate) async fn give(
         &self,
         authority: &Authority,
         commands: &[(TargetId, Value)],
@@ -50,7 +50,7 @@ impl MachineOf005 {
     }
 
     /// Waits until the devices have the commands.
-    pub(super) async fn applied(&self, given: GivenCommands) -> Result<CommandId, Status> {
+    pub(crate) async fn applied(&self, given: GivenCommands) -> Result<CommandId, Status> {
         let id = given.id;
         let ended = || Status::unavailable("the realtime part ended before the outcome was known");
         match given.answer().await.ok_or_else(ended)?.outcome {
@@ -60,12 +60,12 @@ impl MachineOf005 {
     }
 
     /// A sign of the session's client, before a command of its is looked at.
-    pub(super) fn renewed(&self, authority: &Authority) -> Result<(), Status> {
+    pub(crate) fn renewed(&self, authority: &Authority) -> Result<(), Status> {
         self.sessions.renew(authority, Instant::now()).map(drop).map_err(refused)
     }
 
     /// Credits the session with what its command reached.
-    pub(super) fn credited(
+    pub(crate) fn credited(
         &self,
         authority: &Authority,
         places: &[Place],
@@ -78,7 +78,7 @@ impl MachineOf005 {
 
     /// Gives a session's commands together, waits until the devices have them and credits the
     /// session with `places`.
-    pub(super) async fn commanded(
+    pub(crate) async fn commanded(
         &self,
         authority: &Authority,
         places: &[Place],

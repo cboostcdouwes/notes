@@ -5,7 +5,7 @@ in the first step". Written 2026-12-28. The session "EtherCAT architecture expla
 day against 0.0.5's handlers, its Python client and the two application repositories; its findings are worked
 in. You answered its questions on 2026-12-28, in a dialog and then in the chat; section 6 has your words, and
 the table, the gaps and the counts follow them. **The layer is built** (2026-12-29, not yet reviewed):
-`polymx-machine/src/interface_of_0_0_5/`, its tests in `polymx-machine/tests/interface_of_0_0_5.rs`. Section 8
+the crate `polymx-interface-0-0-5` (provisional name), its tests in `polymx-interface-0-0-5/tests/calls.rs`. Section 8
 has what the build settled where this map proposed or left something open.
 
 Paths starting with `server/`, `client/` or `config/` are in the 0.0.5 repository; `flip_controller/`,

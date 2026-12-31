@@ -7,6 +7,7 @@ use common::{DECLARED, families, machine, on_simulated_devices, on_simulated_dev
 use ethercat_devices_beckhoff::SimTerminal;
 use ethercat_realtime::{Identity, SimDevice};
 use ethercat_server::{Arguments, ExtraServices, RunError, SimulatedRing, run};
+use flate2::read::GzDecoder;
 use std::net::TcpListener;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -95,7 +96,7 @@ fn a_server_asked_to_end_stops_its_cycle_and_ends_without_an_error_and_with_its_
     let at_the_end = exchanges.load(Ordering::Relaxed);
     assert!(at_the_end > 0);
     let recording = std::fs::read_dir(&recordings).unwrap().next().unwrap().unwrap().path();
-    let recording = std::fs::read_to_string(recording).unwrap();
+    let recording = std::io::read_to_string(GzDecoder::new(std::fs::File::open(recording).unwrap())).unwrap();
     assert!(recording.lines().any(|line| line.contains(" 1 inputs ")), "{recording}");
     // Many periods later no exchange was added: the cycle is gone.
     std::thread::sleep(100 * machine().period);

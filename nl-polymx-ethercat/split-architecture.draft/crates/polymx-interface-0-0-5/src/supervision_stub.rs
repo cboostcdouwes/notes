@@ -3,7 +3,7 @@
 //! commanded them, and a client of 0.0.5 reports the loss of what it was credited with.
 
 /// The outputs a session is credited with. One the machine lacks is never commanded.
-pub(super) const CREDITED_OUTPUTS: [&str; 12] = [
+pub(crate) const CREDITED_OUTPUTS: [&str; 12] = [
     "FlipperUp",
     "FlipperDown",
     "FlipperVacuum",

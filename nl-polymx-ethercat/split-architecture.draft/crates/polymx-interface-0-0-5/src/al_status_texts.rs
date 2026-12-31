@@ -3,7 +3,7 @@
 //! Documentation, section 8.2.1.
 
 /// The text of a code; `None` for one the documentation doesn't list.
-pub(super) fn text_of(code: u16) -> Option<&'static str> {
+pub(crate) fn text_of(code: u16) -> Option<&'static str> {
     TEXTS.iter().find(|(listed, _)| *listed == code).map(|(_, text)| *text)
 }
 

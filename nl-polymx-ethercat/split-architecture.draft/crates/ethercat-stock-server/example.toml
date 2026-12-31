@@ -1,0 +1,33 @@
+# A clamp with two valves and an end switch, on three terminals.
+
+machine = "clamp"
+period_us = 1000
+
+[[device]]
+position = 0
+model = "EK1100"
+
+[[device]]
+position = 1
+model = "EL1008"
+
+[[device]]
+position = 2
+model = "EL2008"
+
+[signal.Closed]
+device = 1
+channel = 0
+
+[signal.Close]
+device = 2
+channel = 0
+
+[signal.Open]
+device = 2
+channel = 1
+
+# The two valves are never on together.
+[function.ClampValves]
+type = "mutually_exclusive"
+members = ["Close", "Open"]

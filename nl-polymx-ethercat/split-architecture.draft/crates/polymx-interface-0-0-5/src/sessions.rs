@@ -13,7 +13,7 @@ use std::time::{Duration, Instant};
 
 /// An output's or an axis's place, as 0.0.5 names what a session owns: the device's ring
 /// position and the channel. An axis is on channel 0.
-pub(super) type Place = (u16, u32);
+pub(crate) type Place = (u16, u32);
 
 /// How long a session that is credited with something stays without a sign of its client.
 const LEASE: Duration = Duration::from_millis(QUIET_MS as u64);
@@ -25,20 +25,20 @@ const MOST_SESSIONS: usize = 256;
 /// The most characters a session's id has.
 const LONGEST_ID: usize = 128;
 
-pub(super) fn valid_id(id: &str) -> bool {
+pub(crate) fn valid_id(id: &str) -> bool {
     !id.is_empty() && id.len() <= LONGEST_ID && id.bytes().all(|byte| byte.is_ascii_graphic())
 }
 
 /// What a call states to act for a session.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) struct Authority {
+pub(crate) struct Authority {
     pub id: String,
     pub boot_id: String,
     pub generation: u64,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum SessionRefusal {
+pub(crate) enum SessionRefusal {
     /// The id is no id, or a session has it.
     IdNotUsable,
     /// The session expired, was closed, or is of another run of the server.
@@ -48,7 +48,7 @@ pub(super) enum SessionRefusal {
 
 /// What an answer tells of the session it was for.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) struct Receipt {
+pub(crate) struct Receipt {
     pub generation: u64,
     /// Goes up with everything that happens to any session.
     pub revision: u64,
@@ -58,7 +58,7 @@ pub(super) struct Receipt {
     pub commanded: u64,
 }
 
-pub(super) struct SessionShown {
+pub(crate) struct SessionShown {
     pub id: String,
     pub generation: u64,
     pub age: Duration,
@@ -140,7 +140,7 @@ fn control_losses(clients: &Clients) -> FollowedReadings {
 }
 
 /// Every session of the server's run.
-pub(super) struct Sessions {
+pub(crate) struct Sessions {
     boot_id: String,
     state: Mutex<State>,
 }
@@ -296,8 +296,8 @@ impl Sessions {
 
 #[cfg(test)]
 mod tests {
-    use super::super::played_cycle::{PlayedCycle, until};
     use super::*;
+    use crate::played_cycle::{PlayedCycle, until};
     use ethercat_frontend::ClientLimits;
     use ethercat_port::{TargetId, TargetInfo, TargetKind, Value};
 
