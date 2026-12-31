@@ -47,15 +47,6 @@ pub fn is_refused<D: DriveUnderTest>(change: Change, names: &[&str]) {
     State("device.1.position = 1\ndevice.1.model = \"EL1008\"\nsignal.Door = { device = 1, channel = 0, features = [\"positioning\"] }"),
     &["Door"]
 )]
-#[case::a_profile_whose_moves_come_after_the_protection(
-    State(
-        "device.1.position = 1\ndevice.1.model = \"EL1008\"\ndevice.2.position = 2\ndevice.2.model = \"EL2008\"\n\
-         signal.Lower = { device = 2, channel = 0 }\nsignal.Clear = { device = 1, channel = 0 }\n\
-         function.A = { type = \"collision_protection\", axis = \"Axis\", partly_under = { from = 1, to = 2 }, lowers = \"Lower\", confirms_clear = \"Clear\" }\n\
-         function.B = { type = \"move_profile\", axis = \"Axis\" }"
-    ),
-    &["B", "collision_protection"]
-)]
 fn no_axis_starts_with<D: DriveUnderTest>(
     #[values(Ix7nh, Ecomodul)] _drive: D,
     #[case] change: Change,

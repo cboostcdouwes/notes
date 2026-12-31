@@ -819,6 +819,19 @@ mod tests {
         }
     }
 
+    /// CiA 402 (homing mode): attained without Target Reached is a homing whose axis is still on its way.
+    #[test]
+    fn homing_attained_ends_a_homing_only_with_target_reached() {
+        for model in MODELS {
+            let mut axis = homing(model, ENABLED);
+            axis.hears(ENABLED, 100);
+            axis.hears(ENABLED | ACKNOWLEDGE, 100);
+            assert!(axis.shows(AxisState::Homing) && axis.sent().controlword & START != 0);
+            axis.hears(HOMED, 0);
+            axis.hears_until(ENABLED, 0, |axis| axis.shows(AxisState::Idle));
+        }
+    }
+
     /// A drive that is late still shows the mode in between after the next homing was sent.
     #[test]
     fn what_a_drive_shows_of_the_last_run_after_a_mode_in_between_does_not_end_the_next_one() {

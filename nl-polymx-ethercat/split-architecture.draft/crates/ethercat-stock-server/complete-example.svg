@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- The drawing of complete-example.toml for the debug panel. The attributes are described in
+     crates/ethercat-debug-panel/README.md, "The schematic". -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 700 300" font-family="system-ui, sans-serif" font-size="12"
+     fill="none" stroke="currentColor" stroke-width="1.5">
+  <style>
+    text { fill: currentColor; stroke: none; }
+  </style>
+
+  <!-- The stamp, over the stretch of the slide's travel it comes down on: a circle is an output, a square an input. -->
+  <rect x="320" y="40" width="140" height="30" />
+  <text x="365" y="59">Stamp</text>
+  <g data-target="StampUp"><circle cx="485" cy="45" r="6" /><text x="497" y="49">up</text></g>
+  <g data-target="StampDown"><circle cx="485" cy="65" r="6" /><text x="497" y="69">down</text></g>
+  <g data-target="StampAtUp"><rect x="299" y="49" width="12" height="12" /><text x="235" y="59">at the top</text></g>
+  <text x="320" y="30">Pressure</text>
+  <text x="380" y="30" data-target="Pressure" />
+
+  <!-- The slide is drawn where it is at the lower end of its limits, and moves 480 to the right up to the upper end. -->
+  <path d="M60 170 H660" />
+  <g data-target="Slide" data-travel="480 0"><rect x="60" y="140" width="120" height="24" /><text x="105" y="156">Slide</text></g>
+  <g data-target="Suction"><circle cx="66" cy="190" r="6" /><text x="78" y="194">suction</text></g>
+  <text x="560" y="194" data-target="Slide.position" />
+
+  <!-- Two lamps that go up. -->
+  <path d="M20 90 V270 M680 90 V270" />
+  <rect x="12" y="250" width="16" height="16" data-target="LampLeft" data-travel="0 -150" />
+  <rect x="672" y="250" width="16" height="16" data-target="LampRight" data-travel="0 -150" />
+
+  <g data-target="StopButton"><rect x="60" y="250" width="12" height="12" /><text x="78" y="260">stop button</text></g>
+  <g data-target="EmergencyStop"><rect x="180" y="244" width="130" height="24" /><text x="190" y="260">emergency stop</text></g>
+  <text x="320" y="260" data-target="EmergencyStop" />
+</svg>

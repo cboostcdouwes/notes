@@ -16,8 +16,8 @@
 //! [`FunctionBlockTypes`] lists the types a file may name. A block is still code; the file says
 //! which type, under what name, on which signals.
 //!
-//! A `[combined_axis.<name>]` table makes several axes one for clients ([`CombinedAxis`]). It is
-//! made above the port, by the front end; nothing of it is in the [`Config`].
+//! An `[abstraction.<name>]` table is for the machine's own server, which reads what it needs of it
+//! ([`Machine::abstractions`]). A server that makes no abstractions refuses a file with one.
 //!
 //! What is the machine's and not the computer's beside that: `[realtime]`, the sizes of the
 //! realtime part's queues and when control of the machine is lost, and `[clients]`, how long
@@ -28,17 +28,22 @@
 
 #![forbid(unsafe_code)]
 
+mod reference;
 #[cfg_attr(not(feature = "simulated-ring"), path = "no_simulated_ring.rs")]
 mod simulated_ring;
 
+pub use reference::reference;
+use reference::unknown_keys;
 pub use simulated_ring::*;
 
 use ethercat_port::{Limits, Quantity, TargetKind, Value};
 use ethercat_realtime::functions::utility;
 use ethercat_realtime::{AxisSetup, Config, Conversion, Factory, Inverted, Points, RealtimeConfig, Scale};
 use indexmap::IndexMap;
+use schemars::{JsonSchema, Schema, schema_for};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
+use std::num::NonZeroUsize;
 use std::num::{NonZeroI32, NonZeroU32};
 use std::path::Path;
 use std::time::Duration;
@@ -69,79 +74,81 @@ pub struct Machine {
     pub signals: Vec<Signal>,
     /// The file's `[function.<name>]` tables, in file order.
     pub functions: Vec<FunctionBlock>,
-    /// The file's `[combined_axis.<name>]` tables, in file order.
-    pub combined_axes: Vec<CombinedAxis>,
+    /// The file's `[abstraction.<name>]` tables as they are written.
+    pub abstraction: toml::Table,
     /// The file's `[realtime]` table.
     pub realtime: StatedRealtime,
     /// The file's `[clients]` table.
     pub client_limits: StatedClientLimits,
 }
 
-/// The file as it is written. The tables of the devices, the signals, the function blocks and the
-/// combined axes are read one by one, so that a problem in one hides none of another.
-#[derive(Deserialize)]
+/// The keys at the top of the file and its tables.
+// The tables of the devices, the signals and the function blocks are read one by one, so that a problem
+// in one hides none of another.
+#[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct File {
+    /// The machine's name.
     machine: String,
+    /// The period of the cycle, in microseconds.
     period_us: u64,
+    /// The file may leave ring positions out, and the devices there stay in PRE-OP. For a test bench; a
+    /// machine's own file declares its whole ring.
     #[serde(default)]
     allow_undeclared_devices: bool,
+    #[schemars(skip)]
     #[serde(default)]
     device: Vec<toml::Table>,
+    #[schemars(skip)]
     #[serde(default)]
     signal: IndexMap<String, toml::Table>,
+    #[schemars(skip)]
     #[serde(default)]
     function: IndexMap<String, toml::Table>,
+    #[schemars(skip)]
     #[serde(default)]
-    combined_axis: IndexMap<String, toml::Table>,
+    abstraction: toml::Table,
     #[serde(default)]
     realtime: StatedRealtime,
     #[serde(default)]
     clients: StatedClientLimits,
 }
 
-/// One `[function.<name>]` table: a function block of a type the machine's `main` lists.
-#[derive(Debug, Clone, PartialEq, Deserialize)]
+/// A function block: its `type`, and the keys of that type. The blocks run in the order of the file,
+/// and the last has the last word.
+#[derive(Debug, Clone, PartialEq, Deserialize, JsonSchema)]
 pub struct FunctionBlock {
     #[serde(skip)]
     pub name: String,
+    /// One of the types below, or one the machine's own server adds.
     #[serde(rename = "type")]
     pub block_type: String,
     /// The rest of the table: the type's keys.
+    #[schemars(skip)]
     #[serde(flatten)]
     pub keys: toml::Table,
 }
 
-/// One `[combined_axis.<name>]` table: several axes that clients command as one, each of which
-/// stays a signal they command on its own.
-#[derive(Debug, Clone, PartialEq, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct CombinedAxis {
-    #[serde(skip)]
-    pub name: String,
-    /// The group a front end shows it in, with its axes, where they have none of their own.
-    pub group: Option<String>,
-    /// `axes = { Light1 = 0, Light2 = 2000 }`: each axis with where it stands when the combined
-    /// axis stands at 0, in the unit the axes share. A move sends each as much further. The
-    /// position that is read comes from the first.
-    pub axes: IndexMap<String, f64>,
-}
-
-/// What the file states of the realtime part, `None` where it states nothing: the sizes of its
-/// queues, and how long after the last whole exchange control of the machine is lost
-/// ([`Config::control_lost_after`]).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
+/// The sizes of the realtime part's queues, and when control of the machine is lost. What is left out
+/// keeps the server's own value.
+// `None` where the file states nothing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct StatedRealtime {
-    pub max_commands_per_period: Option<usize>,
-    pub max_unprocessed_periods: Option<usize>,
-    pub mailbox_requests: Option<usize>,
+    /// How many commands one period takes: the size of the command queue.
+    pub max_commands_per_period: Option<NonZeroUsize>,
+    /// For how many periods the front end may fall behind before readings are lost.
+    pub max_unprocessed_periods: Option<NonZeroUsize>,
+    /// How many reads and writes of devices' objects may wait.
+    pub mailbox_requests: Option<NonZeroUsize>,
+    /// How long after the last whole exchange with the ring every output goes back to its start value and
+    /// every axis is stopped and switched off.
     pub control_lost_after_ms: Option<u64>,
 }
 
-/// How long clients may keep things waiting, as far as the file states it; `None` where it
-/// states nothing. The front end has the values for what is left out.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
+/// How long clients may keep things waiting. What is left out keeps the server's own value.
+// `None` where the file states nothing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct StatedClientLimits {
     /// How many readings a client may leave unread of what it follows with one call.
@@ -150,21 +157,24 @@ pub struct StatedClientLimits {
     pub queue_wait_ms: Option<u64>,
 }
 
-/// One `[[device]]` table.
-#[derive(Debug, Clone, PartialEq, Deserialize)]
+/// A device on the ring, couplers included, with the keys of its model.
+#[derive(Debug, Clone, PartialEq, Deserialize, JsonSchema)]
 pub struct DeviceEntry {
+    /// Its place in the order of the cable, from 0.
     pub position: u16,
+    /// One of the models below, or one the machine's own server adds.
     pub model: String,
     /// The group a front end shows the device's signals and its own targets in, where a signal
     /// has none of its own.
     pub group: Option<String>,
     /// The rest of the table: the model's configuration.
+    #[schemars(skip)]
     #[serde(flatten)]
     pub config: toml::Table,
 }
 
-/// One `[signal.<name>]` table.
-#[derive(Debug, Clone, PartialEq, Deserialize)]
+/// A signal of a device, with the keys of the device's model.
+#[derive(Debug, Clone, PartialEq, Deserialize, JsonSchema)]
 pub struct Signal {
     #[serde(skip)]
     pub name: String,
@@ -183,6 +193,7 @@ pub struct Signal {
     pub setup: AxisSetup,
     /// The unit the signal is shown in, and what of it the device's numbers stand for. For an
     /// axis, a measurement or a number.
+    #[schemars(with = "Option<ScaleKeys>")]
     pub scale: Option<StatedScale>,
     /// `limits.position = { min = 0, max = 1207 }`, one key per quantity, in the unit the signal is
     /// shown in, both ends included; an end that is left out is open. An axis has a `position`,
@@ -190,6 +201,7 @@ pub struct Signal {
     #[serde(default)]
     pub limits: IndexMap<Quantity, Limits>,
     /// The rest of the table: what wires the signal to its device.
+    #[schemars(skip)]
     #[serde(flatten)]
     pub config: toml::Table,
 }
@@ -207,12 +219,18 @@ pub enum StatedScale {
     Points(Points),
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct ScaleKeys {
+    /// The unit the signal is shown in.
     unit: String,
+    /// So many of the device's units stand for `units` of the signal's. Negative for a device that counts
+    /// the other way round.
     device: Option<NonZeroI32>,
+    /// 1 where it is left out.
     units: Option<NonZeroU32>,
+    /// In place of `device`, for a number and not for an axis: `[[0, 100], [32767, 35]]`, the device's
+    /// number and the value it stands for, straight between two points.
     points: Option<Vec<[f64; 2]>>,
 }
 
@@ -268,6 +286,9 @@ trait Family: Send + Sync + Simulated {
     /// Reads the device's table and its signals' tables into the family's own types and adds
     /// the device to the configuration, or keeps the problems there.
     fn add(&self, config: &mut Config, device: &DeviceEntry, signals: &[&Signal]);
+
+    /// What the family's part of a device's table and of a signal's table holds.
+    fn keys(&self) -> [Schema; 2];
 }
 
 fn read<C: DeserializeOwned>(table: &toml::Table) -> Result<C, String> {
@@ -277,19 +298,31 @@ fn read<C: DeserializeOwned>(table: &toml::Table) -> Result<C, String> {
 impl<F> Family for F
 where
     F: Factory + Clone + Simulated,
-    F::Config: DeserializeOwned,
-    F::Wiring: DeserializeOwned,
+    F::Config: DeserializeOwned + JsonSchema,
+    F::Wiring: DeserializeOwned + JsonSchema,
 {
     fn models(&self) -> Vec<&'static str> {
         Factory::models(self)
     }
 
+    fn keys(&self) -> [Schema; 2] {
+        [schema_for!(F::Config), schema_for!(F::Wiring)]
+    }
+
     fn add(&self, config: &mut Config, device: &DeviceEntry, signals: &[&Signal]) {
-        let mut problems = Vec::new();
-        let table = read::<F::Config>(&device.config);
-        let table = table.map_err(|problem| problems.push(problem)).ok();
+        let [device_keys, signal_keys] = self.keys();
+        let mut problems = unknown_keys(&device.config, [&schema_for!(DeviceEntry), &device_keys]);
+        // A table with an unknown key is not read further: that would name the key again.
+        let table = problems.is_empty().then(|| read::<F::Config>(&device.config));
+        let table = table.and_then(|table| table.map_err(|problem| problems.push(problem)).ok());
         let mut wired = Vec::new();
+        let every_signals_keys = schema_for!(Signal);
         for signal in signals {
+            let unknown = unknown_keys(&signal.config, [&every_signals_keys, &signal_keys]);
+            if !unknown.is_empty() {
+                problems.extend(unknown.iter().map(|problem| format!("{}: {problem}", signal.name)));
+                continue;
+            }
             match read::<F::Wiring>(&signal.config) {
                 Ok(wiring) => wired.push(ethercat_realtime::Signal {
                     name: signal.name.clone(),
@@ -328,8 +361,8 @@ impl Families {
     pub fn family<F>(mut self, factory: F) -> Families
     where
         F: Factory + Clone + Simulated,
-        F::Config: DeserializeOwned,
-        F::Wiring: DeserializeOwned,
+        F::Config: DeserializeOwned + JsonSchema,
+        F::Wiring: DeserializeOwned + JsonSchema,
     {
         for model in Factory::models(&factory) {
             assert!(self.of(model).is_none(), "device model {model} is registered twice");
@@ -350,11 +383,17 @@ impl Families {
 /// Adds one block of a type to the configuration, from the block's name and its keys.
 type AddBlock = Box<dyn Fn(&mut Config, &str, &toml::Table) -> Result<(), String> + Send + Sync>;
 
+struct BlockType {
+    name: &'static str,
+    keys: Schema,
+    add: AddBlock,
+}
+
 /// The function block types a machine file may name. A machine's `main` builds the list: the
 /// types every machine can use, and the machine's own.
 #[derive(Default)]
 pub struct FunctionBlockTypes {
-    types: Vec<(&'static str, AddBlock)>,
+    types: Vec<BlockType>,
 }
 
 impl FunctionBlockTypes {
@@ -364,9 +403,8 @@ impl FunctionBlockTypes {
     }
 
     /// The types the realtime crate's `functions::utility` has: `mutually_exclusive`
-    /// ([`MutuallyExclusiveKeys`]), `held_guard` ([`HeldGuardKeys`]), `collision_protection`
-    /// ([`CollisionProtectionKeys`]), `move_profile` ([`MoveProfileKeys`]) and `fallback`
-    /// ([`FallbackKeys`]).
+    /// ([`MutuallyExclusiveKeys`]), `held_guard` ([`HeldGuardKeys`]), `move_profile`
+    /// ([`MoveProfileKeys`]) and `fallback` ([`FallbackKeys`]).
     pub fn every_machines() -> FunctionBlockTypes {
         FunctionBlockTypes::new()
             .block_type("mutually_exclusive", |config, name, keys: MutuallyExclusiveKeys| {
@@ -378,17 +416,6 @@ impl FunctionBlockTypes {
                     keys.require.iter().map(|(signal, level)| (signal.as_str(), *level)).collect();
                 let refuse: Vec<&str> = keys.refuse.iter().map(String::as_str).collect();
                 utility::held_guard(config, name, &require, &refuse);
-            })
-            .block_type("collision_protection", |config, name, keys: CollisionProtectionKeys| {
-                let partly_under = keys.partly_under.from..=keys.partly_under.to;
-                utility::collision_protection(
-                    config,
-                    name,
-                    &keys.axis,
-                    partly_under,
-                    &keys.lowers,
-                    &keys.confirms_clear,
-                );
             })
             .block_type("move_profile", |config, name, keys: MoveProfileKeys| {
                 utility::move_profile(config, name, &keys.axis);
@@ -405,7 +432,7 @@ impl FunctionBlockTypes {
     /// Lets machine files name the type `name`. `add` adds one block of it to the
     /// configuration, from the block's name and the keys of its table, read into `K`: a `K`
     /// that refuses unknown fields makes a misspelt key a problem.
-    pub fn block_type<K: DeserializeOwned>(
+    pub fn block_type<K: DeserializeOwned + JsonSchema>(
         mut self,
         name: &'static str,
         add: impl Fn(&mut Config, &str, K) + Send + Sync + 'static,
@@ -415,82 +442,67 @@ impl FunctionBlockTypes {
             add(config, block, read::<K>(keys)?);
             Ok(())
         };
-        self.types.push((name, Box::new(add)));
+        self.types.push(BlockType { name, keys: schema_for!(K), add: Box::new(add) });
         self
     }
 
     fn of(&self, name: &str) -> Option<&AddBlock> {
-        let listed = self.types.iter().find(|(listed, _)| *listed == name);
-        listed.map(|(_, add)| add)
+        self.types.iter().find(|listed| listed.name == name).map(|listed| &listed.add)
     }
 
     pub fn names(&self) -> Vec<&'static str> {
-        self.types.iter().map(|(name, _)| *name).collect()
+        self.types.iter().map(|listed| listed.name).collect()
     }
 }
 
-/// The keys of a `mutually_exclusive` block: the outputs of which at most one is on.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+/// Refuses to switch an output on while another of its members is on.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct MutuallyExclusiveKeys {
+    /// The outputs of which at most one is on.
     pub members: Vec<String>,
 }
 
-/// The keys of a `held_guard` block: `require = { DoorClosed = true }`, the levels that must
-/// hold when a client applies the guard, and `refuse`, the targets it then holds.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+/// A guard a client applies and releases, which refuses commands in between.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct HeldGuardKeys {
+    /// `{ DoorClosed = true }`: the levels that must hold when a client applies the guard.
     #[serde(default)]
     pub require: IndexMap<String, bool>,
+    /// The signals that take no command while it is applied.
     pub refuse: Vec<String>,
 }
 
-/// The keys of a `collision_protection` block: `axis`, the axis that passes under an actuator;
-/// `partly_under = { from = 500, to = 1200 }`, where the axis is partly under it; `lowers`,
-/// the output that lowers the actuator; `confirms_clear`, the input that is on while the
-/// actuator is out of the axis's path.
-#[derive(Debug, Clone, PartialEq, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct CollisionProtectionKeys {
-    pub axis: String,
-    pub partly_under: Stretch,
-    pub lowers: String,
-    pub confirms_clear: String,
-}
-
-/// A stretch of an axis's travel, in the axis's unit, both positions included.
-#[derive(Debug, Clone, Copy, PartialEq, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Stretch {
-    pub from: f64,
-    pub to: f64,
-}
-
-/// The keys of a `move_profile` block: its axis. The speed changes are a client's to send.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+/// Moves of an axis that change speed on the way. A client sends the changes with each move. It comes
+/// before a block that stops the same axis.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct MoveProfileKeys {
+    /// The axis it moves.
     pub axis: String,
 }
 
-/// The keys of a `fallback` block: `quiet_ms`, how long the heartbeat may keep one level; and for
-/// while the clients are quiet `set = { Valve = false, Light = 1000 }`, what outputs are set to,
-/// `hold`, the outputs that keep what they have, and `stop`, the axes that are stopped.
-#[derive(Debug, Clone, PartialEq, Deserialize)]
+/// What happens when no client toggles `<name>.heartbeat` any more. What it lists refuses commands until
+/// the heartbeat is back. It comes last.
+#[derive(Debug, Clone, PartialEq, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct FallbackKeys {
+    /// How long the heartbeat may keep one level, in milliseconds.
     pub quiet_ms: u64,
+    /// `{ Valve = false, Light = 1000 }`: what outputs are set to.
     #[serde(default)]
     pub set: IndexMap<String, SetTo>,
+    /// The outputs that keep what they have.
     #[serde(default)]
     pub hold: Vec<String>,
+    /// The axes that are stopped.
     #[serde(default)]
     pub stop: Vec<String>,
 }
 
 /// An output's value as the file writes it.
-#[derive(Debug, Clone, Copy, PartialEq, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Deserialize, JsonSchema)]
 #[serde(untagged)]
 pub enum SetTo {
     Boolean(bool),
@@ -558,12 +570,6 @@ impl Machine {
             functions.extend(block.map(|block| FunctionBlock { name, ..block }));
         }
 
-        let mut combined_axes = Vec::new();
-        for (name, table) in file.combined_axis {
-            let combined = read_named::<CombinedAxis>(&format!("combined axis {name}"), &table, &mut errors);
-            combined_axes.extend(combined.map(|combined| CombinedAxis { name, ..combined }));
-        }
-
         if !errors.is_empty() {
             return Err(LoadError(errors));
         }
@@ -574,7 +580,7 @@ impl Machine {
             devices,
             signals,
             functions,
-            combined_axes,
+            abstraction: file.abstraction,
             realtime: file.realtime,
             client_limits: file.clients,
         })
@@ -584,9 +590,13 @@ impl Machine {
     pub fn realtime(&self, given: RealtimeConfig) -> RealtimeConfig {
         let stated = self.realtime;
         RealtimeConfig {
-            max_commands_per_period: stated.max_commands_per_period.unwrap_or(given.max_commands_per_period),
-            max_unprocessed_periods: stated.max_unprocessed_periods.unwrap_or(given.max_unprocessed_periods),
-            mailbox_requests: stated.mailbox_requests.unwrap_or(given.mailbox_requests),
+            max_commands_per_period: stated
+                .max_commands_per_period
+                .map_or(given.max_commands_per_period, NonZeroUsize::get),
+            max_unprocessed_periods: stated
+                .max_unprocessed_periods
+                .map_or(given.max_unprocessed_periods, NonZeroUsize::get),
+            mailbox_requests: stated.mailbox_requests.map_or(given.mailbox_requests, NonZeroUsize::get),
             ..given
         }
     }
@@ -625,6 +635,12 @@ impl Machine {
             };
             config.function_block(&block.name, |config| add(config, &block.name, &block.keys));
         }
+    }
+
+    /// The file's `[abstraction]` tables, read into what the machine's own server takes: a `K` that
+    /// refuses unknown fields makes a misspelt name a problem.
+    pub fn abstractions<K: DeserializeOwned>(&self) -> Result<K, LoadError> {
+        read(&self.abstraction).map_err(|problem| LoadError(vec![format!("abstraction: {problem}")]))
     }
 
     pub fn device(&self, position: u16) -> Option<&DeviceEntry> {

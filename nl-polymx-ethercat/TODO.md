@@ -82,8 +82,10 @@
 - [x] Usability test (user, 2026-12-31): the machine works, 48 of our 49 machine tests pass on the agent's file ([task, result and report](usability-test-2026-12-31/result/REPORT.md))
 - [x] An axis that loses power or torque before it stopped homes again, on every drive (user, 2026-12-31)
 - [x] The bypass of the sled and the flipper stays as it is: nothing switches the protection on by itself (user, 2026-12-31)
-- [ ] From the usability test (user: yes, 2026-12-31): a reference of the machine file, generated from the code; a complete example that a test checks, in place of `machines/demo.toml`; the misleading messages of `--check`
-- [ ] Recordings played back in the debug panel, in a crate that can be left out (user, 2026-12-31)
+- [x] From the usability test (user: yes, 2026-12-31): a complete example that a test checks, `ethercat-stock-server/complete-example.toml`, in place of `machines/demo.toml`; the misleading messages of `--check`
+- [x] The reference of the machine file, generated from the code (2026-12-31): `machine-file-reference` in the stock server's crate; [what it printed that day](split-architecture.machine-file-reference.preview.md)
+- [x] Recordings played back in the debug panel, in a crate that can be left out: `ethercat-playback` (2026-12-31)
+- [ ] User: decide whether `ethercat-playback` stays
 - [ ] User: decide on the section "Tests" of that report
 - [x] The lights' moves at a lower acceleration than their homing (2026-12-30, `LIGHTS_MOVE_ACCELERATION_UM_S2`)
 - [ ] Findings of the [review of the draft](split-architecture.review.md) (2026-12-29): 13 to fix before the machine, 6 checks on the machine

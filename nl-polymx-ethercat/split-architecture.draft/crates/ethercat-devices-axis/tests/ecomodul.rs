@@ -470,6 +470,19 @@ fn moves_replaced_again_and_again_are_not_given_up() {
 // -- the speed and the acceleration of a move --
 
 #[test]
+fn a_move_that_replaces_another_is_made_at_the_settings_of_its_own() {
+    let mut rig = moving();
+    assert_eq!(object(&rig, 0x6083), ACCELERATION / 16);
+    assert_eq!(set(&mut rig, 1, MOVE_ACCELERATION, ACCELERATION / 2), Some(Outcome::Applied));
+    assert_eq!(set(&mut rig, 1, MOVE_SPEED, SPEED / 2), Some(Outcome::Applied));
+    assert_eq!(command(&mut rig, 1, move_to(400_000)), Some(Outcome::Applied));
+    let slower = i32::try_from(SPEED / 2).unwrap();
+    rig.step_until("the axis has the new speed", 200, |rig| axis(rig, 1).speed == slower);
+    assert_eq!(axis(&rig, 1).state, AxisState::Moving);
+    assert_eq!([object(&rig, 0x6083), object(&rig, 0x6084)], [ACCELERATION / 32; 2]);
+}
+
+#[test]
 fn before_a_setting_is_written_a_move_is_made_at_the_highest_the_machine_states() {
     let mut rig = homed();
     let mut fastest = 0;

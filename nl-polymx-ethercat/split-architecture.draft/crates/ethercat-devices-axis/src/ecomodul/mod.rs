@@ -63,7 +63,7 @@ const MAX_CURRENT: i16 = 16383;
 
 /// When an end stop homing method counts the end stop as found (0x2699).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[cfg_attr(feature = "machine-file", derive(serde::Deserialize))]
+#[cfg_attr(feature = "machine-file", derive(schemars::JsonSchema, serde::Deserialize))]
 #[cfg_attr(feature = "machine-file", serde(deny_unknown_fields))]
 pub struct EndStopCurrent {
     /// Motor current (0x2699:01), in the drive's current scale (0..=16383, see 0x6078 in the
@@ -100,7 +100,7 @@ const INPUTS: u8 = 8;
 
 /// A switch wired to one of the drive's digital inputs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[cfg_attr(feature = "machine-file", derive(serde::Deserialize))]
+#[cfg_attr(feature = "machine-file", derive(schemars::JsonSchema, serde::Deserialize))]
 #[cfg_attr(feature = "machine-file", serde(deny_unknown_fields))]
 pub struct InputSwitch {
     /// The input, numbered across the whole module as the drive and ECOSTUDIO number them
@@ -115,7 +115,7 @@ pub struct InputSwitch {
 /// the input functions across a power cycle (the manual does not mark 0x2169 as stored). Every
 /// input not named here gets no function.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-#[cfg_attr(feature = "machine-file", derive(serde::Deserialize))]
+#[cfg_attr(feature = "machine-file", derive(schemars::JsonSchema, serde::Deserialize))]
 #[cfg_attr(feature = "machine-file", serde(deny_unknown_fields))]
 pub struct InputSwitches {
     pub positive_limit: Option<InputSwitch>,
@@ -169,7 +169,7 @@ impl InputSwitches {
 /// What the module's table states of one of its axes: how the axis's channel of the drive is
 /// set. Its entry in [`EcomodulConfig`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[cfg_attr(feature = "machine-file", derive(serde::Deserialize))]
+#[cfg_attr(feature = "machine-file", derive(schemars::JsonSchema, serde::Deserialize))]
 #[cfg_attr(feature = "machine-file", serde(deny_unknown_fields))]
 pub struct AxisChannel {
     /// The drive's position scale: increments per motor revolution (0x608F:01), written at
@@ -315,12 +315,12 @@ impl Drive for Ecomodul {
 #[derive(Debug, Clone, Copy)]
 pub struct EcomodulFactory;
 
-/// The module's configuration: one [`AxisChannel`] per axis that has a signal, under the
-/// axis's number. In a machine file a `[device.axis.<n>]` table.
+/// How the module's axes are set.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
-#[cfg_attr(feature = "machine-file", derive(serde::Deserialize))]
+#[cfg_attr(feature = "machine-file", derive(schemars::JsonSchema, serde::Deserialize))]
 #[cfg_attr(feature = "machine-file", serde(deny_unknown_fields))]
 pub struct EcomodulConfig {
+    /// One table per axis that has a signal, under the axis's number: `axis.1` and `axis.2`.
     #[cfg_attr(feature = "machine-file", serde(default))]
     pub axis: BTreeMap<String, AxisChannel>,
 }
@@ -328,9 +328,10 @@ pub struct EcomodulConfig {
 /// What wires a signal to the module: which axis it is, and what its table states of that
 /// axis beside what every axis's does: what is wired to the axis, and its motor.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[cfg_attr(feature = "machine-file", derive(serde::Deserialize))]
+#[cfg_attr(feature = "machine-file", derive(schemars::JsonSchema, serde::Deserialize))]
 #[cfg_attr(feature = "machine-file", serde(deny_unknown_fields))]
 pub struct AxisWiring {
+    /// Which axis of the module: 1 or 2.
     pub axis: usize,
     /// When a homing method that drives into an end stop counts it as found. Required by those
     /// methods, refused by the others.

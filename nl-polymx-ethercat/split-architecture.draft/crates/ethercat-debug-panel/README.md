@@ -130,11 +130,11 @@ attribute, an `href` or `src` that leaves the file (anything but `#…` or `data
 a document type or entity declaration. Nothing is stripped: the file is served as it is or not
 at all. The page drops the same elements and attributes again when it takes the drawing in.
 
-### An example: the PolyMX machine
+### Examples
 
-A drawing belongs to its machine and is kept with it. The PolyMX machine's,
-`crates/polymx-machine/polymx-schematic.svg`, uses every attribute above; its header says what it
-shows and where that comes from.
+A drawing belongs to its machine and is kept with it. A small one to start from is
+`crates/ethercat-stock-server/complete-example.svg`. The PolyMX machine's,
+`crates/polymx-machine/polymx-schematic.svg`, uses every attribute above.
 
 ```
 ethercat-debug-panel --server 127.0.0.1:50051 --schematic crates/polymx-machine/polymx-schematic.svg

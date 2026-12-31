@@ -1,5 +1,5 @@
 //! Abstractions: targets the machine's crate makes of the machine's own targets, such as
-//! several axes as one ([`combined_axis`](crate::combined_axis)). To a client such a target is
+//! the two axes of a lift as one. To a client such a target is
 //! described, commanded and followed like any other.
 
 use ethercat_port::{Description, Outcome, Reading, Reason, TargetId, TargetInfo, Value};

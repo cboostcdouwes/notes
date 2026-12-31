@@ -95,7 +95,7 @@ gzip --keep recordings/*.txt
 ```
 
 Take the files of `recordings/` along with the logs. A killed server loses the last tenth of a second. What to do
-with them: `ethercat-bus-recorder/README.md` and `ethercat-driver-recorder/README.md`.
+with them: `ethercat-recorder/README.md` and `ethercat-driver-recorder/README.md`.
 
 ## Back to 0.0.5
 

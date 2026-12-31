@@ -7,6 +7,7 @@ use ethercat_devices_beckhoff::{BLOCK_DIAGNOSIS, SimEk1960, SimEl6224, SimTermin
 use ethercat_devices_iolink::smart_sensor::{Measured, SimProfileSensor};
 use ethercat_frontend::{ClientLimits, Clients, NotQueued};
 use ethercat_machine_file::{Machine, Signal};
+use ethercat_port::axis_condition::DRIVE_FAULT;
 use ethercat_port::axis_part::{MOVE_ACCELERATION, MOVE_SPEED, POSITION, SAFE_TORQUE_OFF};
 use ethercat_port::bus_target::CONTROL_LOSS;
 use ethercat_port::{
@@ -16,11 +17,10 @@ use ethercat_port::{
 use ethercat_realtime::{
     AxisReading, Config, Conversion, CycleThread, OUTPUTS_LET_GO_AFTER, RealtimeConfig, SimBus, SimDevice, SimHandle,
 };
-use ethercat_server::add_combined_axes;
 use ethercat_testkit::{CountingAllocator, Rig, wait_until_in_control};
 use polymx_machine::{
-    LIGHT_LIFT, LIGHTS, MACHINE_FILE, SLED, SLED_PROFILE, at_stop, distance, distance_quality, families,
-    function_block_types,
+    LIGHT_LIFT, LIGHTS, MACHINE_FILE, PROTECTION_BYPASSED, SLED, SLED_PROFILE, add_function_blocks, at_stop, distance,
+    distance_quality, families, light_lift,
 };
 use std::time::Duration;
 
@@ -58,7 +58,7 @@ fn stated(name: &str) -> Signal {
 fn without_a_client(machine: &str) -> Config {
     let file = Machine::parse(machine).expect("the machine file loads");
     let mut config = file.config(&polymx_machine::families());
-    file.function_blocks(&mut config, &function_block_types());
+    add_function_blocks(&file, &mut config);
     config
 }
 
@@ -757,39 +757,218 @@ fn the_sleds_move_profile_is_a_function_block_of_the_file_under_the_name_the_cod
 
 // -- the sled and the flipper --
 
-/// The file's block that protects the sled and the flipper against each other.
-fn protection() -> toml::Table {
-    let file: toml::Table = machine_file().parse().unwrap();
-    file["function"][SLED_FLIPPER_PROTECTION].as_table().unwrap().clone()
+/// Where the sled is partly under the flipper, both ends included, as the file states it.
+fn partly_under() -> [i32; 2] {
+    let block = &blocks_of_type("collision_protection")[0].1;
+    ["from", "to"].map(|end| block["partly_under"][end].as_integer().unwrap() as i32)
 }
 
-fn refused_by_the_protection(rig: &Rig, outcome: Option<Outcome>) -> bool {
-    let block = rig.function(SLED_FLIPPER_PROTECTION);
-    matches!(outcome, Some(Outcome::Rejected(Reason::Refused { function, .. })) if function == block)
+const LOWERS: &str = "FlipperDown";
+const CONFIRMS_CLEAR: &str = "FlipperAtUp";
+
+fn bypass() -> String {
+    format!("{SLED_FLIPPER_PROTECTION}.bypass")
 }
 
-#[test]
-fn the_flipper_is_not_lowered_while_the_sled_stands_partly_under_it() {
-    let block = protection();
-    let from = i32::try_from(block["partly_under"]["from"].as_integer().unwrap()).unwrap();
-    let mut rig = started(machine());
-    home_sled(&mut rig);
-    assert_eq!(command(&mut rig, SLED, sled_to(from)), Some(Outcome::Applied));
-    rig.step_until("the sled stands partly under the flipper", 2000, |rig| {
-        axis(rig, SLED).state == AxisState::Idle && axis(rig, SLED).position == from
+/// The machine with a sled of which the file states whether its reference holds without power.
+fn with_a_sled_that_keeps_its_reference(keeps: bool) -> Config {
+    let mut file: toml::Table = machine_file().parse().unwrap();
+    file["signal"][SLED].as_table_mut().unwrap().insert("keeps_reference".into(), keeps.into());
+    config(&file.to_string())
+}
+
+/// What a refusal by the protection says; `None` where the command was applied.
+fn refused_with(rig: &Rig, outcome: Option<Outcome>) -> Option<&'static str> {
+    match outcome {
+        Some(Outcome::Applied) => None,
+        Some(Outcome::Rejected(Reason::Refused { function, why }))
+            if function == rig.function(SLED_FLIPPER_PROTECTION) =>
+        {
+            Some(why)
+        }
+        other => panic!("neither applied nor refused by the protection: {other:?}"),
+    }
+}
+
+/// What the sled does when the flipper is told to go down.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum SledWhen {
+    NotHomed,
+    StandsAt(i32),
+    /// Sent off and not moving yet.
+    SentOff,
+    Moves,
+    SwitchedOffAt(i32, KeepsReference),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum KeepsReference {
+    Yes,
+    No,
+}
+
+fn stand_at(rig: &mut Rig, position: i32) {
+    assert_eq!(command(rig, SLED, sled_to(position)), Some(Outcome::Applied));
+    rig.step_until("the sled stands there", 2000, |rig| {
+        axis(rig, SLED).state == AxisState::Idle && axis(rig, SLED).position == position
     });
-    let lowered = rig.command(block["lowers"].as_str().unwrap(), Value::Boolean(true));
-    assert!(refused_by_the_protection(&rig, lowered), "{lowered:?}");
+}
+
+fn with_the_sled(when: SledWhen) -> Rig {
+    let keeps = matches!(when, SledWhen::SwitchedOffAt(_, KeepsReference::Yes));
+    let mut rig = started(with_a_sled_that_keeps_its_reference(keeps));
+    if when == SledWhen::NotHomed {
+        return rig;
+    }
+    home_sled(&mut rig);
+    match when {
+        SledWhen::NotHomed => {}
+        SledWhen::StandsAt(position) => stand_at(&mut rig, position),
+        SledWhen::SentOff | SledWhen::Moves => {
+            // It ends before the sled is under the flipper.
+            assert_eq!(command(&mut rig, SLED, sled_to(partly_under()[0] - 1)), Some(Outcome::Applied));
+            rig.step_until("the sled is on its way", 200, |rig| axis(rig, SLED).state == AxisState::Moving);
+            assert_eq!(axis(&rig, SLED).speed, 0);
+            if when == SledWhen::Moves {
+                rig.step_until("the sled picks up speed", 200, |rig| axis(rig, SLED).speed >= 50);
+            }
+        }
+        SledWhen::SwitchedOffAt(position, _) => {
+            stand_at(&mut rig, position);
+            assert_eq!(command(&mut rig, SLED, AxisCommand::Disable), Some(Outcome::Applied));
+            rig.step_until("the sled is off", 20, |rig| axis(rig, SLED).state == AxisState::Disabled);
+        }
+    }
+    rig
 }
 
 #[test]
-fn the_sled_does_not_move_while_the_flipper_is_not_confirmed_up() {
-    let mut rig = started(machine());
+fn the_flipper_is_lowered_only_where_the_sled_is_known_to_stand_clear_of_it_or_the_protection_is_bypassed() {
+    let [from, to] = partly_under();
+    for (when, lowers) in [
+        (SledWhen::NotHomed, false),
+        (SledWhen::StandsAt(from - 1), true),
+        (SledWhen::StandsAt(from), false),
+        (SledWhen::StandsAt(to), false),
+        (SledWhen::StandsAt(to + 1), true),
+        (SledWhen::SentOff, false),
+        (SledWhen::Moves, false),
+        (SledWhen::SwitchedOffAt(from - 1, KeepsReference::Yes), true),
+        (SledWhen::SwitchedOffAt(from, KeepsReference::Yes), false),
+        (SledWhen::SwitchedOffAt(from - 1, KeepsReference::No), false),
+    ] {
+        let mut rig = with_the_sled(when);
+        let lowered = rig.command(LOWERS, Value::Boolean(true));
+        let refused = refused_with(&rig, lowered);
+        assert_eq!(refused.is_none(), lowers, "{when:?}: {refused:?}");
+        assert_eq!(rig.reading(LOWERS).value, Value::Boolean(lowers), "{when:?}");
+        if let Some(why) = refused {
+            assert!(why.contains(&bypass()), "{when:?}: {why}");
+            assert_eq!(rig.command(&bypass(), Value::Boolean(true)), Some(Outcome::Applied));
+            assert_eq!(rig.command(LOWERS, Value::Boolean(true)), Some(Outcome::Applied), "{when:?}");
+        }
+    }
+}
+
+#[test]
+fn the_sled_is_sent_off_only_while_the_flipper_is_confirmed_up_and_not_told_to_go_down_or_the_protection_is_bypassed() {
+    for (confirmed_up, told_down, names) in [
+        (true, false, None),
+        (false, false, Some(CONFIRMS_CLEAR)),
+        (true, true, Some(LOWERS)),
+        (false, true, Some(LOWERS)),
+    ] {
+        for moving in [sled_to(partly_under()[0] - 1), AxisCommand::Home] {
+            let mut rig = started(machine());
+            home_sled(&mut rig);
+            assert_eq!(rig.command(LOWERS, Value::Boolean(told_down)), Some(Outcome::Applied));
+            set_flipper_up(&rig, confirmed_up);
+            rig.steps(2);
+            let sent = command(&mut rig, SLED, moving);
+            let refused = refused_with(&rig, sent);
+            assert_eq!(refused.is_some(), names.is_some(), "{confirmed_up} {told_down} {moving:?}: {refused:?}");
+            if let (Some(why), Some(name)) = (refused, names) {
+                assert!(why.contains(name) && why.contains(&bypass()), "{why}");
+                assert_eq!(rig.command(&bypass(), Value::Boolean(true)), Some(Outcome::Applied));
+                assert_eq!(command(&mut rig, SLED, moving), Some(Outcome::Applied), "{moving:?}");
+            }
+        }
+    }
+    let mut rig = with_the_sled(SledWhen::StandsAt(partly_under()[0] - 1));
     set_flipper_up(&rig, false);
-    assert_eq!(command(&mut rig, SLED, AxisCommand::Enable), Some(Outcome::Applied));
-    rig.step_until("the sled is powered", 50, |rig| axis(rig, SLED).state != AxisState::Disabled);
-    let homed = command(&mut rig, SLED, AxisCommand::Home);
-    assert!(refused_by_the_protection(&rig, homed), "{homed:?}");
+    rig.steps(2);
+    assert_eq!(command(&mut rig, SLED, AxisCommand::Disable), Some(Outcome::Applied));
+}
+
+#[test]
+fn a_moving_sled_is_stopped_once_the_flipper_is_not_confirmed_up_or_is_told_to_go_down() {
+    let far = partly_under()[0] - 1;
+    let loses_its_switch: fn(&mut Rig) = |rig| set_flipper_up(rig, false);
+    let is_told_to_go_down: fn(&mut Rig) = |rig| {
+        for (signal, level) in [(bypass(), true), (LOWERS.to_owned(), true), (bypass(), false)] {
+            assert_eq!(rig.command(&signal, Value::Boolean(level)), Some(Outcome::Applied), "{signal}");
+        }
+    };
+    for flipper in [loses_its_switch, is_told_to_go_down] {
+        let mut rig = with_the_sled(SledWhen::Moves);
+        flipper(&mut rig);
+        rig.step_until("the sled stands", 200, |rig| axis(rig, SLED).state == AxisState::Idle);
+        assert!(axis(&rig, SLED).position < far, "{}", axis(&rig, SLED).position);
+        assert_eq!(axis(&rig, SLED).target, None);
+    }
+}
+
+#[test]
+fn a_bypassed_protection_shows_as_a_condition_of_the_sled() {
+    let mut rig = started(machine());
+    let condition = format!("{SLED}.{PROTECTION_BYPASSED}");
+    let described = |name: &str| {
+        let description = &rig.port.description;
+        let target = &description.targets[usize::from(description.target(name).unwrap())];
+        (target.kind, target.origin, target.device, target.part_of)
+    };
+    // As a condition the sled's own driver declares.
+    assert_eq!(described(&condition), described(&format!("{SLED}.{DRIVE_FAULT}")));
+    for level in [false, true, false] {
+        assert_eq!(rig.command(&bypass(), Value::Boolean(level)), Some(Outcome::Applied));
+        assert_eq!(rig.reading(&condition).value, Value::Boolean(level));
+    }
+}
+
+/// What stops the start of the machine with its file changed so.
+fn problems_with(change: impl FnOnce(&mut toml::Table)) -> String {
+    let mut file: toml::Table = machine_file().parse().unwrap();
+    change(&mut file);
+    let problems = ethercat_realtime::check(without_a_client(&file.to_string())).err();
+    problems.map(|error| error.to_string()).unwrap_or_default()
+}
+
+#[test]
+fn a_protection_that_would_not_protect_stops_the_start() {
+    assert_eq!(problems_with(|_| ()), "");
+    let changed = |key: &'static str, value: &'static str| {
+        problems_with(move |file| {
+            let value: toml::Table = format!("value = {value}").parse().unwrap();
+            file["function"][SLED_FLIPPER_PROTECTION][key] = value["value"].clone();
+        })
+    };
+    let without_a_stretch = problems_with(|file| {
+        file["function"][SLED_FLIPPER_PROTECTION].as_table_mut().unwrap().remove("partly_under");
+    });
+    // The profile's moves would then have the last word over the protection's stop.
+    let before_the_profile = problems_with(|file| {
+        let blocks = file["function"].as_table_mut().unwrap();
+        let profile = blocks.remove(SLED_PROFILE).unwrap();
+        blocks.insert(SLED_PROFILE.into(), profile);
+    });
+    for (told, named) in [
+        (changed("partly_under", "{ from = 2, to = 1 }"), SLED_FLIPPER_PROTECTION),
+        (changed("confirms_clear", "\"FlipperAtUpp\""), "FlipperAtUpp"),
+        (without_a_stretch, "partly_under"),
+        (before_the_profile, SLED_PROFILE),
+    ] {
+        assert!(told.contains(named), "{named}: {told:?}");
+    }
 }
 
 // -- clients that go quiet --
@@ -950,15 +1129,12 @@ fn a_light_bar_is_commanded_as_a_brightness_which_falls_with_its_voltage() {
 
 /// How much higher the second light goes than the first, as the file states it.
 fn second_light_higher_by() -> i32 {
-    let file = Machine::parse(&machine_file()).unwrap();
-    let lift = file.combined_axes.iter().find(|combined| combined.name == LIGHT_LIFT).unwrap();
-    lift.axes[LIGHTS[1]] as i32
+    polymx_machine::second_light_higher_by(&Machine::parse(&machine_file()).unwrap()).unwrap() as i32
 }
 
 fn with_the_lift() -> WithTheLift {
     let mut config = machine();
-    let mut lift = Vec::new();
-    add_combined_axes(&Machine::parse(&machine_file()).unwrap(), &mut config, &mut lift);
+    let lift = light_lift(&mut config, second_light_higher_by().into());
     let (bus, sim) = SimBus::with_ring(ring(&machine_file()), config.period());
     let (port, cycle) = ethercat_realtime::start(config, bus, RealtimeConfig::default()).unwrap();
     wait_until_in_control(&sim);

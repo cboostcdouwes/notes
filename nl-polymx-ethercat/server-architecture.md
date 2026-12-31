@@ -811,6 +811,7 @@ everything the start would report before it touches the bus, and exits; and `--d
 machine's description and exits.
 
 - A machine file is checked without a bus: steps 2 to 5 need none, and `--check` stops there.
+- Which keys a file may hold is printed from the code (`machine-file-reference`; the stock server's README).
 - A test does the same with a simulated ring and no front end, or runs the whole of it with `--sim`.
 - A wrong signal name is reported at the start, with every other problem of the configuration, and not at
   the call that asks for its handle.

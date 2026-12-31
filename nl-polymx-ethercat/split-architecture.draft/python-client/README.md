@@ -64,8 +64,9 @@ with connect("127.0.0.1:50051", targets=["Sled", "Sled.move_speed", "Sled.positi
   and `.queued` is false where nothing of the call reached the machine. `set` is a group of one.
 - **Errors keep what the server said.** A `Rejected` shows the server's sentence for a person.
   A program compares its `function_block`, `reason`, `axis`, `not_reached` and `device`, since the
-  sentence can change; `Rejected.rejection` is the interface's message with all of it. Any other
-  failure of a call is the `grpc.RpcError` it came as.
+  sentence can change; `Rejected.rejection` is the interface's message with all of it. A command
+  without an answer raises `NoAnswer`: the machine may have carried it out. Any other failure of a call is the
+  `grpc.RpcError` it came as.
 - **The version decides who may command.** The package states the version of the interface it was
   built from with every call. A server that finds it incompatible still answers reads and
   follows; `Machine.may_command` is then false and a command raises `MayNotCommand`.

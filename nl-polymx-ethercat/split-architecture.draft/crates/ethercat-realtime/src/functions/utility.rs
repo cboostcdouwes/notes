@@ -4,7 +4,6 @@ use crate::{Axis, AxisReading, Config, Input, Io, Output, Refusal, SequenceIo};
 use ethercat_port::{
     AxisCommand, AxisRefusal, AxisState, Limits, Quantity, Reason, TargetId, TargetKind, Value, axis_part,
 };
-use std::ops::RangeInclusive;
 use std::time::Duration;
 
 /// At most one of the member outputs is on at a time: a command that switches a member on while
@@ -78,117 +77,6 @@ pub fn held_guard(config: &mut Config, name: &str, require: &[(&str, bool)], ref
     guard
 }
 
-/// The code of the condition a [`collision_protection`] block reports of its axis while its
-/// bypass is on: the level named `<axis>.protection_bypassed`.
-pub const PROTECTION_BYPASSED: &str = "protection_bypassed";
-
-/// Whether a command to an axis makes it move.
-fn moves(command: AxisCommand) -> bool {
-    match command {
-        AxisCommand::Home
-        | AxisCommand::MoveTo { .. }
-        | AxisCommand::MoveBy { .. }
-        | AxisCommand::Speed { .. }
-        | AxisCommand::Torque { .. }
-        | AxisCommand::Resume => true,
-        AxisCommand::Enable
-        | AxisCommand::Disable
-        | AxisCommand::Stop
-        | AxisCommand::Hold
-        | AxisCommand::ResetFault => false,
-    }
-}
-
-/// Keeps an axis and an actuator that lowers into the axis's path from hitting each other.
-/// `partly_under` are the positions, in the axis's unit, at which the axis is partly under the
-/// actuator; `lowers` is the output that lowers the actuator, and `confirms_clear` the input
-/// that is on while the actuator is out of the axis's path.
-///
-/// - A client's command that switches `lowers` on is refused while the axis stands in
-///   `partly_under`, while it moves, and while its position is not known. The position counts
-///   as known while the axis stands and has its reference, also with its power stage off or
-///   in a fault where its driver still holds the reference then
-///   ([`AxisReading::referenced`](crate::AxisReading)).
-/// - A client's command that makes the axis move is refused unless `confirms_clear` is on and
-///   `lowers` off: an actuator that was told to lower is still confirmed clear until it has
-///   left its switch.
-/// - Every refusal names the bypass that lifts it, and the last also the signal it is for.
-/// - In every period an axis that moves while `confirms_clear` is not on, or `lowers` is, is
-///   stopped, whoever made it move. Add the block after every block that sends the axis a move,
-///   so that its stop is the last word of the period.
-///
-/// The block never switches `lowers`.
-///
-/// It makes two levels:
-/// - `name.bypass`, which a client writes: while it is on, none of the three holds. For a
-///   machine on which the input cannot confirm, such as a simulated one. It is returned.
-/// - `<axis>.protection_bypassed` ([`PROTECTION_BYPASSED`]), read-only: a condition of the
-///   axis, on for as long as the bypass is, so that whoever shows the axis's conditions shows
-///   that it is not protected. One axis takes one such block.
-pub fn collision_protection(
-    config: &mut Config,
-    name: &str,
-    axis: &str,
-    partly_under: RangeInclusive<f64>,
-    lowers: &str,
-    confirms_clear: &str,
-) -> Output {
-    if partly_under.is_empty() {
-        config.problem(format_args!(
-            "{name}: partly under the actuator from {} to {}: it ends before it starts",
-            partly_under.start(),
-            partly_under.end()
-        ));
-    }
-    let axis = config.axis(axis);
-    let (lowers_name, confirms_clear_name) = (lowers, confirms_clear);
-    let (lowers, confirms_clear) = (config.output(lowers), config.input(confirms_clear));
-    let bypass_name = format!("{name}.bypass");
-    let bypass = config.virtual_signal(&bypass_name, false).client_writable();
-    let bypassed = config.condition_of(axis.id(), PROTECTION_BYPASSED);
-    let unless_bypassed = |why: &str| Refusal::naming(format!("{why}; {bypass_name} lifts this"));
-    let partly_under_it = unless_bypassed("the axis is partly under the actuator");
-    let axis_moves = unless_bypassed("the axis moves");
-    let position_not_known = unless_bypassed("the position of the axis is not known");
-    let not_confirmed_clear = unless_bypassed(&format!("{confirms_clear_name} is not on"));
-    let told_to_lower = unless_bypassed(&format!("{lowers_name} is on"));
-
-    config.on_command(name, move |io, command| {
-        if io.read(bypass) {
-            return Ok(());
-        }
-        if lowers.commanded_by(command) == Some(true) {
-            let Some(axis) = io.read(axis) else {
-                return Err(position_not_known);
-            };
-            let stands_referenced = axis.state == AxisState::Idle || (axis.referenced && axis.speed == 0.0);
-            return match axis.state {
-                AxisState::Moving | AxisState::Homing => Err(axis_moves),
-                _ if !stands_referenced => Err(position_not_known),
-                _ if partly_under.contains(&axis.position) => Err(partly_under_it),
-                _ => Ok(()),
-            };
-        }
-        match axis.commanded_by(command).is_some_and(moves) {
-            true if io.read(lowers) => Err(told_to_lower),
-            true if io.read(confirms_clear) != Some(true) => Err(not_confirmed_clear),
-            _ => Ok(()),
-        }
-    });
-
-    config.on_cycle(name, move |io| {
-        let is_bypassed = io.read(bypass);
-        io.set(bypassed, is_bypassed);
-        let state = io.read(axis).map(|axis| axis.state);
-        let axis_moves = matches!(state, Some(AxisState::Moving | AxisState::Homing));
-        let clear = io.read(confirms_clear) == Some(true) && !io.read(lowers);
-        if !is_bypassed && axis_moves && !clear {
-            io.stop(axis);
-        }
-    });
-    bypass
-}
-
 /// The most speed changes one move can have with [`move_profile`].
 pub const MOVE_PROFILE_CHANGES: usize = 2;
 
@@ -235,12 +123,8 @@ struct MoveProfileSignals {
 /// A move with changes can be held: the changes still ahead are made after the resume, and
 /// the axis goes on at the speed of the last one it braked past.
 ///
-/// It is added before the block that protects the axis, whose stop has to be the last word.
+/// It is added before a block that stops the axis, whose stop has to be the last word.
 pub fn move_profile(config: &mut Config, name: &str, axis: &str) {
-    let protected = format!("{axis}.{PROTECTION_BYPASSED}");
-    if config.targets().any(|target| target.name == protected) {
-        config.problem(format_args!("{name}: it comes before the collision_protection of {axis}, not after it"));
-    }
     let moved = config.axis(axis);
     // In the axis's unit, with decimals, as the axis's own positions and speeds are.
     let mut of_the_axis = |part: String, quantity: Quantity| {

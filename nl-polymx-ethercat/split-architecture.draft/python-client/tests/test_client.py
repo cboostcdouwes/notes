@@ -6,7 +6,7 @@ from importlib.metadata import version
 
 import pytest
 
-from ethercat_machine import (INTERFACE_VERSION, MayNotCommand, ObjectFailed, QueueFull, Rejected,
+from ethercat_machine import (INTERFACE_VERSION, MayNotCommand, NoAnswer, ObjectFailed, QueueFull, Rejected,
                               UnknownTarget, _plain, _value, axis, connect, pb)
 
 
@@ -52,6 +52,14 @@ def test_a_set_is_applied_and_read_back(machine):
         reading = machine.read(held)[held]
         assert reading.value is level
         assert reading.period >= applied_in
+
+
+def test_a_command_that_is_not_answered_in_time_is_told_as_one_nobody_knows_the_outcome_of(address):
+    with connect(address) as machine:
+        held = targets(machine, pb.KIND_BOOLEAN, writable=True, virtual=True)[0].name
+        machine._timeout = 1e-6
+        with pytest.raises(NoAnswer):
+            machine.set(held, False)
 
 
 def test_a_float_target_takes_an_int_and_a_float_alike_and_reads_as_a_float(machine):

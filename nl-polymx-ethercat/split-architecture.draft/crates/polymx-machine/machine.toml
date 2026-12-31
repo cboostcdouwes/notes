@@ -5,8 +5,7 @@
 #   polymx-server machine.toml --describe    the signals with their units and limits, for clients
 #
 # The names of the signals and the function blocks are the ones clients use. Which keys there are:
-# `Machine` in `crates/ethercat-machine-file/src/lib.rs` for every table, and the device's own file
-# under `crates/ethercat-devices-*` for what one device model adds.
+# `cargo run -p ethercat-stock-server --bin machine-file-reference`.
 
 machine = "polymx"
 period_us = 10000
@@ -295,11 +294,9 @@ SafetyDumpValveTest = false
 # The safety logic then stops the cell, which takes a safety reset.
 SafetyEthercatSafe = false
 
-# -- Combined axes --
+# -- The light lift --
 
-# The two lights as one axis for clients; each can still be commanded on its own. `axes` tells where each
-# stands when the lift is at 0. Light2's homing sensor is mounted 2 mm lower than Light1's, so at 2000
+# The two lights as one axis for clients; each can still be commanded on its own. Light2's homing sensor is mounted 2 mm lower than Light1's, so at 2000
 # above its own sensor it is level with Light1 (measured 2026-11-18).
-[combined_axis.LightLift]
-group = "Light lift"
-axes = { Light1 = 0, Light2 = 2000 }
+[abstraction.LightLift]
+second_light_higher_by = 2000

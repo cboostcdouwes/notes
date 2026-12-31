@@ -6,6 +6,7 @@ mod common;
 use common::{CLAMP, Rig, clamp, clamp_without_its_coupler, families};
 use ethercat_machine_file::{Machine, NotSimulated};
 use ethercat_realtime::{Binder, Device, Factory, Identity, RealtimeConfig, SimDevice, SimulatedFamily};
+use std::collections::BTreeMap;
 
 #[test]
 fn a_machine_file_starts_on_the_simulated_devices_its_families_offer() {
@@ -32,9 +33,11 @@ struct OnlyOnHardware;
 const ONLY_ON_HARDWARE: &str = "HW-1";
 const WHY_NOT: &str = "it is on no bench";
 
+type AnyKeys = BTreeMap<String, bool>;
+
 impl Factory for OnlyOnHardware {
-    type Config = toml::Table;
-    type Wiring = toml::Table;
+    type Config = AnyKeys;
+    type Wiring = AnyKeys;
 
     fn models(&self) -> Vec<&'static str> {
         vec![ONLY_ON_HARDWARE]
@@ -44,18 +47,13 @@ impl Factory for OnlyOnHardware {
         true
     }
 
-    fn bind(
-        &self,
-        _model: &str,
-        _config: toml::Table,
-        _binder: &mut Binder<toml::Table>,
-    ) -> Result<Box<dyn Device>, String> {
+    fn bind(&self, _model: &str, _config: AnyKeys, _binder: &mut Binder<AnyKeys>) -> Result<Box<dyn Device>, String> {
         Err("these tests bind no device".to_owned())
     }
 }
 
 impl SimulatedFamily for OnlyOnHardware {
-    fn simulated(&self, _model: &str, _config: &toml::Table) -> Result<Box<dyn SimDevice>, String> {
+    fn simulated(&self, _model: &str, _config: &AnyKeys) -> Result<Box<dyn SimDevice>, String> {
         Err(WHY_NOT.to_owned())
     }
 }

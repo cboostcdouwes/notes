@@ -7,7 +7,7 @@ use ethercat_machine_file::{Families, Machine};
 use ethercat_port::axis_part::MOVE_SPEED;
 use ethercat_port::{AxisCommand, AxisState, Outcome, Value};
 use ethercat_testkit::{CountingAllocator, Rig};
-use polymx_machine::{LIGHTS, MACHINE_FILE, SLED, families, function_block_types};
+use polymx_machine::{LIGHTS, MACHINE_FILE, SLED, add_function_blocks, families};
 use std::io::{BufRead, BufReader};
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
@@ -212,7 +212,7 @@ fn a_killed_recording_server_leaves_a_recording_that_can_be_replayed() {
         .unwrap();
     let file = Machine::load(&recording.with_extension("toml")).unwrap();
     let mut config = file.config(&families());
-    file.function_blocks(&mut config, &function_block_types());
+    add_function_blocks(&file, &mut config);
     let replayed = replay(&std::fs::read_to_string(&recording).unwrap(), &file, config).unwrap();
     assert_eq!(replayed.otherwise, []);
     assert!(replayed.sent.values().all(|sent| *sent > 10), "{:?}", replayed.sent);

@@ -61,7 +61,7 @@ const NEGATIVE_LIMIT: u16 = 0x02;
 
 /// A limit switch wired to one of the drive's digital inputs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[cfg_attr(feature = "machine-file", derive(serde::Deserialize))]
+#[cfg_attr(feature = "machine-file", derive(schemars::JsonSchema, serde::Deserialize))]
 #[cfg_attr(feature = "machine-file", serde(deny_unknown_fields))]
 pub struct LimitSwitch {
     /// The input as the drive numbers it: DI#1 is 1.
@@ -78,7 +78,7 @@ impl LimitSwitch {
 
 /// When a stopper homing method counts the stopper as found.
 #[derive(Debug, Clone, Copy, PartialEq)]
-#[cfg_attr(feature = "machine-file", derive(serde::Deserialize))]
+#[cfg_attr(feature = "machine-file", derive(schemars::JsonSchema, serde::Deserialize))]
 #[cfg_attr(feature = "machine-file", serde(deny_unknown_fields))]
 pub struct Stopper {
     /// Torque limit while driving into the stopper (0x2409), in percent of rated torque like
@@ -106,7 +106,7 @@ impl Stopper {
 
 /// What is wired to the drive and how it is set up: the drive's table in the machine file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[cfg_attr(feature = "machine-file", derive(serde::Deserialize))]
+#[cfg_attr(feature = "machine-file", derive(schemars::JsonSchema, serde::Deserialize))]
 #[cfg_attr(feature = "machine-file", serde(deny_unknown_fields))]
 pub struct AxisConfig {
     /// The switch that prohibits travel in the positive direction. Without one, startup takes
@@ -275,9 +275,8 @@ impl Drive for Ix7nh {
             // Halt with option 0 yet ran to target. 1 brakes on the profile deceleration.
             setting(0x605D, 0, 1i16, "Halt option").or(IfRefused::BlocksMotion),
             setting(0x6060, 0, 6i8, "homing mode"),
-            // The master drives no DC SYNC0.
+            // The master drives no DC SYNC0. The type of the inputs (0x1C33:01) is read-only.
             setting(0x1C32, 1, 0u16, "free run of the outputs").or(IfRefused::IsLogged),
-            setting(0x1C33, 1, 0u16, "free run of the inputs").or(IfRefused::IsLogged),
             setting(0x6067, 0, setup.window.unwrap_or(0), "position window").or(IfRefused::IsLogged),
             setting(0x2400, 0, limits, "which software position limits are used"),
             setting(0x6072, 0, setup.most_torque.ok_or("the axis has no torque limits")?, "maximum torque"),
@@ -331,7 +330,7 @@ pub struct Ix7nhFactory;
 
 /// What the table of the drive's one signal states of the axis, beside what every axis's does.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
-#[cfg_attr(feature = "machine-file", derive(serde::Deserialize))]
+#[cfg_attr(feature = "machine-file", derive(schemars::JsonSchema, serde::Deserialize))]
 #[cfg_attr(feature = "machine-file", serde(deny_unknown_fields))]
 pub struct AxisWiring {
     /// When a homing method that drives into a stopper counts the stopper as found. Required

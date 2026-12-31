@@ -34,6 +34,9 @@ ethercat-server = { path = "../ethercat-server", default-features = false }
 ethercat-devices-beckhoff = { path = "../ethercat-devices-beckhoff", features = ["machine-file", "iolink"] }
 ethercat-devices-iolink = { path = "../ethercat-devices-iolink" }
 ethercat-devices-axis = { path = "../ethercat-devices-axis", features = ["machine-file"] }
+# The keys of the machine's own tables in its file.
+schemars.workspace = true
+serde.workspace = true
 # 0.0.5's gRPC interface, which the server offers beside the new one.
 polymx-interface-0-0-5 = { path = "../polymx-interface-0-0-5" }
 
@@ -49,3 +52,6 @@ ethercat-debug-panel = { path = "../ethercat-debug-panel" }
 ethercat-grpc = { path = "../ethercat-grpc" }
 tonic = "0.12"
 tokio = { version = "1", features = ["rt", "rt-multi-thread", "macros"] }
+# The light lift, over any heights and offsets.
+proptest.workspace = true
+rstest = { version = "0.29.1", default-features = false }

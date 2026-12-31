@@ -186,22 +186,21 @@ fn sled(machine: &Description) -> Option<Sled> {
     })
 }
 
-fn light_lift(machine: &Description, file: &Machine) -> Option<LightLift> {
+fn light_lift(machine: &Description, second_light_higher_by: f64) -> Option<LightLift> {
     let lift = axis_in(machine, "um", LIGHT_LIFT)?;
     let [first, second] = LIGHTS;
-    let axes = &file.combined_axes.iter().find(|combined| combined.name == LIGHT_LIFT)?.axes;
     let device = device_of(machine, machine.target(first)?)?;
     let fault_code = |light: &str| part(machine, light, axis_part::FAULT_CODE);
     Some(LightLift {
         homed: HomedAxis::new(lift, (device, AXIS_CHANNEL)),
         height: part(machine, LIGHT_LIFT, axis_part::POSITION)?,
         fault_codes: [fault_code(first)?, fault_code(second)?],
-        offset_um: whole(axes.get(second)? - axes.get(first)?),
+        offset_um: whole(second_light_higher_by),
     })
 }
 
 impl MachineOf005 {
-    pub fn new(clients: Clients, file: &Machine) -> MachineOf005 {
+    pub fn new(clients: Clients, file: &Machine, second_light_higher_by: f64) -> MachineOf005 {
         let machine = clients.description().clone();
         let signals = signals(&machine, file);
         let sessions = Arc::new(Sessions::new(machine.boot_id.to_string()));
@@ -209,7 +208,7 @@ impl MachineOf005 {
         MachineOf005 {
             sessions,
             sled: sled(&machine),
-            light_lift: light_lift(&machine, file),
+            light_lift: light_lift(&machine, second_light_higher_by),
             safety: SafetyController::of(&clients, file, &signals),
             diagnostics: ReadDevices::new(&machine, file, &signals),
             signals,

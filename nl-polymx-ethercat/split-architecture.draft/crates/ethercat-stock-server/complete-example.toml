@@ -104,11 +104,6 @@ inputs.positive_limit = { input = 2, normally_closed = false }
 keeps_reference = true
 disable_while_moving = "refuse"
 
-# Both lamps as one axis. The switch of the right one is mounted 2 mm lower.
-[combined_axis.Lamps]
-group = "Lamps"
-axes = { LampLeft = 0, LampRight = 2000 }
-
 # -- Function blocks --
 #
 # In the order they run: the last has the last word.
@@ -127,14 +122,6 @@ refuse = ["Suction"]
 [function.SlideProfile]
 type = "move_profile"
 axis = "Slide"
-
-# The stamp is not lowered onto the edge of the slide, and the slide moves only with the stamp up.
-[function.SlideStampProtection]
-type = "collision_protection"
-axis = "Slide"
-partly_under = { from = 400, to = 900 }
-lowers = "StampDown"
-confirms_clear = "StampAtUp"
 
 # When no client has toggled `Supervision.heartbeat` for `quiet_ms`.
 [function.Supervision]

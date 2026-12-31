@@ -100,9 +100,10 @@ pub trait Bus: Send + 'static {
     /// Devices the bus carries at most, declared or not. The start refuses a longer ring.
     fn max_devices(&self) -> usize;
 
-    /// One process data exchange with the whole ring. An exchange that not every device took
+    /// One process data exchange with the whole ring. `period` is the number of the cycle's period it
+    /// is in, for a bus that keeps account of them. An exchange that not every device took
     /// part in is an error: [`ExchangeError::Incomplete`]. Must not allocate.
-    fn exchange(&mut self) -> Result<(), ExchangeError>;
+    fn exchange(&mut self, period: u64) -> Result<(), ExchangeError>;
 
     /// Copies the inputs of the last exchange.
     fn read_inputs(&mut self, position: u16, into: &mut [u8]);

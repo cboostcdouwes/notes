@@ -1,7 +1,7 @@
-//! What a recording holds, of a ring the test plays: one device that gives back its outputs.
+//! What a recording of the ring holds, of a ring the test plays: one device that gives back its outputs.
 
-use ethercat_bus_recorder::{RecordedBus, Recording};
 use ethercat_realtime::{Bus, BusError, BusMailbox, ExchangeError, Identity, MailboxError};
+use ethercat_recorder::{RecordedBus, RingRecording};
 use flate2::read::GzDecoder;
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
@@ -52,7 +52,7 @@ impl Bus for Echo {
     fn max_devices(&self) -> usize {
         1
     }
-    fn exchange(&mut self) -> Result<(), ExchangeError> {
+    fn exchange(&mut self, _: u64) -> Result<(), ExchangeError> {
         if self.image == FAILS { Err(ExchangeError::NoResponse) } else { Ok(()) }
     }
     fn read_inputs(&mut self, _: u16, into: &mut [u8]) {
@@ -100,7 +100,7 @@ fn read(directory: &Path) -> (String, io::Result<usize>) {
 /// The lines of what `asks` asks of the ring once its process data is mapped.
 fn recorded(test: &str, asks: impl FnOnce(&mut RecordedBus<Echo>)) -> Vec<String> {
     let directory = directory_for(test);
-    let recording = Recording::start(&directory).unwrap();
+    let recording = RingRecording::start(&directory).unwrap();
     let mut bus = recording.of(Echo::default());
     bus.discover(&[POSITION]).unwrap();
     bus.map_process_data().unwrap();
@@ -113,19 +113,19 @@ fn recorded(test: &str, asks: impl FnOnce(&mut RecordedBus<Echo>)) -> Vec<String
     text.lines().skip_while(mapped).skip(1).map(str::to_owned).collect()
 }
 
-fn period(bus: &mut RecordedBus<Echo>, outputs: [u8; 2]) {
+fn period(bus: &mut RecordedBus<Echo>, number: u64, outputs: [u8; 2]) {
     bus.write_outputs(POSITION, &outputs);
-    let exchanged = bus.exchange();
+    let exchanged = bus.exchange(number);
     if exchanged.is_ok() {
         bus.read_inputs(POSITION, &mut [0; 2]);
     }
 }
 
 #[test]
-fn an_image_is_recorded_with_its_exchange_where_it_differs_from_the_last() {
+fn an_image_is_recorded_with_its_period_where_it_differs_from_the_last() {
     let lines = recorded("images", |bus| {
-        for outputs in [[0, 0], [0, 0], [0x1f, 0], [0x1f, 0]] {
-            period(bus, outputs);
+        for (number, outputs) in (1..).zip([[0, 0], [0, 0], [0x1f, 0], [0x1f, 0]]) {
+            period(bus, number, outputs);
         }
     });
     assert_eq!(lines, ["0 1 outputs [00, 00]", "1 1 inputs [00, 00]", "2 1 outputs [1f, 00]", "3 1 inputs [1f, 00]"]);
@@ -134,12 +134,13 @@ fn an_image_is_recorded_with_its_exchange_where_it_differs_from_the_last() {
 #[test]
 fn an_exchange_is_recorded_where_it_fails_and_where_it_succeeds_again() {
     let lines = recorded("exchanges", |bus| {
-        for outputs in [[0, 0], FAILS, FAILS, [0, 0]] {
-            period(bus, outputs);
+        // While the ring is set up again, periods pass without an exchange.
+        for (number, outputs) in [(1, [0, 0]), (2, FAILS), (3, FAILS), (9, [0, 0])] {
+            period(bus, number, outputs);
         }
     });
     let exchanges: Vec<&String> = lines.iter().filter(|line| line.contains("exchange")).collect();
-    assert_eq!(exchanges, ["2 - exchange -> Err(NoResponse)", "4 - exchange -> Ok(())"]);
+    assert_eq!(exchanges, ["2 - exchange -> Err(NoResponse)", "9 - exchange -> Ok(())"]);
 }
 
 #[test]
@@ -147,7 +148,7 @@ fn what_is_asked_outside_the_period_is_recorded_with_its_answer() {
     let lines = recorded("asked", |bus| {
         bus.devices().sdo_read(POSITION, READABLE, 0).unwrap();
         bus.go_op().unwrap_err();
-        bus.exchange().unwrap();
+        bus.exchange(1).unwrap();
         bus.mailbox().sdo_read(POSITION, 0x2000, 1).unwrap_err();
     });
     let [read, op, beside] = &lines[..] else { panic!("{lines:?}") };
@@ -159,7 +160,7 @@ fn what_is_asked_outside_the_period_is_recorded_with_its_answer() {
 #[test]
 fn a_recording_that_was_not_ended_can_be_read_up_to_what_was_written() {
     let directory = directory_for("not_ended");
-    let recording = Recording::start(&directory).unwrap();
+    let recording = RingRecording::start(&directory).unwrap();
     let mut bus = recording.of(Echo::default());
     bus.devices().sdo_read(POSITION, READABLE, 0).unwrap();
     let begin = Instant::now();
@@ -202,7 +203,7 @@ fn a_recorded_period_neither_allocates_nor_frees() {
     recorded("allocations", |bus| {
         let before = CALLS.get();
         for number in 0..5_000_u16 {
-            period(bus, number.to_le_bytes());
+            period(bus, number.into(), number.to_le_bytes());
         }
         assert_eq!(CALLS.get(), before);
     });

@@ -308,7 +308,7 @@ fn a_transfer_asked_for_between_two_tries_gets_an_error() {
 #[test]
 fn a_device_that_does_not_answer_is_told_by_its_own_condition_until_the_ring_is_whole() {
     let mut rig = started(clamp());
-    assert_eq!(missing(&rig), []);
+    assert_eq!(missing(&rig), [] as [u16; 0]);
     rig.sim.lose_supply(1);
     rig.steps(LOST);
     assert_eq!(missing(&rig), [1]);
@@ -320,7 +320,7 @@ fn a_device_that_does_not_answer_is_told_by_its_own_condition_until_the_ring_is_
     rig.steps(LOST);
     assert_eq!(missing(&rig), [1]);
     until_in_control(&mut rig);
-    assert_eq!(missing(&rig), []);
+    assert_eq!(missing(&rig), [] as [u16; 0]);
 }
 
 #[test]
@@ -333,7 +333,7 @@ fn every_device_behind_one_that_lost_its_supply_is_told_as_not_answering() {
     rig.sim.cut_off_behind(EL2008, false);
     rig.sim.return_supply(EL2008);
     until_in_control(&mut rig);
-    assert_eq!(missing(&rig), []);
+    assert_eq!(missing(&rig), [] as [u16; 0]);
 }
 
 #[test]
@@ -341,7 +341,7 @@ fn on_a_silent_ring_no_device_is_told_as_the_missing_one() {
     let mut rig = started(clamp());
     rig.sim.set_failing(true);
     rig.steps(SET_UP_WITHIN);
-    assert_eq!(missing(&rig), []);
+    assert_eq!(missing(&rig), [] as [u16; 0]);
 }
 
 // -- devices nothing declares --

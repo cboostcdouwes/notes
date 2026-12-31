@@ -2,10 +2,10 @@
 
 use crate::RunError;
 use crate::running::start_on;
-use ethercat_bus_recorder::Recording;
 use ethercat_machine_file::{Families, Machine, NotSimulated};
 use ethercat_port::Port;
 use ethercat_realtime::{Config, CycleThread, RealtimeConfig, SimBus, SimDevice, SimHandle};
+use ethercat_recorder::RingRecording;
 
 /// The simulated devices a server runs on when its arguments ask for them in place of a ring.
 pub struct SimulatedRing<'a>(Source<'a>);
@@ -42,7 +42,7 @@ impl<'a> SimulatedRing<'a> {
         config: Config,
         file: &Machine,
         realtime: RealtimeConfig,
-        recording: Option<&Recording>,
+        recording: Option<&RingRecording>,
     ) -> Result<(Port, CycleThread, Kept), RunError> {
         let devices = match self.0 {
             Source::TheFile(families) => {

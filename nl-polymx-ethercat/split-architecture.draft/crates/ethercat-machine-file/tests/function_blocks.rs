@@ -69,7 +69,7 @@ fn the_files_blocks_are_added_in_file_order_after_what_the_configuration_holds()
     assert_eq!(names, ["WrittenInCode", "Valves", "Second"]);
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct LatchKeys {
     output: String,

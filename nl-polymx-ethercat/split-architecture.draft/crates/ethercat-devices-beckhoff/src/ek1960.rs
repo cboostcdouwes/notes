@@ -54,7 +54,7 @@ const BLOCK_STATES: &[(u32, &str)] = &[
 
 /// A CoE object entry, written as the server logs it at start-up: `"0xF188:01"`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
-#[cfg_attr(feature = "machine-file", derive(serde::Deserialize))]
+#[cfg_attr(feature = "machine-file", derive(schemars::JsonSchema, serde::Deserialize))]
 #[cfg_attr(feature = "machine-file", serde(try_from = "String"))]
 pub struct EntryAddress {
     pub index: u16,
@@ -260,9 +260,9 @@ fn read_pdos(bus: &mut dyn Startup, assignment: u16) -> Result<Pdos, String> {
     pdos.collect()
 }
 
-/// The controller's configuration: what 0.0.5's `[[subdevice]]` entry carried.
+/// The widths of the standard entries that the safety project maps.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[cfg_attr(feature = "machine-file", derive(serde::Deserialize))]
+#[cfg_attr(feature = "machine-file", derive(schemars::JsonSchema, serde::Deserialize))]
 #[cfg_attr(feature = "machine-file", serde(deny_unknown_fields))]
 pub struct Ek1960Config {
     /// Standard signals this server reads from the safety logic: the width of the 0xF688
@@ -275,19 +275,22 @@ pub struct Ek1960Config {
 /// What wires a signal to the controller: a standard signal (`channel`) or a function block
 /// (`state`, `diag`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-#[cfg_attr(feature = "machine-file", derive(serde::Deserialize))]
+#[cfg_attr(feature = "machine-file", derive(schemars::JsonSchema, serde::Deserialize))]
 #[cfg_attr(feature = "machine-file", serde(deny_unknown_fields))]
 pub struct Ek1960Wiring {
+    /// The bit of the standard entry, counted from 0.
     pub channel: Option<usize>,
     /// Standard signals only: the server writes the channel instead of reading it.
     #[cfg_attr(feature = "machine-file", serde(default))]
     pub output: bool,
     /// Inputs only, at most one per device: the input whose fall marks the period every
     /// `at_stop` part is latched in: the fall of the level as the machine reads it, so
-    /// of an `active_low` input the rise of its wire. 0.0.5's `[safety] trigger`.
+    /// of an `active_low` input the rise of its wire.
     #[cfg_attr(feature = "machine-file", serde(default))]
     pub stop_trigger: bool,
+    /// The entry with the block's state, `"0xF188:01"`. The server's log lists the entries at its start.
     pub state: Option<EntryAddress>,
+    /// The entry with the block's diagnosis, `"0xF18C:01"`.
     pub diag: Option<EntryAddress>,
 }
 

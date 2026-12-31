@@ -112,9 +112,10 @@ pub fn api_version() -> &'static str {
     include_str!("../interface-0.0.5/API_VERSION").trim_end()
 }
 
-/// 0.0.5's services on the machine behind `clients`, whose machine file is `file`.
-pub fn services_of_0_0_5(clients: &Clients, file: &Machine) -> ExtraServices {
-    let machine = Arc::new(MachineOf005::new(clients.clone(), file));
+/// 0.0.5's services on the machine behind `clients`, whose machine file is `file` and whose light
+/// lift holds the second light `second_light_higher_by` above the first, in micrometres.
+pub fn services_of_0_0_5(clients: &Clients, file: &Machine, second_light_higher_by: f64) -> ExtraServices {
+    let machine = Arc::new(MachineOf005::new(clients.clone(), file, second_light_higher_by));
     ExtraServices::default()
         .with(proto::bus::bus_server::BusServer::from_arc(machine.clone()), DESCRIPTOR_SET)
         .with(proto::diagnostics::diagnostics_server::DiagnosticsServer::from_arc(machine.clone()), DESCRIPTOR_SET)

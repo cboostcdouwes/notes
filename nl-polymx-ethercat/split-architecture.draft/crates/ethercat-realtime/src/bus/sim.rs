@@ -14,7 +14,7 @@ use super::{
 use std::any::Any;
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::{Arc, Mutex, MutexGuard};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// The SDO abort code for an object that doesn't exist (ETG.1000.6).
 pub const ABORT_NO_OBJECT: u32 = 0x0602_0000;
@@ -238,6 +238,14 @@ fn lock(world: &Mutex<World>) -> MutexGuard<'_, World> {
     world.lock().expect("a thread panicked while holding the simulated world")
 }
 
+/// Lets a time pass that a test may still change, without holding the world the cycle needs.
+fn pass(world: &Mutex<World>, time: impl Fn(&World) -> Duration) {
+    let began = Instant::now();
+    while began.elapsed() < time(&lock(world)) {
+        std::thread::sleep(Duration::from_millis(1));
+    }
+}
+
 impl Bus for SimBus {
     type Mailbox = SimMailbox;
 
@@ -246,11 +254,9 @@ impl Bus for SimBus {
     }
 
     fn discover(&mut self, declared: &[u16]) -> Result<Vec<Identity>, BusError> {
-        // The time passes without holding the world the cycle needs.
-        let takes = lock(&self.world).set_ups_take;
-        std::thread::sleep(takes);
+        lock(&self.world).set_ups += 1;
+        pass(&self.world, |world| world.set_ups_take);
         let world = &mut *lock(&self.world);
-        world.set_ups += 1;
         world.operational = false;
         world.reach(SetUpStep::Discovery)?;
         for (position, takes_part) in (0..).zip(&mut world.declared) {
@@ -318,7 +324,7 @@ impl Bus for SimBus {
         lock(&self.world).max_devices
     }
 
-    fn exchange(&mut self) -> Result<(), ExchangeError> {
+    fn exchange(&mut self, _: u64) -> Result<(), ExchangeError> {
         let world = &mut *lock(&self.world);
         assert!(world.operational, "exchange before the ring is operational");
         if world.failing {
@@ -374,25 +380,20 @@ impl BusMailbox for SimMailbox {
     }
 
     fn sdo_read(&mut self, position: u16, index: u16, sub: u8) -> Result<Vec<u8>, MailboxError> {
-        let (reply, delay) = {
-            let world = &mut *lock(&self.world);
-            let device = world.device(position)?;
-            (device.sdo_read(index, sub).map_err(MailboxError::Abort), world.mailbox_delay)
-        };
-        // A slow device answers late, without holding the world the cycle needs.
-        std::thread::sleep(delay);
+        let reply = lock(&self.world).device(position)?.sdo_read(index, sub).map_err(MailboxError::Abort);
+        pass(&self.world, |world| world.mailbox_delay);
         reply
     }
 
     fn sdo_write(&mut self, position: u16, index: u16, sub: u8, data: &[u8]) -> Result<(), MailboxError> {
-        let (reply, delay) = {
+        let reply = {
             let world = &mut *lock(&self.world);
             let device = world.device(position)?;
             let reply = device.sdo_write(index, sub, data).map_err(MailboxError::Abort);
             world.sdo_writes.push((position, index, sub, data.to_vec(), reply.is_ok()));
-            (reply, world.mailbox_delay)
+            reply
         };
-        std::thread::sleep(delay);
+        pass(&self.world, |world| world.mailbox_delay);
         reply
     }
 
@@ -507,7 +508,7 @@ impl SimHandle {
         lock(&self.world).set_ups_fail_at = step;
     }
 
-    /// How long the discovery of the ring takes from now on.
+    /// How long the discovery of the ring takes from now on, one under way included.
     pub fn set_ups_take(&self, time: Duration) {
         lock(&self.world).set_ups_take = time;
     }
@@ -542,6 +543,7 @@ impl SimHandle {
         lock(&self.world).sdo_writes.clone()
     }
 
+    /// How late a device answers a request from now on, one under way included.
     pub fn set_mailbox_delay(&self, delay: Duration) {
         lock(&self.world).mailbox_delay = delay;
     }

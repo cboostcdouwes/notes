@@ -188,7 +188,7 @@ impl<B: Bus> Cycle<B> {
         self.ring_restore.take_answer(started, &mut self.bus, core);
         let switches_axes_off = core.switches_axes_off();
         let exchanged = match &mut self.bus {
-            Some(bus) => bus.exchange(),
+            Some(bus) => bus.exchange(period),
             None => Err(ExchangeError::Incomplete),
         };
         let took = (self.clock)().saturating_duration_since(started);

@@ -1,0 +1,29 @@
+[package]
+name = "ethercat-recorder"
+description = "Records a machine at its gRPC interface and at its ring, and plays both back together"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+ethercat-grpc = { path = "../ethercat-grpc" }
+# The bus that is recorded.
+ethercat-realtime.workspace = true
+clap = { version = "4.6", features = ["derive"] }
+flate2.workspace = true
+futures-util = { version = "0.3", default-features = false }
+# The version of the interface's messages, which a recording holds as they are.
+prost = "0.13"
+thiserror.workspace = true
+tracing.workspace = true
+tokio = { version = "1", default-features = false, features = ["rt", "macros", "net", "signal", "sync", "time"] }
+tonic = "0.12"
+
+[dev-dependencies]
+ethercat-devices-axis = { path = "../ethercat-devices-axis", features = ["machine-file", "simulated-ring"] }
+ethercat-frontend.workspace = true
+ethercat-machine-file.workspace = true
+ethercat-port.workspace = true
+ethercat-testkit = { path = "../ethercat-testkit" }
+proptest.workspace = true
+tokio = { version = "1", features = ["rt-multi-thread"] }

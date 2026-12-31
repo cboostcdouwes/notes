@@ -239,6 +239,7 @@ fn a_signal_with_neither_a_channel_nor_both_block_entries_is_refused_before_the_
 #[test]
 fn two_signals_on_one_channel_of_a_direction_are_refused_before_the_bus_is_touched() {
     refused_before_the_bus(&SAFETY.replace("channel = 29", "channel = 0"));
+    refused_before_the_bus(&SAFETY.replace("channel = 7", "channel = 0"));
 }
 
 // -- what the safety logic sends, and what is kept of a stop --

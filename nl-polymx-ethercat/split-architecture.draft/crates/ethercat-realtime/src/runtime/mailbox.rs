@@ -81,21 +81,17 @@ impl<B: Bus> MailboxServer<B> {
             self.devices.answer(&transfer, read);
             served = Served::Something;
         }
-        loop {
-            match self.end.requests.try_recv() {
-                Ok(request) => {
-                    let reply = self.transfer(&request);
-                    (request.answered)(reply);
-                    served = Served::Something;
-                }
-                Err(TryRecvError::Empty) => return served,
-                Err(TryRecvError::Disconnected) => {
-                    return match served {
-                        Served::Nothing if self.ring.abandoned() => Served::Ended,
-                        served => served,
-                    };
-                }
+        // One at a time: the ring and the drivers come before the next client.
+        match self.end.requests.try_recv() {
+            Ok(request) => {
+                let reply = self.transfer(&request);
+                (request.answered)(reply);
+                Served::Something
             }
+            Err(TryRecvError::Disconnected) if matches!(served, Served::Nothing) && self.ring.abandoned() => {
+                Served::Ended
+            }
+            Err(_) => served,
         }
     }
 

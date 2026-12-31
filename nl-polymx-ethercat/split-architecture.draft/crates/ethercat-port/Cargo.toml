@@ -7,10 +7,11 @@ publish.workspace = true
 
 [features]
 # What a machine states about an axis can be read from a machine file's tables.
-machine-file = ["dep:serde"]
+machine-file = ["dep:schemars", "dep:serde"]
 
 [dependencies]
 serde = { workspace = true, optional = true }
+schemars = { workspace = true, optional = true }
 rtrb.workspace = true
 triple_buffer.workspace = true
 thiserror.workspace = true

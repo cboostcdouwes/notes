@@ -125,7 +125,7 @@ fn at_power_on(assigned: &[u16]) -> Objects {
     objects.read_only(STATUS_PDO);
     objects.read_only(PORT_STATUS);
     let of_a_port = |pdo: u32, first: u16| (first..first + PORTS).contains(&(pdo as u16));
-    let takes = move |pdo| pdo == STATUS_PDO.into() || of_a_port(pdo, PORT_PDO);
+    let takes = move |pdo| pdo == u32::from(STATUS_PDO) || of_a_port(pdo, PORT_PDO);
     objects.list(INPUT_ASSIGNMENT, 1 + PORTS as u8, assigned, takes);
     let none: &[u16] = &[];
     objects.list(OUTPUT_ASSIGNMENT, PORTS as u8, none, move |pdo| of_a_port(pdo, PORT_OUTPUT_PDO));

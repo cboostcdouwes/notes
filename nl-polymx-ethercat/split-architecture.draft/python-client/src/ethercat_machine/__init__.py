@@ -53,6 +53,11 @@ class QueueFull(MachineError):
     """The machine's command queue had no room in time. Nothing was sent to the machine."""
 
 
+class NoAnswer(MachineError):
+    """The server did not answer a command in time, or the connection broke. The machine may have
+    carried it out."""
+
+
 class NoDebugAccess(MachineError):
     """The server was not started for debugging: it gives no access to objects and registers."""
 
@@ -241,7 +246,7 @@ class Machine:
     def command(self, commands: Iterable[tuple[str, object]]) -> int:
         """Sends several commands as one group: one cycle carries them out in this order and stops at
         the first it rejects. Returns the cycle that applied them all; raises `Rejected`, which
-        says which command it is for."""
+        says which command it is for, and `NoAnswer` where nobody knows what came of them."""
         commands = list(commands)
         self.check(name for name, _ in commands)
         sent = [pb.TargetValue(target=name, value=_value(value, self.targets[name].kind))
@@ -251,6 +256,8 @@ class Machine:
         except grpc.RpcError as error:
             if error.code() == grpc.StatusCode.FAILED_PRECONDITION:
                 raise MayNotCommand(error.details()) from None
+            if error.code() in (grpc.StatusCode.DEADLINE_EXCEEDED, grpc.StatusCode.UNAVAILABLE):
+                raise NoAnswer(error.details()) from None
             raise
         if not outcome.HasField("rejection"):
             return outcome.period

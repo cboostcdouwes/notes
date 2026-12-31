@@ -27,7 +27,9 @@ use polymx_interface_0_0_5::proto::signal::value::Value as SignalLevel;
 use polymx_interface_0_0_5::proto::sled::sled_client::SledClient;
 use polymx_interface_0_0_5::proto::{bus, diagnostics, distance_sensor, faults, io, light_lift, safety, signal, sled};
 use polymx_interface_0_0_5::{LIGHTS, SLED, at_stop, distance};
-use polymx_machine::{MACHINE_FILE_OF_THE_FIRST_STEP, families, function_block_types, services_of_0_0_5};
+use polymx_machine::{
+    MACHINE_FILE_OF_THE_FIRST_STEP, add_function_blocks, families, second_light_higher_by, services_of_0_0_5,
+};
 use std::collections::BTreeSet;
 use std::future::Future;
 use std::net::TcpListener;
@@ -62,9 +64,9 @@ impl Drop for Served {
 async fn served() -> Served {
     let file = file();
     let mut config = file.config(&families());
-    file.function_blocks(&mut config, &function_block_types());
-    let mut lift = Vec::new();
-    ethercat_server::add_combined_axes(&file, &mut config, &mut lift);
+    add_function_blocks(&file, &mut config);
+    let higher_by = second_light_higher_by(&file).unwrap();
+    let lift = polymx_machine::light_lift(&mut config, higher_by);
     let ring = families().simulated_ring(&file).unwrap();
     let (bus, sim) = SimBus::with_ring(ring, config.period());
     let safety = device_of(&file, "SafetyActive");
@@ -75,7 +77,7 @@ async fn served() -> Served {
 
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let address = listener.local_addr().unwrap();
-    let extra = services_of_0_0_5(&clients, &file);
+    let extra = services_of_0_0_5(&clients, &file, higher_by);
     let options = ServiceOptions::default();
     tokio::spawn(ethercat_grpc::serve(clients.clone(), options, extra, listener, std::future::pending()));
     let connection = Endpoint::from_shared(format!("http://{address}")).unwrap().connect().await.unwrap();
@@ -101,6 +103,19 @@ async fn until<F: Future<Output = bool>>(what: &str, mut done: impl FnMut() -> F
         assert!(start.elapsed() < Duration::from_secs(10), "not in time: {what}");
         tokio::time::sleep(Duration::from_millis(5)).await;
     }
+}
+
+/// The first message of a stream from now on that is as wanted.
+async fn next_with<T>(followed: &mut Streaming<T>, wanted: impl Fn(&T) -> bool) -> T {
+    let found = async {
+        loop {
+            let told = next_of(followed).await;
+            if wanted(&told) {
+                return told;
+            }
+        }
+    };
+    tokio::time::timeout(Duration::from_secs(10), found).await.expect("a message as wanted in time")
 }
 
 /// The next message of a stream that goes on.
@@ -740,7 +755,7 @@ async fn the_lift_is_homed_from_off_and_moved_with_the_files_offset_which_no_cli
     let session = Session::kept(&served).await;
     let off = served.lift_state().await;
     assert_eq!(off.state(), light_lift::State::Disabled);
-    let offset = served.file.combined_axes[0].axes[LIGHTS[1]] as i64;
+    let offset = second_light_higher_by(&served.file).unwrap() as i64;
     assert_eq!(i64::from(off.offset_um), offset);
     let set = session.request(light_lift::SetOffsetRequest { offset_um: 0 });
     assert_eq!(code(served.lift().set_offset(set).await), Code::FailedPrecondition);
@@ -805,11 +820,8 @@ async fn a_distance_is_told_with_its_quality_and_age_and_again_when_either_chang
     };
     sensor(120, 3);
     let mut followed = served.distance().get_distance_change(request).await.unwrap().into_inner();
-    let mut next = async |distance: i32, quality: distance_sensor::Quality| loop {
-        let told = next_of(&mut followed).await;
-        if (told.measurement, told.quality()) == (distance, quality) {
-            break told;
-        }
+    let mut next = async |distance: i32, quality: distance_sensor::Quality| {
+        next_with(&mut followed, |told| (told.measurement, told.quality()) == (distance, quality)).await
     };
     let told = next(120, distance_sensor::Quality::Excellent).await;
     assert!(told.valid && told.acquired_mono_ms.is_some() && told.age_ms.is_some_and(|age| age < 1000), "{told:?}");
@@ -877,11 +889,9 @@ async fn the_blocks_are_undefined_and_undated_while_exchanges_fail_and_a_client_
     let diagnosis = 0x0102;
     served.with::<SimEk1960, _>(door, |controller| controller.set_block(entry, run as u8, diagnosis));
     let mut followed = served.safety().watch(safety::Empty {}).await.unwrap().into_inner();
-    let mut next = async |state: safety::State| loop {
-        let told = next_of(&mut followed).await;
-        if told.blocks.iter().find(|block| block.name == door).unwrap().state() == state {
-            break told;
-        }
+    let mut next = async |state: safety::State| {
+        next_with(&mut followed, |told| told.blocks.iter().find(|block| block.name == door).unwrap().state() == state)
+            .await
     };
     let current = next(run).await;
     let blocks = served.file.signals.iter().filter(|signal| signal.config.contains_key("state"));

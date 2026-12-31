@@ -600,6 +600,5 @@ members = ["SledVacuum", "SledRelease"]
 type = "move_profile"
 axis = "Sled"
 
-[combined_axis.LightLift]
-group = "Light lift"
-axes = { Light1 = 0, Light2 = 2000 }
+[abstraction.LightLift]
+second_light_higher_by = 2000

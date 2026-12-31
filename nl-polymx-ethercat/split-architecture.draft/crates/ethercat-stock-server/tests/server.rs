@@ -9,6 +9,7 @@ use std::process::{Child, Command, Stdio};
 const SERVER: &str = env!("CARGO_BIN_EXE_ethercat-stock-server");
 const EXAMPLE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/example.toml");
 const COMPLETE_EXAMPLE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/complete-example.toml");
+const COMPLETE_EXAMPLES_DRAWING: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/complete-example.svg");
 
 /// Ends the server with the test.
 struct Running(Child);
@@ -38,7 +39,7 @@ async fn described(file: &Path) -> (Vec<String>, Vec<String>) {
     (description.targets.into_iter().map(|target| target.name).collect(), description.function_blocks)
 }
 
-/// The names in a file's table of signals, function blocks or combined axes.
+/// The names in a file's table of signals or function blocks.
 fn names(file: &Path, table: &str) -> Vec<String> {
     let file: toml::Table = std::fs::read_to_string(file).unwrap().parse().unwrap();
     let named = file.get(table).and_then(toml::Value::as_table);
@@ -46,15 +47,24 @@ fn names(file: &Path, table: &str) -> Vec<String> {
 }
 
 #[tokio::test]
-async fn a_machine_file_alone_makes_a_server_with_its_signals_combined_axes_and_function_blocks() {
-    assert!(!names(Path::new(COMPLETE_EXAMPLE), "combined_axis").is_empty());
+async fn a_machine_file_alone_makes_a_server_with_its_signals_and_function_blocks() {
     for file in [EXAMPLE, COMPLETE_EXAMPLE].map(Path::new) {
         let (targets, function_blocks) = described(file).await;
-        for target in names(file, "signal").into_iter().chain(names(file, "combined_axis")) {
+        for target in names(file, "signal") {
             assert!(targets.contains(&target), "{target}");
         }
         for block in names(file, "function") {
             assert!(function_blocks.contains(&block), "{block}");
         }
+    }
+}
+
+#[tokio::test]
+async fn the_complete_examples_drawing_names_only_targets_its_machine_has() {
+    let (targets, _) = described(Path::new(COMPLETE_EXAMPLE)).await;
+    let drawing = ethercat_debug_panel::Schematic::of_file(Path::new(COMPLETE_EXAMPLES_DRAWING)).unwrap();
+    assert!(!drawing.targets().is_empty());
+    for name in drawing.targets() {
+        assert!(targets.contains(name), "{name}");
     }
 }

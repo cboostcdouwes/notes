@@ -7,7 +7,7 @@ publish.workspace = true
 
 [features]
 # The configuration types can be read from a machine file's tables.
-machine-file = ["dep:serde"]
+machine-file = ["dep:schemars", "dep:serde"]
 # The simulated device of each drive here, for a ring without hardware.
 simulated-ring = ["ethercat-realtime/simulated-ring"]
 
@@ -15,6 +15,7 @@ simulated-ring = ["ethercat-realtime/simulated-ring"]
 ethercat-port.workspace = true
 ethercat-realtime.workspace = true
 serde = { workspace = true, optional = true }
+schemars = { workspace = true, optional = true }
 tracing.workspace = true
 
 [dev-dependencies]

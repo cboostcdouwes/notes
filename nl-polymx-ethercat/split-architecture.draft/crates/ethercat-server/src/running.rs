@@ -1,19 +1,18 @@
 //! The start of a machine's server and its end: the ring, the realtime part, the front end and
 //! the gRPC interface.
 
-use crate::combined_axes::add_combined_axes;
 use crate::control_losses::log_control_losses;
 use crate::falling_behind::log_falling_behind;
 use crate::machine_changes::log_machine_changes;
 use crate::written_log::write_log;
 use crate::{Arguments, SimulatedRing};
-use ethercat_bus_recorder::Recording;
 use ethercat_frontend::targets::FrontTarget;
 use ethercat_frontend::{ClientLimits, Clients};
 use ethercat_grpc::{ExtraServices, ServeError, ServiceOptions, serve};
 use ethercat_machine_file::Machine;
 use ethercat_port::Port;
 use ethercat_realtime::{Config, CycleThread, RealtimeConfig, StartError, check};
+use ethercat_recorder::RingRecording;
 use std::net::TcpListener;
 
 /// Why a server did not run, or ended.
@@ -67,10 +66,14 @@ pub(crate) fn start_on(
     bus: impl ethercat_realtime::Bus,
     config: Config,
     realtime: RealtimeConfig,
-    recording: Option<&Recording>,
+    recording: Option<&RingRecording>,
 ) -> Result<(Port, CycleThread), RunError> {
     Ok(match recording {
-        Some(recording) => ethercat_realtime::start(config, recording.of(bus), realtime)?,
+        Some(recording) => {
+            let started = ethercat_realtime::start(config, recording.of(bus), realtime)?;
+            recording.belongs_to(started.0.description.boot_id);
+            started
+        }
         None => ethercat_realtime::start(config, bus, realtime)?,
     })
 }
@@ -80,7 +83,7 @@ fn start_on_interface(
     interface: &str,
     config: Config,
     realtime: RealtimeConfig,
-    recording: Option<&Recording>,
+    recording: Option<&RingRecording>,
 ) -> Result<(Port, CycleThread), RunError> {
     let bus = ethercat_realtime::EthercrabBus::open(interface, realtime.priority)
         .map_err(|error| StartError::Bus(error.to_string()))?;
@@ -92,7 +95,7 @@ fn start_on_interface(
     _interface: &str,
     _config: Config,
     _realtime: RealtimeConfig,
-    _recording: Option<&Recording>,
+    _recording: Option<&RingRecording>,
 ) -> Result<(Port, CycleThread), RunError> {
     Err(RunError::NoRealRing)
 }
@@ -101,11 +104,10 @@ fn start_on_interface(
 /// part ends.
 ///
 /// - `config`: the machine's configuration, complete.
-/// - `file`: its machine file, for what the file states beside the configuration: its combined
-///   axes, the sizes of the realtime part's queues, the clients' limits, the groups its signals are
+/// - `file`: its machine file, for what the file states beside the configuration: the sizes of the realtime part's queues, the clients' limits, the groups its signals are
 ///   shown in.
-/// - `abstractions`: the front end's own targets that the machine's code makes. The file's combined
-///   axes come after them.
+/// - `abstractions`: the front end's own targets that the machine's code makes, in the order clients
+///   are told of them.
 /// - `extra_services`: makes the gRPC services the machine has beside the interface, from the
 ///   handle every service reaches the machine through. `|_| ExtraServices::default()` for none.
 /// - `simulated`: what `--sim` runs on in place of a ring.
@@ -134,12 +136,14 @@ pub fn run(
     mut config: Config,
     file: &Machine,
     arguments: &Arguments,
-    mut abstractions: Vec<Box<dyn FrontTarget>>,
+    abstractions: Vec<Box<dyn FrontTarget>>,
     extra_services: impl FnOnce(&Clients) -> ExtraServices,
     simulated: SimulatedRing,
 ) -> Result<(), RunError> {
     write_log()?;
-    add_combined_axes(file, &mut config, &mut abstractions);
+    if abstractions.is_empty() && !file.abstraction.is_empty() {
+        config.problem(format_args!("abstraction: this server makes none, and the file has a table for one"));
+    }
     if arguments.check {
         check(config)?;
         println!("{} has no problems", arguments.machine.display());
@@ -171,7 +175,7 @@ pub fn run(
         lock_memory: arguments.priority.is_some(),
         ..RealtimeConfig::default()
     });
-    let recording = arguments.record_in.as_deref().map(Recording::start).transpose();
+    let recording = arguments.record_in.as_deref().map(RingRecording::start).transpose();
     let recording = recording.map_err(io("starting the recording of the ring"))?;
     // The handle of a simulated ring is kept until the end.
     let (port, cycle, _simulated_ring) = match &arguments.interface {

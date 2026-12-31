@@ -4,23 +4,12 @@
 
 #![forbid(unsafe_code)]
 
-use ethercat_devices_axis::ecomodul::EcomodulFactory;
-use ethercat_devices_axis::ix7nh::Ix7nhFactory;
-use ethercat_devices_beckhoff::{Ek1960Factory, El6224Factory, Terminals};
-use ethercat_devices_iolink::ILR1040;
-use ethercat_machine_file::{Families, FunctionBlockTypes, Machine};
-use ethercat_server::{Arguments, ExtraServices, Parser, SimulatedRing, run};
-use std::error::Error;
+mod families;
 
-/// Every device model there is a driver for.
-fn families() -> Families {
-    Families::new()
-        .family(Terminals)
-        .family(Ek1960Factory)
-        .family(El6224Factory::new().with_sensor(ILR1040))
-        .family(EcomodulFactory)
-        .family(Ix7nhFactory)
-}
+use ethercat_machine_file::{FunctionBlockTypes, Machine};
+use ethercat_server::{Arguments, ExtraServices, Parser, SimulatedRing, run};
+use families::families;
+use std::error::Error;
 
 fn main() -> Result<(), Box<dyn Error>> {
     let arguments = Arguments::parse();
@@ -59,6 +48,18 @@ mod tests {
         let machine = Machine::parse(COMPLETE).unwrap();
         for block_type in FunctionBlockTypes::every_machines().names() {
             assert!(machine.functions.iter().any(|block| block.block_type == block_type), "{block_type}");
+        }
+    }
+
+    #[test]
+    fn the_reference_has_every_key_the_complete_example_uses() {
+        let reference = ethercat_machine_file::reference(&families(), &FunctionBlockTypes::every_machines());
+        let file: toml::Table = COMPLETE.parse().unwrap();
+        let named = ["signal", "function"].map(|tables| file[tables].as_table().unwrap().values());
+        let tables = named.into_iter().flatten().chain(file["device"].as_array().unwrap());
+        let its_own = file.keys().filter(|key| !["device", "signal", "function"].contains(&key.as_str()));
+        for key in tables.flat_map(|table| table.as_table().unwrap().keys()).chain(its_own) {
+            assert!(reference.contains(&format!("\n- `{key}`: ")), "{key}");
         }
     }
 

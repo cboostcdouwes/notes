@@ -380,7 +380,7 @@ impl<const MAX_DEVICES: usize> Bus for EthercrabBus<MAX_DEVICES> {
         }
     }
 
-    fn exchange(&mut self) -> Result<(), ExchangeError> {
+    fn exchange(&mut self, _: u64) -> Result<(), ExchangeError> {
         let response = block_on(self.op().tx_rx(self.main)).map_err(|error| match error {
             ethercrab::error::Error::Timeout(_) => ExchangeError::NoResponse,
             _ => ExchangeError::Bus,

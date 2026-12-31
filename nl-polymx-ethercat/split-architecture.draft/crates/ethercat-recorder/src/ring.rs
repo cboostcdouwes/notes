@@ -1,11 +1,9 @@
 //! Records what a server asks of its ring and what the ring answers, while the server is in normal
 //! use. [`RecordedBus`] wraps any [`Bus`] and passes every call on, so the realtime part runs as
-//! without it. The README has the form of a recording.
+//! without it. The README has the form of a recording, and [`RingLines`](crate::RingLines) reads one.
 //!
 //! In a period the lines go into memory that was allocated at the start, and the cycle never waits
 //! for the thread that writes the file.
-
-#![forbid(unsafe_code)]
 
 use ethercat_realtime::{Bus, BusError, BusMailbox, ExchangeError, Identity, MailboxError};
 use flate2::Compression;
@@ -19,6 +17,9 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread::JoinHandle;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+/// The line that names the server's start.
+pub(crate) const BOOT_ID: &str = "boot-id";
+
 /// How often the lines go to the file. A server that is killed loses those since the last time.
 const WRITTEN_EVERY: Duration = Duration::from_millis(100);
 /// Bytes of lines that wait for the file at most.
@@ -27,15 +28,15 @@ const WAITING: usize = 1 << 20;
 const HELD: usize = 1 << 16;
 
 /// A recording in a file of its own. Dropped, it writes what still waits: drop it after the bus.
-pub struct Recording {
+pub struct RingRecording {
     shared: Arc<Shared>,
     writer: Option<JoinHandle<()>>,
 }
 
 struct Shared {
     waiting: Mutex<String>,
-    /// The exchanges with the ring since the start.
-    exchanges: AtomicU64,
+    /// The period of the last exchange.
+    period: AtomicU64,
     ends: AtomicBool,
 }
 
@@ -70,21 +71,28 @@ impl Shared {
     }
 }
 
-impl Recording {
+impl RingRecording {
     /// Starts a recording in a new file in `directory`, named after the present time.
-    pub fn start(directory: &Path) -> io::Result<Recording> {
+    pub fn start(directory: &Path) -> io::Result<RingRecording> {
         let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_millis();
         let path = directory.join(format!("ring-{now}.txt.gz"));
         let file = File::create_new(&path)?;
         tracing::info!("the ring is recorded in {}", path.display());
         let shared = Arc::new(Shared {
             waiting: Mutex::new(String::with_capacity(WAITING)),
-            exchanges: AtomicU64::new(0),
+            period: AtomicU64::new(0),
             ends: AtomicBool::new(false),
         });
         let writes = shared.clone();
         let writer = std::thread::Builder::new().name("recording".into()).spawn(move || writes.write_to(file))?;
-        Ok(Recording { shared, writer: Some(writer) })
+        Ok(RingRecording { shared, writer: Some(writer) })
+    }
+
+    /// Notes the server's start it is of, for [`play`](crate::play) to tell whether it belongs to another
+    /// recording.
+    pub fn belongs_to(&self, boot_id: u64) {
+        let mut lines = Lines::new(self.shared.clone());
+        lines.add('-', format_args!("{BOOT_ID} {boot_id}"));
     }
 
     /// The bus, with every call to it recorded.
@@ -99,7 +107,7 @@ impl Recording {
     }
 }
 
-impl Drop for Recording {
+impl Drop for RingRecording {
     fn drop(&mut self) {
         self.shared.ends.store(true, Ordering::Release);
         if let Some(writer) = self.writer.take() {
@@ -135,8 +143,8 @@ impl Lines {
     /// Adds a line about the device at `position`, or about the whole ring with `-`.
     fn add(&mut self, position: impl Display, what: Arguments) {
         let before = self.text.len();
-        let exchanges = self.shared.exchanges.load(Ordering::Relaxed);
-        if writeln!(self, "{exchanges} {position} {what}").is_err() {
+        let period = self.shared.period.load(Ordering::Relaxed);
+        if writeln!(self, "{period} {position} {what}").is_err() {
             self.text.truncate(before);
             self.left_out += 1;
         }
@@ -265,9 +273,9 @@ impl<B: Bus> Bus for RecordedBus<B> {
         self.bus.max_devices()
     }
 
-    fn exchange(&mut self) -> Result<(), ExchangeError> {
-        let exchanged = self.bus.exchange();
-        self.lines.shared.exchanges.fetch_add(1, Ordering::Relaxed);
+    fn exchange(&mut self, period: u64) -> Result<(), ExchangeError> {
+        let exchanged = self.bus.exchange(period);
+        self.lines.shared.period.store(period, Ordering::Relaxed);
         if std::mem::replace(&mut self.exchanged, exchanged) != exchanged {
             self.lines.add('-', format_args!("exchange -> {exchanged:?}"));
         }
@@ -340,7 +348,7 @@ mod tests {
     fn lines_that_find_no_room_are_left_out_and_counted() {
         let shared = Arc::new(Shared {
             waiting: Mutex::new("x".repeat(WAITING)),
-            exchanges: AtomicU64::new(0),
+            period: AtomicU64::new(0),
             ends: AtomicBool::new(false),
         });
         let mut lines = Lines::new(shared.clone());

@@ -13,7 +13,7 @@ use std::num::{NonZeroI32, NonZeroU32};
 /// How an axis's positions run, as its machine states it in the axis's
 /// [`AxisSetup`](crate::AxisSetup).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-#[cfg_attr(feature = "machine-file", derive(serde::Deserialize))]
+#[cfg_attr(feature = "machine-file", derive(schemars::JsonSchema, serde::Deserialize, serde::Serialize))]
 #[cfg_attr(feature = "machine-file", serde(rename_all = "snake_case", deny_unknown_fields))]
 pub enum AxisMode {
     /// Positions that keep counting: along a travel, or without limits where the machine states

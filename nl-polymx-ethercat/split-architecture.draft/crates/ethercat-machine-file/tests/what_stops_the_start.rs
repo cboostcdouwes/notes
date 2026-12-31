@@ -93,6 +93,10 @@ fn assert_each_is_named(problems: &[String], named: &[&str]) {
 #[case::limits_unknown_key(     "signal.Light.limits.value = { most = 5 }",                              &["Light most"])]
 #[case::limits_of_no_quantity(  "signal.Light.limits.brightness = { max = 5 }",                          &["Light brightness"])]
 #[case::limits_of_an_axis(      "signal.Light.limits.position = { max = 5 }",                            &["Light Position"])]
+// The server's own tables.
+#[case::no_room_for_a_command(  "realtime.max_commands_per_period = 0",                                  &["nonzero"])]
+#[case::no_period_to_fall_behind("realtime.max_unprocessed_periods = 0",                                 &["nonzero"])]
+#[case::no_room_for_a_request(  "realtime.mailbox_requests = 0",                                         &["nonzero"])]
 // The function blocks.
 #[case::block_without_type(     "function.Valves.members = ['Close', 'Open']",                           &["Valves type"])]
 #[case::block_of_unknown_type(  "function.LampLatch = { type = 'latch', output = 'Lamp' }",              &["LampLatch latch"])]

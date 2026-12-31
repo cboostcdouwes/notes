@@ -133,7 +133,7 @@ impl TargetInfo {
 
 /// What of a target's value a limit bounds.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, strum::VariantArray)]
-#[cfg_attr(feature = "machine-file", derive(serde::Deserialize))]
+#[cfg_attr(feature = "machine-file", derive(schemars::JsonSchema, serde::Deserialize))]
 #[cfg_attr(feature = "machine-file", serde(rename_all = "snake_case"))]
 pub enum Quantity {
     /// The value itself, where a target has one number: an analog output's counts, the range
@@ -155,7 +155,7 @@ pub enum Quantity {
 /// On a target that accepts commands they bound what is commanded: the cycle rejects a value
 /// outside them as [`Reason::OutOfRange`] before it reaches the device.
 #[derive(Debug, Clone, Copy, PartialEq)]
-#[cfg_attr(feature = "machine-file", derive(serde::Deserialize))]
+#[cfg_attr(feature = "machine-file", derive(schemars::JsonSchema, serde::Deserialize))]
 #[cfg_attr(feature = "machine-file", serde(deny_unknown_fields))]
 pub struct Limits {
     pub min: Option<f64>,
@@ -415,7 +415,7 @@ pub enum AxisCommand<Amount = f64> {
 /// stop and a fault reset.
 // Provisional name.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, strum::VariantArray)]
-#[cfg_attr(feature = "machine-file", derive(serde::Deserialize, serde::Serialize))]
+#[cfg_attr(feature = "machine-file", derive(schemars::JsonSchema, serde::Deserialize, serde::Serialize))]
 #[cfg_attr(feature = "machine-file", serde(rename_all = "snake_case"))]
 pub enum AxisFeature {
     /// A move to a position.

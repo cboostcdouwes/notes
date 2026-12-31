@@ -1,6 +1,6 @@
 //! What a machine file states beside its devices, signals and function blocks: the sizes of the
 //! realtime part's queues, when control of the machine is lost, how long clients may keep things waiting, the groups its signals and
-//! its devices are shown in, and its combined axes.
+//! its devices are shown in.
 
 mod common;
 
@@ -89,21 +89,4 @@ fn a_devices_group_is_the_files_and_not_a_key_of_the_devices_own_table() {
 #[test]
 fn a_devices_group_that_is_no_text_is_a_problem_of_the_file() {
     assert!(Machine::parse(&clamp_with_on_its_outputs("group = 3")).is_err());
-}
-
-#[test]
-fn a_combined_axis_is_its_group_and_its_axes_with_their_offsets_in_the_files_order() {
-    let lift = "[combined_axis.Lift]\ngroup = \"Lift\"\naxes = { Second = 2, First = 0.5 }\n";
-    let combined = Machine::parse(&clamp_with(lift)).unwrap().combined_axes.remove(0);
-    assert_eq!((combined.name.as_str(), combined.group.as_deref()), ("Lift", Some("Lift")));
-    let axes: Vec<(&str, f64)> = combined.axes.iter().map(|(axis, offset)| (axis.as_str(), *offset)).collect();
-    assert_eq!(axes, [("Second", 2.0), ("First", 0.5)]);
-}
-
-#[test]
-fn what_is_wrong_with_one_combined_axis_hides_nothing_of_another() {
-    let two = "[combined_axis.Lift]\nheight = 1\naxes = {}\n[combined_axis.Table]\n";
-    let problems = Machine::parse(&clamp_with(two)).unwrap_err().0;
-    assert_eq!(problems.len(), 2, "{problems:?}");
-    assert!(problems[0].contains("Lift") && problems[1].contains("Table"), "{problems:?}");
 }

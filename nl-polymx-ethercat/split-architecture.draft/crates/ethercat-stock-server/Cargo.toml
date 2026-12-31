@@ -4,6 +4,7 @@ description = "The server of a machine that needs no code of its own: every devi
 version.workspace = true
 edition.workspace = true
 publish.workspace = true
+default-run = "ethercat-stock-server"
 
 [features]
 default = ["ethercrab", "describe"]
@@ -32,6 +33,8 @@ ethercat-server = { path = "../ethercat-server", features = ["simulated-ring"] }
 ethercat-devices-beckhoff = { path = "../ethercat-devices-beckhoff", features = ["simulated-ring"] }
 ethercat-devices-iolink = { path = "../ethercat-devices-iolink", features = ["simulated-ring"] }
 ethercat-devices-axis = { path = "../ethercat-devices-axis", features = ["simulated-ring"] }
+# The example's drawing is read as the debug panel reads it.
+ethercat-debug-panel = { path = "../ethercat-debug-panel" }
 ethercat-grpc = { path = "../ethercat-grpc" }
 ethercat-testkit = { path = "../ethercat-testkit" }
 toml.workspace = true

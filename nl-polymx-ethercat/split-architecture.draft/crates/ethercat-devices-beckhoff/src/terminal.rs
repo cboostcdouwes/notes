@@ -188,17 +188,18 @@ impl Terminals {
     }
 }
 
-/// A terminal's configuration: it has none beyond its signals.
+/// None beyond its signals.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-#[cfg_attr(feature = "machine-file", derive(serde::Deserialize))]
+#[cfg_attr(feature = "machine-file", derive(schemars::JsonSchema, serde::Deserialize))]
 #[cfg_attr(feature = "machine-file", serde(deny_unknown_fields))]
 pub struct NoConfig {}
 
-/// What wires a signal to a terminal: the channel it is on.
+/// Where on the terminal the signal is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[cfg_attr(feature = "machine-file", derive(serde::Deserialize))]
+#[cfg_attr(feature = "machine-file", derive(schemars::JsonSchema, serde::Deserialize))]
 #[cfg_attr(feature = "machine-file", serde(deny_unknown_fields))]
 pub struct Channel {
+    /// Counted from 0, where the terminal's label counts from 1.
     pub channel: u8,
 }
 

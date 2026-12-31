@@ -13,7 +13,7 @@ ethercrab = ["dep:ethercrab", "dep:heapless", "dep:async-io"]
 # device family offers its simulated devices through. For tests and for a server's `--sim`.
 simulated-ring = []
 # What a machine states about an axis can be read from a machine file's tables.
-machine-file = ["dep:serde", "ethercat-port/machine-file"]
+machine-file = ["dep:schemars", "dep:serde", "ethercat-port/machine-file"]
 
 [dependencies]
 ethercat-port.workspace = true
@@ -27,6 +27,7 @@ async-io = { version = "2", optional = true }
 thiserror.workspace = true
 strum.workspace = true
 serde = { workspace = true, optional = true }
+schemars = { workspace = true, optional = true }
 
 
 [target.'cfg(target_os = "linux")'.dependencies]

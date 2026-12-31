@@ -16,17 +16,16 @@ fn started() -> (ethercat_port::Port, CycleThread, SimHandle) {
 
 #[test]
 fn the_cycle_thread_keeps_its_period_and_ends_the_port_when_stopped() {
-    let (mut port, cycle, _sim) = started();
+    let period = clamp().period();
     let begin = Instant::now();
+    let (mut port, cycle, _sim) = started();
     let mut last = 0;
     while last < 100 {
         last = port.updates.wait().unwrap().state.period;
     }
     let elapsed = begin.elapsed();
-    assert!(
-        elapsed >= Duration::from_millis(95) && elapsed < Duration::from_millis(400),
-        "100 periods of 1 ms took {elapsed:?}"
-    );
+    assert!(elapsed >= period * 99, "100 periods of {period:?} took {elapsed:?}");
+    assert!(elapsed < Duration::from_secs(5), "100 periods of {period:?} took {elapsed:?}");
 
     cycle.stop();
     cycle.join();
@@ -172,53 +171,52 @@ fn a_write_the_device_refuses_or_that_has_no_device_is_answered_with_why() {
 #[test]
 fn a_slow_mailbox_request_doesnt_delay_a_period() {
     let (mut port, cycle, sim) = started();
-    sim.set_mailbox_delay(Duration::from_secs(2));
+    sim.set_mailbox_delay(Duration::MAX);
     let before = port.updates.wait().unwrap().state.period;
     let reply = port.mailbox.sdo_read(1, 0x1008, 0).unwrap();
     while port.updates.wait().unwrap().state.period - before < 100 {}
     assert!(reply.try_recv().is_err(), "the periods went on during the request");
+    sim.set_mailbox_delay(Duration::ZERO);
     reply.recv().unwrap().unwrap();
     cycle.stop();
     cycle.join();
 }
 
-/// Returns once a set-up of the ring is under way that takes `time`, for a terminal that lost its
-/// supply.
-fn wait_for_a_set_up(sim: &SimHandle, time: Duration) {
+/// Returns once a set-up of the ring is under way, for a terminal that lost its supply. It lasts
+/// until the test gives set-ups a time.
+fn wait_for_a_set_up(sim: &SimHandle) {
     wait_until_in_control(sim);
-    sim.set_ups_take(time);
+    let set_ups = sim.set_ups();
+    sim.set_ups_take(Duration::MAX);
     sim.lose_supply(EL2008);
     std::thread::sleep(OUTPUTS_LET_GO_AFTER);
     sim.return_supply(EL2008);
     let until = Instant::now() + Duration::from_secs(5);
-    loop {
-        // While the ring is set up nothing is exchanged.
-        let exchanges = sim.exchanges();
-        std::thread::sleep(Duration::from_millis(20));
-        if sim.exchanges() == exchanges {
-            return;
-        }
+    while sim.set_ups() == set_ups {
         assert!(Instant::now() < until, "no set-up began");
+        std::thread::sleep(Duration::from_millis(5));
     }
 }
 
 #[test]
 fn a_set_up_of_the_ring_doesnt_delay_a_period() {
     let (mut port, cycle, sim) = started();
-    let set_ups = sim.set_ups();
-    wait_for_a_set_up(&sim, Duration::from_secs(2));
+    wait_for_a_set_up(&sim);
+    let exchanges = sim.exchanges();
     let before = port.updates.wait().unwrap().state.period;
     let mut during = before;
     while during - before < 100 {
         during = port.updates.wait().unwrap().state.period;
     }
-    assert_eq!(sim.set_ups(), set_ups, "the periods went on during the set-up");
+    assert_eq!(sim.exchanges(), exchanges, "the periods went on during the set-up");
+    let set_ups = sim.set_ups();
+    sim.set_ups_take(Duration::ZERO);
     let control_loss = usize::from(port.description.target(CONTROL_LOSS).unwrap());
     let until = Instant::now() + Duration::from_secs(5);
     while port.updates.wait().unwrap().state.readings[control_loss].value != Value::Integer(0) {
         assert!(Instant::now() < until, "not in control again");
     }
-    assert_eq!(sim.set_ups(), set_ups + 1);
+    assert_eq!(sim.set_ups(), set_ups);
     cycle.stop();
     cycle.join();
 }
@@ -226,7 +224,7 @@ fn a_set_up_of_the_ring_doesnt_delay_a_period() {
 #[test]
 fn a_cycle_that_is_stopped_while_the_ring_is_set_up_ends_all_the_same() {
     let (_port, cycle, sim) = started();
-    wait_for_a_set_up(&sim, Duration::from_secs(30));
+    wait_for_a_set_up(&sim);
     let stopped = Instant::now();
     cycle.stop();
     cycle.join();

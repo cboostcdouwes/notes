@@ -304,7 +304,7 @@ mod tests {
         objects.set(FIXED, 0, 5u16);
         objects.read_only(FIXED);
         objects.list::<u32>(PDO, 2, &[], |entry| entry == ENTRY);
-        objects.list(INPUT_ASSIGNMENT, 1, &[PDO], |pdo| pdo == PDO.into());
+        objects.list(INPUT_ASSIGNMENT, 1, &[PDO], |pdo| pdo == u32::from(PDO));
         objects.list::<u16>(OUTPUT_ASSIGNMENT, 1, &[], |_| false);
         objects
     }

@@ -1,10 +1,10 @@
-//! An abstraction above the port: the combined axis, here a lift of two axes of a simulated drive.
+//! An abstraction above the port, as a machine's crate writes one: here a lift of two axes of a
+//! simulated drive.
 
 mod common;
 
 use common::{answer, in_time, next};
 use ethercat_devices_axis::ecomodul::{EcomodulFactory, SimEcomodul};
-use ethercat_frontend::combined_axis::{AxisWithOffset, combined_axis};
 use ethercat_frontend::targets::FrontTarget;
 use ethercat_frontend::{Answer, ClientLimits, Clients, FollowedReadings, NotQueued, StartError, start};
 use ethercat_machine_file::Families;
@@ -76,20 +76,92 @@ fn lights_of(port: &Port) -> [TargetId; 2] {
     ["Light1", "Light2"].map(|name| port.description.target(name).unwrap())
 }
 
-/// The combined axis `name` of these axes at one height, whose parts are those of the lights.
-fn lift_of(name: &str, axes: [TargetId; 2], port: &Port, place: usize) -> Vec<Box<dyn FrontTarget>> {
-    let with_its_parts = |(axis, light): (TargetId, &str)| {
-        let part = |part: &str| port.description.target(&format!("{light}.{part}")).unwrap();
-        AxisWithOffset {
-            axis,
-            offset: 0.0,
-            position: part(axis_part::POSITION),
-            move_speed: part(axis_part::MOVE_SPEED),
-            move_acceleration: part(axis_part::MOVE_ACCELERATION),
+/// Two axes that go to one height together, as one axis.
+struct Lift {
+    name: String,
+    axes: [TargetId; 2],
+}
+
+fn state(axis: TargetId, readings: &[Reading]) -> AxisState {
+    match readings[usize::from(axis)].value {
+        Value::Axis(state) => state,
+        other => panic!("an axis reads {other:?}"),
+    }
+}
+
+impl FrontTarget for Lift {
+    /// With the travel of its first axis, which only the machine's description tells.
+    fn info(&self, machine: &Description) -> TargetInfo {
+        let first = machine.targets.get(usize::from(self.axes[0]));
+        let limits = first.map(|axis| axis.limits.clone()).unwrap_or_default();
+        TargetInfo { writable: true, limits, ..TargetInfo::new(&self.name, TargetKind::Axis) }
+    }
+
+    fn made_of(&self) -> Vec<TargetId> {
+        self.axes.into()
+    }
+
+    fn commands(&self, value: Value, readings: &[Reading], of: &Description) -> Result<Vec<(TargetId, Value)>, Reason> {
+        let mut to = self.made_of();
+        match value.axis_command()? {
+            AxisCommand::MoveTo { position, .. } => {
+                let travel = self.info(of).limits_of(Quantity::Position).expect("the lights have a travel");
+                if !travel.contains(position) {
+                    return Err(Reason::OutOfRange);
+                }
+            }
+            AxisCommand::ResetFault => to.retain(|axis| state(*axis, readings) == AxisState::Error),
+            _ => {}
         }
-    };
-    let axes = axes.into_iter().zip(["Light1", "Light2"]).map(with_its_parts);
-    combined_axis(name, None, &axes.collect::<Vec<_>>(), place as TargetId)
+        match to.is_empty() {
+            true => Err(Reason::Axis(AxisRefusal::NotFaulted)),
+            false => Ok(to.into_iter().map(|axis| (axis, value)).collect()),
+        }
+    }
+
+    fn after_a_rejection(&self, _: Value, parts: &[(TargetId, Outcome)]) -> Vec<(TargetId, Value)> {
+        let accepted = parts.iter().filter(|(_, outcome)| *outcome == Outcome::Applied);
+        accepted.map(|(axis, _)| (*axis, Value::AxisCommand(AxisCommand::Stop))).collect()
+    }
+
+    /// The first of its axes' states in the order the tests wait for them.
+    fn reading(&self, readings: &[Reading]) -> Reading {
+        let states = self.axes.map(|axis| state(axis, readings));
+        let order = [AxisState::Error, AxisState::Homing, AxisState::Moving, AxisState::Disabled, AxisState::NotHomed];
+        let shown = order.into_iter().find(|state| states.contains(state)).unwrap_or(AxisState::Idle);
+        Reading { value: Value::Axis(shown), ..readings[usize::from(self.axes[0])] }
+    }
+}
+
+/// A part of the lift, which reads what a target of the machine reads.
+struct Height {
+    lift: TargetId,
+    name: String,
+    of_first: TargetId,
+}
+
+impl FrontTarget for Height {
+    fn info(&self, _: &Description) -> TargetInfo {
+        TargetInfo { part_of: Some(self.lift), ..TargetInfo::new(&self.name, TargetKind::Float) }
+    }
+
+    fn commands(&self, _: Value, _: &[Reading], _: &Description) -> Result<Vec<(TargetId, Value)>, Reason> {
+        Err(Reason::ReadOnly)
+    }
+
+    fn reading(&self, readings: &[Reading]) -> Reading {
+        readings[usize::from(self.of_first)]
+    }
+}
+
+/// The lift `name` of these axes, with the first light's position as its height.
+fn lift_of(name: &str, axes: [TargetId; 2], port: &Port, place: usize) -> Vec<Box<dyn FrontTarget>> {
+    let of_first = port.description.target(&format!("Light1.{}", axis_part::POSITION)).unwrap();
+    let height = format!("{name}.{}", axis_part::POSITION);
+    vec![
+        Box::new(Lift { name: name.to_owned(), axes }),
+        Box::new(Height { lift: place as TargetId, name: height, of_first }),
+    ]
 }
 
 /// The lights with the lift above the port, followed by a client.
@@ -229,8 +301,8 @@ async fn what_an_abstractions_own_check_refuses_is_not_queued() {
 #[tokio::test]
 async fn when_one_part_is_rejected_what_started_is_stopped_and_the_rest_is_left_alone() {
     let (mut operator, cycle, sim) = homed().await;
-    // A first move, since a light still shows homing mode for some periods after its homing.
-    assert_eq!(operator.lifts(move_to(1_000)).await, Outcome::Applied);
+    // Up first: a homing from there lasts long enough to send the lift a move meanwhile.
+    assert_eq!(operator.lifts(move_to(40_000)).await, Outcome::Applied);
     operator.shows(&[AxisState::Moving, AxisState::Idle]).await;
     // The second light homes by itself, and accepts no move for as long as it does.
     let second = operator.light[1];
@@ -241,7 +313,11 @@ async fn when_one_part_is_rejected_what_started_is_stopped_and_the_rest_is_left_
     // Its homing was not stopped: it has its reference again.
     operator.shows(&[AxisState::Idle]).await;
     let stopped_at = position(&sim, 1);
-    assert!((1_001..20_000).contains(&stopped_at), "the first light stopped at {stopped_at}");
+    assert!((40_001..200_000).contains(&stopped_at), "the first light stopped at {stopped_at}");
+    // The stop was sent once: the light goes where it is sent next.
+    assert_eq!(operator.outcome(operator.light[0], move_to(30_000)).await, Outcome::Applied);
+    operator.shows(&[AxisState::Moving, AxisState::Idle]).await;
+    assert_eq!(position(&sim, 1), 30_000);
     stop(cycle);
 }
 

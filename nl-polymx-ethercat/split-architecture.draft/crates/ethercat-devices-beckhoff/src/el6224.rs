@@ -52,9 +52,9 @@ const PORT_OPERATE: u8 = 3;
 /// The condition of a sensor whose port is out of operation, named `<signal>.out_of_operation`.
 const OUT_OF_OPERATION: &str = "out_of_operation";
 
-/// The master's configuration.
+/// What is connected to the master.
 #[derive(Debug, Clone, PartialEq, Eq)]
-#[cfg_attr(feature = "machine-file", derive(serde::Deserialize))]
+#[cfg_attr(feature = "machine-file", derive(schemars::JsonSchema, serde::Deserialize))]
 #[cfg_attr(feature = "machine-file", serde(deny_unknown_fields))]
 pub struct El6224Config {
     /// The ports that carry a sensor. A port not listed is left as the master starts it.
@@ -63,7 +63,7 @@ pub struct El6224Config {
 
 /// One port with the sensor model fitted to it.
 #[derive(Debug, Clone, PartialEq, Eq)]
-#[cfg_attr(feature = "machine-file", derive(serde::Deserialize))]
+#[cfg_attr(feature = "machine-file", derive(schemars::JsonSchema, serde::Deserialize))]
 #[cfg_attr(feature = "machine-file", serde(deny_unknown_fields))]
 pub struct Fitted {
     /// Counted from 0, where the terminal's label counts from 1.
@@ -76,10 +76,10 @@ pub struct Fitted {
 /// its target is the sensor's first signal, and each other signal of the sensor is a target
 /// named `<signal>.<the sensor's name for it>`, described as a part of the first.
 #[derive(Debug, Clone, PartialEq, Eq)]
-#[cfg_attr(feature = "machine-file", derive(serde::Deserialize))]
+#[cfg_attr(feature = "machine-file", derive(schemars::JsonSchema, serde::Deserialize))]
 #[cfg_attr(feature = "machine-file", serde(deny_unknown_fields))]
 pub struct Port {
-    /// As in [`Fitted::port`].
+    /// Counted from 0, where the terminal's label counts from 1.
     pub port: u8,
 }
 
