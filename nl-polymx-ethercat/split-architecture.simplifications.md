@@ -225,6 +225,30 @@ The gain is in scenarios to compare, not in text: about 950 lines fewer in all, 
 7. Low: a fault reset clears `power_lost` before the next enable (`axis.rs`, near 478); a follow of more than 1024 targets ends as "fell behind"; a small call can overtake a larger group that waits for room; two pairs of duplicate
    tests (`cycle.rs`, `function_blocks.rs`).
 
+### The axis tests rebuilt in two versions (2026-12-31)
+
+Both replace 66 tests, run every rule on both drives and let the simulated drives answer 0 to 7 periods late. Nothing is merged; the user chooses.
+
+| | 1: `rstest` + `proptest` | 2: `rstest` + `proptest-state-machine` |
+|---|---|---|
+| Test file | [692 lines](split-architecture.evidence/tests-as-systems/every_drive-1-rstest-proptest.rs) | [834 lines](split-architecture.evidence/tests-as-systems/every_drive-2-state-machine.rs) |
+| Extra packages for tests | 5 | 18 |
+| Deliberate faults found (old tests: 32 of 37) | 37 of 38 | 37 of 38 |
+| Changes by `cargo-mutants` in the drivers noticed, with the tests that stay | about 500 of 537 | about 500 of 537 |
+| Repeats that passed under load | 32 of 32 | 32 of 32 |
+
+The fault neither finds is in code that does nothing: [patch that removes it](split-architecture.evidence/end-of-a-move-forgotten-once.patch). Recommended: version 1. Version 2 has to predict every answer, so its model repeats the table.
+
+**No test notices these changes in the drivers** (about 10 more make no difference):
+- Another device accepted as the drive (`Factory::is` in `ix7nh/mod.rs` and `ecomodul/mod.rs`). **Medium.**
+- The ECOMODUL's homing acceleration written in the wrong steps, and the ramp of a stop (`drive.rs`, `settings` and `configure`). **Medium.**
+- The ECOMODUL's homing check left out (`check_homing`, `missing_for`). **Medium.**
+- A homing acceleration below the lowest step accepted (`drive.rs`, `setup`); Halt after the arrival, quick stop and mode guards (`axis.rs`, `sent` and `controlword`); guards while switching off and leaving homing (`axis.rs`, `next_stage` and `advance`). **Low.**
+
+**Mutants on the simulated drives:** 526 of 662 noticed by the old tests. The other 136 are in behavior no test relies on: refusals of a wrong mapping, ramps, torque mode, loss of supply. It does not tell whether a simulated drive acts as the real one; only recordings do.
+
+**Low, by a late iX7NH:** a `Stop` or `Disable` given within the drive's delay after a `Move` or `Speed` reads as standing, so the axis tells it is at rest, or is switched off, while the drive begins to move.
+
 ## Two pull requests
 
 The split you described works: `ethercat-grpc` holds only the new interface, and 0.0.5's layer does not depend on it. `pr-1` is the first one alone: the crates of the new interface, panel, demos and recorder are deleted, with the three test files or programs that need them.
