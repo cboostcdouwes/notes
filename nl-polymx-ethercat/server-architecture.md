@@ -806,7 +806,8 @@ fn main() -> Result<(), Box<dyn Error>> {
 The arguments, parsed with `clap`, the same for every machine (`ethercat-server/src/arguments.rs`): the
 machine file's path; `--interface <name>` or `--sim`; `--address`; `--priority` and `--core` for the cycle
 thread; `--debug-objects` for access to the devices' objects and registers; `--record-in <directory>`, which records
-the ring in a compressed file there (`ethercat-recorder`; its README has the format, and how a recording is played back in the debug panel); `--check`, which reports
+what goes over the ring and what clients read in one compressed file there (`ethercat-recorder`; its README has the format, and how the
+file is played back in the debug panel); `--check`, which reports
 everything the start would report before it touches the bus, and exits; and `--describe`, which writes the
 machine's description and exits.
 

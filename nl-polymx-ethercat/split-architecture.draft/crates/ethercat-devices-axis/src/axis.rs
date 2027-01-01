@@ -110,6 +110,18 @@ enum Doing {
     Held(Move),
 }
 
+/// How far a motion got at the drive, which acts on what it is sent some periods later.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Begun {
+    /// Nothing that moves the axis was sent.
+    NotSent,
+    Sent,
+    /// The drive took the move, and the axis can still stand: an iX7NH began 2 of 514 recorded moves
+    /// 10 and 13 periods of 10 ms after it had acknowledged them.
+    Taken,
+    Begun,
+}
+
 /// Why a power stage is off.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Off {
@@ -219,6 +231,8 @@ pub(crate) struct Axis {
     given_up: bool,
     /// The move under way or last made. Its acceleration is also the one a stop brakes at.
     to: Move,
+    /// What the drive showed of the motion since it was sent.
+    begun: Begun,
     /// Periods the drive did not answer the step it is at, or did not slow down for a stop.
     waited: u32,
     /// The lowest speed since the stop.
@@ -246,6 +260,7 @@ impl Axis {
             homing_failed: false,
             given_up: false,
             to: Move::default(),
+            begun: Begun::NotSent,
             waited: 0,
             slowest: 0,
             command_periods: periods(COMMAND_DEADLINE, period),
@@ -402,6 +417,7 @@ impl Axis {
             self.homing_failed = false;
         }
         self.doing = Doing::Making(motion, step);
+        self.begun = Begun::NotSent;
         self.at_target &= step != Step::Arm(0) || matches!(motion, Move(_) | Home);
         self.waited = 0;
         Ok(())
@@ -470,6 +486,7 @@ impl Axis {
         if reported.circuit_open() || (reported.state() == Some(DriveState::QuickStopActive) && runs) {
             self.stop();
         }
+        self.begun = self.next_begun();
         match self.doing {
             Doing::Making(motion, step) => self.advance(motion, step),
             Doing::Stopping(_, held) if self.stands() => {
@@ -592,12 +609,41 @@ impl Axis {
         self.reported.speed == 0 && off.abs() <= window.into()
     }
 
-    /// Whether a stop is over. The axis can stand while the drive does not act on the stop yet: one
-    /// that brakes by Quick Stop has to show it.
+    /// Target Reached is low while a homing searches and while a move is on its way, from when the
+    /// axis begins to move. It says nothing of a followed speed or torque.
+    fn next_begun(&self) -> Begun {
+        let (Doing::Making(motion, _) | Doing::Stopping(motion, _)) = self.doing else {
+            return Begun::NotSent;
+        };
+        let shows = |bit: u16| self.reported.statusword & bit != 0;
+        match (self.begun, motion) {
+            (Begun::NotSent, _) => Begun::NotSent,
+            (Begun::Sent, Motion::Move(_)) if !shows(ACKNOWLEDGE) => Begun::Sent,
+            (Begun::Sent | Begun::Taken, Motion::Move(_)) if shows(TARGET_REACHED) => Begun::Taken,
+            (Begun::Sent, Motion::Home) if shows(TARGET_REACHED) => Begun::Sent,
+            (Begun::Sent, Motion::Speed(_) | Motion::Torque(_)) if self.reported.speed == 0 => Begun::Sent,
+            _ => Begun::Begun,
+        }
+    }
+
+    /// Whether what goes out now asks the drive for a motion.
+    fn moves_the_axis(&self) -> bool {
+        match self.doing {
+            Doing::Making(Motion::Home | Motion::Move(_), Step::Start { .. }) => true,
+            Doing::Making(Motion::Speed(speed), Step::Replace | Step::Running) => speed != 0,
+            Doing::Making(Motion::Torque(torque), Step::Replace | Step::Running) => torque != 0,
+            _ => false,
+        }
+    }
+
+    /// Whether a stop is over. The axis can stand while the drive does not act on the stop yet. One
+    /// that brakes by Quick Stop has to show it. One that brakes by Halt does not show that: a motion it
+    /// was sent has to begin first, or to stay away for as long as a step may take.
     fn stands(&self) -> bool {
-        let acts_on_it = match self.model.brake {
-            Brake::Halt => true,
-            Brake::QuickStop => self.reported.state() == Some(DriveState::QuickStopActive),
+        let acts_on_it = match (self.model.brake, self.begun) {
+            (Brake::Halt, Begun::NotSent | Begun::Begun) => true,
+            (Brake::Halt, Begun::Sent | Begun::Taken) => self.given_up || self.waited >= self.command_periods,
+            (Brake::QuickStop, _) => self.reported.state() == Some(DriveState::QuickStopActive),
         };
         acts_on_it && self.reported.speed == 0
     }
@@ -608,12 +654,20 @@ impl Axis {
         let speed = self.reported.speed.unsigned_abs();
         self.waited = if speed < self.slowest { 0 } else { self.waited.saturating_add(1) };
         self.slowest = self.slowest.min(speed);
-        self.given_up |= self.waited >= self.command_periods;
+        self.given_up |= speed != 0 && self.waited >= self.command_periods;
     }
 
     // -- what the drive is sent --
 
-    pub fn sent(&self) -> Sent {
+    /// What goes out now. The drive may get it even where the exchange fails.
+    pub fn send(&mut self) -> Sent {
+        if self.begun == Begun::NotSent && self.moves_the_axis() {
+            self.begun = Begun::Sent;
+        }
+        self.sent()
+    }
+
+    fn sent(&self) -> Sent {
         let mode = match self.doing {
             // A followed torque is braked at a speed of zero.
             Doing::Stopping(Motion::Torque(_), _) => self.model.speed_mode,
@@ -738,7 +792,7 @@ mod tests {
         fn hears(&mut self, statusword: u16, speed: i32) -> Sent {
             let mode = self.sent().mode;
             self.period(Reported { statusword, speed, mode, ..Reported::default() });
-            self.sent()
+            self.send()
         }
 
         /// As `hears`, until what it sends or shows is so.
@@ -903,6 +957,54 @@ mod tests {
             axis.hears(ENABLED, 0);
             assert_eq!(axis.sent().speed, 1000 * model.speed_steps as i32);
         }
+    }
+
+    /// As the iX7NH's 514 moves were recorded: two of them began long after they were acknowledged.
+    #[test]
+    fn a_stop_behind_a_move_the_drive_has_yet_to_begin_ends_once_it_began_and_stands_or_never_began() {
+        const AT_REST: u16 = ENABLED | TARGET_REACHED;
+        for begins in [true, false] {
+            let mut axis = homed(&ix7nh::MODEL);
+            axis.command(DriveCommand::MoveTo { position: 1000, direction: None }, RATES).unwrap();
+            axis.hears_until(AT_REST, 0, |axis| axis.sent().controlword & START != 0);
+            axis.hears(AT_REST | ACKNOWLEDGE, 0);
+            axis.command(DriveCommand::Stop, None).unwrap();
+            for _ in 0..15 {
+                axis.hears(AT_REST, 0);
+                assert!(axis.shows(AxisState::Moving));
+            }
+            if begins {
+                axis.hears(ENABLED, 1000);
+                assert!(axis.shows(AxisState::Moving));
+                axis.hears(AT_REST, 0);
+            }
+            axis.hears_until(AT_REST, 0, |axis| axis.shows(AxisState::Idle));
+            assert!(!axis.drive_ignored_command(), "begins: {begins}");
+        }
+    }
+
+    /// The move before ends while the one in its place is on its way to the drive.
+    #[test]
+    fn a_stop_behind_a_move_in_place_of_another_does_not_end_with_the_one_before() {
+        let mut axis = moving(&ix7nh::MODEL, 1000);
+        axis.command(DriveCommand::MoveTo { position: 2000, direction: None }, RATES).unwrap();
+        axis.hears_until(ENABLED, 1000, |axis| axis.sent().controlword & START != 0);
+        axis.command(DriveCommand::Stop, None).unwrap();
+        axis.hears(ENABLED, 1000);
+        axis.hears(ENABLED | TARGET_REACHED, 0);
+        assert!(axis.shows(AxisState::Moving));
+    }
+
+    #[test]
+    fn a_stop_of_an_axis_that_follows_a_speed_of_zero_ends_at_once() {
+        let mut axis = homed(&ix7nh::MODEL);
+        axis.command(DriveCommand::Speed { speed: 0 }, None).unwrap();
+        for _ in 0..5 {
+            axis.hears(ENABLED, 0);
+        }
+        axis.command(DriveCommand::Stop, None).unwrap();
+        axis.hears(ENABLED, 0);
+        assert!(axis.shows(AxisState::Idle));
     }
 
     #[test]

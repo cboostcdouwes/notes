@@ -30,6 +30,7 @@ use machine::{AT, AXIS, Machine, controlword};
 use proptest::prelude::*;
 use rstest::rstest;
 use std::marker::PhantomData;
+use std::mem;
 
 #[global_allocator]
 static ALLOCATOR: CountingAllocator = CountingAllocator;
@@ -386,6 +387,25 @@ const THEN: Next = Next::Settled(5);
         (Commanded(Move), Next::AtOnce(1)), (CircuitOpens, THEN),
     ]
 )]
+// It begins what it was sent before the stop, and stands only then.
+#[case::stopped_before_a_late_drive_began_its_homing(
+    Behaviour { late: 7, of_its_own: 0 },
+    &[(Commanded(Enable), THEN), (Commanded(Home), Next::AtOnce(5)), (Commanded(Stop), THEN)]
+)]
+#[case::stopped_before_a_late_drive_began_its_move(
+    Behaviour { late: 7, of_its_own: 0 },
+    &[
+        (Commanded(Enable), THEN), (Commanded(Home), THEN), (Arrives, THEN),
+        (Commanded(Move), Next::AtOnce(5)), (Commanded(Stop), THEN),
+    ]
+)]
+#[case::stopped_before_a_late_drive_followed_its_speed(
+    Behaviour { late: 7, of_its_own: 0 },
+    &[
+        (Commanded(Enable), THEN), (Commanded(Home), THEN), (Arrives, THEN),
+        (Commanded(Speed), Next::AtOnce(10)), (Commanded(Stop), THEN),
+    ]
+)]
 #[case::its_circuit_opened_after_a_fault(
     Behaviour::default(),
     &[
@@ -441,7 +461,8 @@ fn a_disable_in_motion_does_what_the_machine_states<D: DriveUnderTest>(
 /// acceleration is so low that a stop takes several periods.
 const TRAVEL: [i32; 2] = [0, 500_000];
 const MOVE_SPEED: f64 = 100_000.0;
-const HOMING_PERIODS: u32 = 200;
+/// More than the steps of a random history take, so that a homing ends only where the history says so.
+const HOMING_PERIODS: u32 = 600;
 
 /// More periods than an axis takes to come to what it is after a step.
 const SETTLED_WITHIN: usize = 150;
@@ -461,6 +482,9 @@ struct History<D> {
     stated: Stated,
     behaviour: Behaviour,
     expected: Expected,
+    /// It went off while it stood and still told of a motion. The drive may have been about to begin
+    /// it, or the stop have ended in that period, so the axis may or may not have kept its reference.
+    reference_unsure: bool,
     /// The last step, where the axis has not come to what it makes of it yet.
     under_way: Option<Step>,
     told: Vec<String>,
@@ -482,6 +506,7 @@ impl<D: DriveUnderTest> History<D> {
             stated,
             behaviour,
             expected: Expected::AT_THE_START,
+            reference_unsure: false,
             under_way: None,
             told: Vec::new(),
         }
@@ -544,7 +569,21 @@ impl<D: DriveUnderTest> History<D> {
     }
 
     fn as_expected(&self) -> bool {
-        self.shows() == (self.expected, self.expected.state())
+        let shows = self.shows();
+        let referenced = if self.reference_unsure { shows.0.referenced } else { self.expected.referenced };
+        let expected = Expected { referenced, ..self.expected };
+        shows == (expected, expected.state())
+    }
+
+    /// Expects what a step that happened makes of the axis, with `end` and `braking` as in
+    /// [`Expected::after`]. `stood` is whether it had no speed at the step.
+    fn expects(&mut self, step: Step, end: i32, braking: bool, stood: bool) {
+        let before = self.expected;
+        self.expected = before.after(step, self.stated, end, braking);
+        let could_keep = before.referenced && before.doing != Doing::Homing && self.stated.keeps_reference;
+        let goes_off = matches!(step, Commanded(Disable) | ControlLost | PowerLost | CircuitOpens);
+        self.reference_unsure |= goes_off && braking && stood && could_keep;
+        self.reference_unsure &= !matches!(step, Fault | Commanded(Home) | Arrives);
     }
 
     fn position(&self) -> i32 {
@@ -592,7 +631,9 @@ impl<D: DriveUnderTest> History<D> {
         };
         self.told.push(format!("{command:?}: {answer:?}"));
         if answer == ACCEPTED {
-            self.expected = self.expected.after(Commanded(command), self.stated, end, braking);
+            // Its speed as the command found it.
+            let stood = self.speed() == 0;
+            self.expects(Commanded(command), end, braking, stood);
         }
         answer
     }
@@ -602,7 +643,7 @@ impl<D: DriveUnderTest> History<D> {
         if !self.expected.can_happen(step) || !self.can(step) {
             return false;
         }
-        let braking = self.moves();
+        let (braking, stood) = (self.moves(), self.speed() == 0);
         match step {
             Commanded(command) => {
                 self.command(command).ok();
@@ -641,7 +682,7 @@ impl<D: DriveUnderTest> History<D> {
             _ => self.drive_does(step),
         }
         self.told.push(format!("{step:?}"));
-        self.expected = self.expected.after(step, self.stated, 0, braking);
+        self.expects(step, 0, braking, stood);
         true
     }
 
@@ -726,6 +767,9 @@ impl<D: DriveUnderTest> History<D> {
                 return Err(self.broken("moves and does not tell"));
             }
             periods += 1;
+        }
+        if mem::take(&mut self.reference_unsure) {
+            self.expected.referenced = self.shows().0.referenced;
         }
         let position = self.position();
         if step == Arrives && position != self.expected.move_end.unwrap_or(0) {

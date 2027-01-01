@@ -2,13 +2,16 @@
 
 use crate::clock::Control;
 use crate::play::{Follower, Playback};
-use crate::record::Recorder;
-use crate::recording::{Entry, ReadError, Recording, Writer, next_entry};
-use ethercat_grpc::proto::{Description, Float, FollowRequest, Reading, Target, TargetValue, Told, Value, value::Is};
+use crate::readings::{MACHINE, REACHED, ReadingLine, Recorded, as_json, read_line};
+use crate::recording::{ReadError, Recording};
+use ethercat_grpc::proto::{
+    AxisState, Description, Float, FollowRequest, Reading, Target, TargetValue, Told, Value, value::Is,
+};
 use ethercat_grpc::version;
-use flate2::read::GzDecoder;
+use flate2::{Compression, write::GzEncoder};
 use proptest::prelude::*;
 use std::collections::HashMap;
+use std::io::Write;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -60,51 +63,84 @@ fn name(target: usize) -> String {
     format!("Target{target}")
 }
 
-fn told(target: usize, readings: &[Reading], period: u64) -> Told {
-    Told { target: name(target), reading: Some(readings[target]), period }
-}
-
 /// Whether `Follow` tells the one reading after the other, as `machine.proto` has it.
 fn differ(one: &Reading, other: &Reading) -> bool {
     one.value != other.value || one.fresh_at.is_some() != other.fresh_at.is_some()
 }
 
-/// What the recorder writes of a machine it reads every so many periods, where a reading arrives
-/// `late` periods after what it is of.
-fn entries(history: &[Vec<Reading>], read_every: usize, late: usize) -> Vec<Entry> {
+/// The lines the recorder writes of a machine it reads every so many periods, where what it follows is
+/// told `late` periods after it happened. The history begins in the period `first`.
+pub(crate) fn lines(first: u64, history: &[Vec<Reading>], read_every: usize, late: usize) -> Vec<String> {
     let targets = 0..history[0].len();
     let described = targets.clone().map(|target| Target { name: name(target), ..Target::default() });
-    let mut entries = vec![Entry::Description(Description {
+    let machine = Description {
         machine: "machine".to_owned(),
         interface_version: version::current().to_owned(),
         period_us: PERIOD.as_micros() as u64,
         targets: described.collect(),
         ..Description::default()
-    })];
-    let mut recorder = Recorder::default();
+    };
+    let mut lines = vec![format!("0 - {MACHINE} {}", as_json(&machine))];
+    let mut recorded = Recorded::default();
+    let line = |target, reading, period| format!("{period} - {}", ReadingLine { name: &name(target), reading, period });
     for at in 0..history.len() + late {
-        if let Some(now) = history.get(at) {
-            let new = |target: &usize| at == 0 || differ(&now[*target], &history[at - 1][*target]);
-            let followed = targets.clone().filter(new).map(|target| told(target, now, FIRST + at as u64));
-            entries.extend(followed.map(|told| recorder.followed(told)));
+        if let Some(of) = at.checked_sub(late) {
+            let (now, period) = (&history[of], first + of as u64);
+            for target in targets.clone() {
+                if of == 0 || differ(&now[target], &history[of - 1][target]) {
+                    recorded.followed(target as u16, &now[target], period);
+                    lines.push(line(target, &now[target], period));
+                }
+            }
         }
-        if let Some(of) = at.checked_sub(late).filter(|of| of % read_every == 0) {
-            let read = targets.clone().map(|target| told(target, &history[of], FIRST + of as u64));
-            entries.extend(recorder.read(read.collect()));
+        if let Some(now) = history.get(at).filter(|_| at % read_every == 0) {
+            let period = first + at as u64;
+            for target in targets.clone() {
+                if recorded.is_news(target as u16, &now[target], period) {
+                    lines.push(line(target, &now[target], period));
+                }
+            }
+            lines.push(format!("{period} - {REACHED}"));
         }
     }
-    entries.push(Entry::Ended("over".to_owned()));
-    entries
+    lines
 }
 
-fn file(entries: &[Entry]) -> Vec<u8> {
-    let mut file = Writer::new(Vec::new());
-    entries.iter().for_each(|entry| file.write(entry.clone()).unwrap());
+pub(crate) fn file(lines: &[String]) -> Vec<u8> {
+    let mut file = GzEncoder::new(Vec::new(), Compression::default());
+    lines.iter().for_each(|line| writeln!(file, "{line}").unwrap());
     file.finish().unwrap()
+}
+
+fn any_value() -> impl Strategy<Value = Option<Is>> {
+    let states = (AxisState::Unspecified as i32..).map_while(|state| AxisState::try_from(state).ok());
+    let is = prop_oneof![
+        any::<bool>().prop_map(Is::Boolean),
+        any::<i64>().prop_map(Is::Integer),
+        prop::option::of(prop::num::f64::ANY.prop_filter("one NaN is as good as another", |float| !float.is_nan()))
+            .prop_map(|value| Is::Float(Float { value })),
+        prop::sample::select(states.collect::<Vec<_>>()).prop_map(|state| Is::Axis(state.into())),
+    ];
+    prop::option::of(is)
 }
 
 proptest! {
     #![proptest_config(ProptestConfig { failure_persistence: None, ..ProptestConfig::default() })]
+
+    /// Whatever a target is named and reads, its line tells exactly that.
+    #[test]
+    fn a_reading_comes_back_from_its_line_as_it_was(
+        name in "[^\\n]{1,20}| = | = 1 never-carried",
+        value in any_value(),
+        period in 0..1000u64,
+        fresh_at in prop::option::of(0..1000u64),
+    ) {
+        let fresh_at = fresh_at.map(|fresh_at| fresh_at.min(period));
+        let reading = Reading { value: value.map(|is| Value { is: Some(is) }), fresh_at };
+        let line = ReadingLine { name: &name, reading: &reading, period }.to_string();
+        let (_, line) = line.split_once(' ').unwrap();
+        prop_assert_eq!(read_line(line, period), Some((name.as_str(), reading)));
+    }
 
     /// The value in every period, and how old it is in every period all targets were read in. A value
     /// that was stale by the next of those is not shown as fresher before it.
@@ -114,9 +150,8 @@ proptest! {
         read_every in 1..10usize,
         late in 0..4usize,
     ) {
-        let recording = Recording::read(file(&entries(&history, read_every, late)).as_slice()).unwrap();
+        let recording = Recording::read(file(&lines(FIRST, &history, read_every, late)).as_slice()).unwrap();
         prop_assert_eq!(recording.start, FIRST);
-        prop_assert!(recording.ended.is_some());
         for (at, readings) in history.iter().enumerate().take((recording.end - FIRST) as usize + 1) {
             for (target, read) in readings.iter().enumerate() {
                 let recorded = recording.reading(target, FIRST + at as u64);
@@ -132,39 +167,24 @@ proptest! {
         }
     }
 
-    /// Everything up to the last flush before the cut is there, and nothing that was not written.
+    /// Of a file that ends anywhere, what was written before is there.
     #[test]
-    fn a_file_that_is_cut_off_anywhere_reads_up_to_its_last_whole_message(
+    fn a_file_that_is_cut_off_reads_up_to_there(
         history in histories(40),
         cut in any::<prop::sample::Index>(),
     ) {
-        let entries = entries(&history, 5, 0);
-        let mut file = Writer::new(Vec::new());
-        let mut flushed = Vec::new();
-        for (place, entry) in entries.iter().enumerate() {
-            file.write(entry.clone()).unwrap();
-            if matches!(entry, Entry::Reached(_)) {
-                file.flush().unwrap();
-                flushed.push((file.0.get_ref().len(), place + 1));
-            }
-        }
-        let whole = file.finish().unwrap();
-        let cut = cut.index(whole.len());
-
-        let mut unread = GzDecoder::new(&whole[..cut]);
-        let read: Vec<Entry> = std::iter::from_fn(|| next_entry(&mut unread).unwrap()).collect();
-        let at_least = flushed.iter().rev().find(|(bytes, _)| *bytes <= cut).map_or(0, |(_, entries)| *entries);
-        prop_assert!(read.len() >= at_least, "{} of {at_least}", read.len());
-        prop_assert_eq!(&read[..], &entries[..read.len()]);
-
-        match Recording::read(&whole[..cut]) {
+        let whole = file(&lines(FIRST, &history, 5, 0));
+        match Recording::read(&whole[..cut.index(whole.len())]) {
             // What was told of the last period may be cut off itself.
             Ok(recording) => for period in recording.start..recording.end {
                 for (target, read) in history[(period - FIRST) as usize].iter().enumerate() {
                     prop_assert!(!differ(&recording.reading(target, period), read));
                 }
             },
-            Err(error) => prop_assert!(matches!(error, ReadError::NoDescription | ReadError::NothingWhole), "{error}"),
+            Err(error) => prop_assert!(
+                matches!(error, ReadError::NoDescription | ReadError::NothingWhole),
+                "{error}"
+            ),
         }
     }
 
@@ -175,7 +195,7 @@ proptest! {
         history in histories(120),
         done in prop::collection::vec((done(), 3..25u64), 1..20),
     ) {
-        let recording = Recording::read(file(&entries(&history, 1, 0)).as_slice()).unwrap();
+        let recording = Recording::read(file(&lines(FIRST, &history, 1, 0)).as_slice()).unwrap();
         let mut now = Instant::now();
         let playback = Arc::new(Playback::new(recording, now).unwrap());
         let targets: Vec<String> = playback.description.targets.iter().map(|target| target.name.clone()).collect();

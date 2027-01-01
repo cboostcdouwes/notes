@@ -1,5 +1,5 @@
-//! The program, on a simulated machine: recorded while it is commanded and loses its ring, and played
-//! back to a client with what went over the ring beside it.
+//! A simulated machine, recorded while it is commanded and loses its ring, and played back by the
+//! program to a client, with what went over the ring beside it.
 
 use ethercat_devices_axis::ecomodul::{EcomodulFactory, SimEcomodul};
 use ethercat_frontend::{ClientLimits, start};
@@ -14,7 +14,7 @@ use ethercat_machine_file::Families;
 use ethercat_port::bus_target::EXCHANGE_FAILED;
 use ethercat_port::{Limits, Quantity};
 use ethercat_realtime::{AxisSetup, CycleThread, Homing, HomingMethod, RealtimeConfig, Side, SimBus, SimHandle};
-use ethercat_recorder::{Control, Recording, RingRecording};
+use ethercat_recorder::{Control, Recorder, Recording};
 use ethercat_testkit::{ring, wait_until_in_control};
 use flate2::read::GzDecoder;
 use std::fs::File;
@@ -28,7 +28,7 @@ use tokio::time::{sleep, timeout};
 use tonic::transport::Channel;
 use tonic::{Code, Request};
 
-const PROGRAM: &str = env!("CARGO_BIN_EXE_ethercat-recorder");
+const PROGRAM: &str = env!("CARGO_BIN_EXE_ethercat-playback");
 const LIGHTS: &str = include_str!("../../ethercat-devices-axis/tests/machines/lights.toml");
 const LIGHT: &str = "Light1";
 /// Longer than anything here takes.
@@ -39,7 +39,7 @@ const READ_BY_THE_RECORDER: Duration = Duration::from_millis(300);
 /// Two lights on a simulated drive, behind the interface.
 struct SimulatedLights {
     ring: SimHandle,
-    ring_recording: RingRecording,
+    recorder: Recorder,
     cycle: CycleThread,
     address: String,
     stop: oneshot::Sender<()>,
@@ -47,7 +47,7 @@ struct SimulatedLights {
 }
 
 impl SimulatedLights {
-    /// Served, with its ring recorded in this directory.
+    /// Served, and recorded in this directory.
     async fn start(record_in: &Path) -> SimulatedLights {
         let families = Families::new().family(EcomodulFactory);
         let mut config = ethercat_machine_file::config(LIGHTS, &families).unwrap();
@@ -61,19 +61,19 @@ impl SimulatedLights {
             config.limit(axis, Quantity::Acceleration, Limits { min: None, max: Some(400_000.0) });
         }
         let (bus, ring) = SimBus::with_ring(ring![SimEcomodul::new()], config.period());
-        let ring_recording = RingRecording::start(record_in).unwrap();
-        let bus = ring_recording.of(bus);
+        let mut recorder = Recorder::start(record_in).unwrap();
+        let bus = recorder.ring(bus);
         let (port, cycle) = ethercat_realtime::start(config, bus, RealtimeConfig::default()).unwrap();
-        ring_recording.belongs_to(port.description.boot_id);
         wait_until_in_control(&ring);
         let clients = start(port, Vec::new(), ClientLimits::default()).unwrap();
+        recorder.readings(clients.clone()).unwrap();
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let address = listener.local_addr().unwrap().to_string();
         let (stop, stopped) = oneshot::channel();
         let until = async { drop(stopped.await) };
         let served = serve(clients, ServiceOptions::default(), ExtraServices::default(), listener, until);
         let serving = tokio::spawn(async { served.await.unwrap() });
-        SimulatedLights { ring, ring_recording, cycle, address, stop, serving }
+        SimulatedLights { ring, recorder, cycle, address, stop, serving }
     }
 
     async fn end(self) {
@@ -81,7 +81,7 @@ impl SimulatedLights {
         self.serving.await.unwrap();
         self.cycle.stop();
         self.cycle.join();
-        drop(self.ring_recording);
+        drop(self.recorder);
     }
 }
 
@@ -92,14 +92,13 @@ struct Running {
 }
 
 impl Running {
-    fn start(arguments: &[&str]) -> Running {
-        let mut program = Command::new(PROGRAM).args(arguments).stdout(Stdio::piped()).spawn().unwrap();
+    /// Plays a recording, and prints what went over the ring.
+    fn plays(recording: &Path) -> Running {
+        let mut program = Command::new(PROGRAM);
+        program.arg(recording).args(["--address", "127.0.0.1:0", "--ring"]).stdout(Stdio::piped());
+        let mut program = program.spawn().unwrap();
         let says = BufReader::new(program.stdout.take().unwrap()).lines();
         Running { program, says }
-    }
-
-    fn records(address: &str, file: &Path) -> Running {
-        Running::start(&["record", "--server", address, file.to_str().unwrap()])
     }
 }
 
@@ -161,7 +160,7 @@ fn ages(told: &[Told]) -> Vec<(&str, Option<Value>, Option<u64>)> {
     told.iter().map(|told| (told.target.as_str(), told.reading.unwrap().value, age(told))).collect()
 }
 
-/// The recording in a file, once it holds one.
+/// The recording in a file, once what clients read is in it.
 fn read(file: &Path) -> Option<Recording> {
     Recording::read(File::open(file).ok()?).ok()
 }
@@ -170,17 +169,11 @@ fn read(file: &Path) -> Option<Recording> {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_machine_that_was_recorded_plays_back_as_its_clients_saw_it() {
     timeout(IN_TIME, async {
-        let folder = PathBuf::from(env!("CARGO_TARGET_TMPDIR"));
-        let [whole, killed] = ["whole", "killed"].map(|name| folder.join(format!("{name}-{}", std::process::id())));
-        let [ring_folder, another_folder] =
-            ["ring", "another"].map(|name| folder.join(format!("{name}-{}", std::process::id())));
-        for folder in [&ring_folder, &another_folder] {
-            std::fs::create_dir(folder).unwrap();
-        }
-        let lights = SimulatedLights::start(&ring_folder).await;
-        let mut recorder = Running::records(&lights.address, &whole);
-        let to_be_killed = Running::records(&lights.address, &killed);
-        while [&whole, &killed].iter().any(|file| read(file).is_none()) {
+        let folder = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("played-{}", std::process::id()));
+        std::fs::create_dir(&folder).unwrap();
+        let lights = SimulatedLights::start(&folder).await;
+        let whole = std::fs::read_dir(&folder).unwrap().next().unwrap().unwrap().path();
+        while read(&whole).is_none() {
             sleep(READ_BY_THE_RECORDER).await;
         }
         let mut client = Client::of(&lights.address).await;
@@ -200,7 +193,8 @@ async fn a_machine_that_was_recorded_plays_back_as_its_clients_saw_it() {
             saw.push(client.read(&targets).await);
         }
         sleep(READ_BY_THE_RECORDER).await;
-        drop(to_be_killed);
+        // What a server that is killed here leaves.
+        let killed = std::fs::read(&whole).unwrap();
         lights.ring.set_failing(true);
         sleep(READ_BY_THE_RECORDER).await;
         saw.push(client.read(&targets).await);
@@ -212,19 +206,19 @@ async fn a_machine_that_was_recorded_plays_back_as_its_clients_saw_it() {
         saw.push(client.read(&targets).await);
         sleep(READ_BY_THE_RECORDER).await;
         lights.end().await;
-        assert!(recorder.program.wait().unwrap().success());
 
         let recording = read(&whole).unwrap();
-        assert!(recording.ended.is_some());
-        let killed = read(&killed).unwrap();
-        assert!(killed.ended.is_none());
+        assert_eq!(recording.left_out, 0);
+        let killed = Recording::read(killed.as_slice()).unwrap();
         let before_the_kill = saw[5][0].period;
         assert!(killed.end >= before_the_kill, "{} is before {before_the_kill}", killed.end);
+        // The server's end is in it, which leaves the axis without power.
+        let light = targets.iter().position(|target| target == LIGHT).unwrap();
+        let at_the_end = recording.reading(light, recording.end).value.unwrap().is;
+        assert_eq!(at_the_end, Some(Is::Axis(AxisState::Disabled.into())));
 
-        let ring = std::fs::read_dir(&ring_folder).unwrap().next().unwrap().unwrap().path();
-        let [whole, ring] = [&whole, &ring].map(|file| file.to_str().unwrap());
-        let mut player = Running::start(&["play", whole, "--address", "127.0.0.1:0", "--ring", ring]);
-        let served = player.says.nth(1).expect("the player says where it serves").unwrap();
+        let mut player = Running::plays(&whole);
+        let served = player.says.next().expect("the player says where it serves").unwrap();
         let mut client = Client::of(served.rsplit(' ').next().unwrap()).await;
         client.applied(Control::Playing.name(), Is::Boolean(false)).await;
         let period = recording.description.period_us as f64 / 1e6;
@@ -243,7 +237,7 @@ async fn a_machine_that_was_recorded_plays_back_as_its_clients_saw_it() {
         assert_eq!([object.code(), register.code()], [Code::PermissionDenied; 2]);
 
         // Each exchange that failed or succeeded again is in the period in which the clients read so.
-        let lines = std::io::read_to_string(GzDecoder::new(File::open(ring).unwrap())).unwrap();
+        let lines = std::io::read_to_string(GzDecoder::new(File::open(&whole).unwrap())).unwrap();
         let place = targets.iter().position(|target| target == EXCHANGE_FAILED).unwrap();
         let failed = |period| recording.reading(place, period).value.unwrap().is == Some(Is::Boolean(true));
         let exchanges = lines.lines().filter(|line| line.contains(" - exchange "));
@@ -270,13 +264,6 @@ async fn a_machine_that_was_recorded_plays_back_as_its_clients_saw_it() {
             let state = printed[at + 1..].iter().take_while(|line| !line.starts_with("--"));
             assert_eq!(state.filter(|line| line.contains(" 0 inputs ")).count(), 1, "{there}");
         }
-        // One of another start is refused.
-        let another = SimulatedLights::start(&another_folder).await;
-        another.end().await;
-        let of_another = std::fs::read_dir(&another_folder).unwrap().next().unwrap().unwrap().path();
-        let mut refused =
-            Running::start(&["play", whole, "--address", "127.0.0.1:0", "--ring", of_another.to_str().unwrap()]);
-        assert!(!refused.program.wait().unwrap().success());
     })
     .await
     .expect("in time");

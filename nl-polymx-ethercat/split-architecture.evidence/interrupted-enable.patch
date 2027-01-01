@@ -1,0 +1,41 @@
+diff -ruN -x target more8-draft/crates/ethercat-devices-axis/src/axis.rs more8-enable/crates/ethercat-devices-axis/src/axis.rs
+--- more8-draft/crates/ethercat-devices-axis/src/axis.rs	2027-01-01 12:08:32.271068535 +0100
++++ more8-enable/crates/ethercat-devices-axis/src/axis.rs	2027-01-01 12:18:20.818108942 +0100
+@@ -127,7 +127,7 @@
+ enum Off {
+     /// From the start, after a `Disable`, a fault or its reset.
+     Asked,
+-    /// It went off without a `Disable` or a fault.
++    /// It went off without a `Disable` or a fault, or an open circuit kept it from coming on.
+     Lost,
+     /// The drive ignored the last `Enable` or fault reset for too long.
+     DriveIgnored,
+@@ -513,6 +513,8 @@
+                 _ => Stage::Resetting { in_fault, waited: waited + 1 },
+             },
+             _ if self.reported.fault() => Stage::Off(Off::Asked),
++            // It would come on by itself once the circuit closes.
++            Stage::ComingOn { .. } if self.reported.circuit_open() => Stage::Off(Off::Lost),
+             Stage::ComingOn { .. } if on => Stage::On,
+             Stage::ComingOn { waited } if waited + 1 >= self.enable_periods => Stage::Off(Off::DriveIgnored),
+             Stage::ComingOn { waited } => Stage::ComingOn { waited: waited + 1 },
+diff -ruN -x target more8-draft/crates/ethercat-devices-axis/tests/every_drive/main.rs more8-enable/crates/ethercat-devices-axis/tests/every_drive/main.rs
+--- more8-draft/crates/ethercat-devices-axis/tests/every_drive/main.rs	2027-01-01 12:08:38.716250427 +0100
++++ more8-enable/crates/ethercat-devices-axis/tests/every_drive/main.rs	2027-01-01 12:18:20.816891840 +0100
+@@ -784,14 +784,12 @@
+ 
+     /// A step that can happen, and what it makes of the axis.
+     fn goes_on(&mut self, step: Step, next: Next) -> Result<(), TestCaseError> {
+-        let (shown, state) = self.shows();
++        let (shown, _) = self.shows();
+         let overtakes = match step {
+             // A drive that is in its fault already shows nothing of another one.
+             Fault => !shown.fault,
+-            // The power stage comes on by itself once the circuit closes, up to 10 s after the enable.
+-            CircuitOpens if self.expected.on => !matches!(state, AxisState::Disabled | AxisState::Error),
+             // One that still brakes to go off loses its power, and tells.
+-            CircuitOpens => !shown.on || self.stated.disable != StopFirst,
++            CircuitOpens => self.expected.on || !shown.on || self.stated.disable != StopFirst,
+             _ => matches!(step, Commanded(_) | ExchangesFail(_)),
+         };
+         if !overtakes {

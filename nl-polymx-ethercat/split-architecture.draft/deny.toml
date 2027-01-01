@@ -1,0 +1,38 @@
+# Dependency policy. CI fails on what `cargo deny check` reports.
+
+[advisories]
+# Defaults: vulnerable, unsound, unmaintained and yanked crates fail the check.
+# All of these are about `heapless` 0.8, which EtherCrab needs. Neither EtherCrab nor this code
+# uses the functions they are about. To be removed once EtherCrab takes a newer `heapless`.
+ignore = [
+    "RUSTSEC-2026-0574",
+    "RUSTSEC-2026-0575",
+    "RUSTSEC-2026-0576",
+    "RUSTSEC-2026-0577",
+    "RUSTSEC-2026-0578",
+    "RUSTSEC-2026-0579",
+    "RUSTSEC-2026-0580",
+    "RUSTSEC-2026-0581",
+    "RUSTSEC-2026-0582",
+]
+
+[licenses]
+# Permissive licenses only; a new license needs a deliberate decision.
+allow = [
+    "Apache-2.0",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "ISC",
+    "MIT",
+    "Unicode-3.0",
+]
+# The workspace's own crates are not published and carry no license.
+private = { ignore = true }
+
+[bans]
+# Upstream crates pull in duplicate versions (syn, windows-sys); report them without failing.
+multiple-versions = "warn"
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"

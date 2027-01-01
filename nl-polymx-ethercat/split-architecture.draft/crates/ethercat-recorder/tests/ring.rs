@@ -1,7 +1,7 @@
-//! What a recording of the ring holds, of a ring the test plays: one device that gives back its outputs.
+//! What a recording holds of its ring, of a ring the test plays: one device that gives back its outputs.
 
 use ethercat_realtime::{Bus, BusError, BusMailbox, ExchangeError, Identity, MailboxError};
-use ethercat_recorder::{RecordedBus, RingRecording};
+use ethercat_recorder::{RecordedBus, Recorder};
 use flate2::read::GzDecoder;
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
@@ -100,13 +100,13 @@ fn read(directory: &Path) -> (String, io::Result<usize>) {
 /// The lines of what `asks` asks of the ring once its process data is mapped.
 fn recorded(test: &str, asks: impl FnOnce(&mut RecordedBus<Echo>)) -> Vec<String> {
     let directory = directory_for(test);
-    let recording = RingRecording::start(&directory).unwrap();
-    let mut bus = recording.of(Echo::default());
+    let recorder = Recorder::start(&directory).unwrap();
+    let mut bus = recorder.ring(Echo::default());
     bus.discover(&[POSITION]).unwrap();
     bus.map_process_data().unwrap();
     asks(&mut bus);
     drop(bus);
-    drop(recording);
+    drop(recorder);
     let (text, end) = read(&directory);
     end.unwrap();
     let mapped = |line: &&str| !line.contains(" map-process-data ");
@@ -160,8 +160,8 @@ fn what_is_asked_outside_the_period_is_recorded_with_its_answer() {
 #[test]
 fn a_recording_that_was_not_ended_can_be_read_up_to_what_was_written() {
     let directory = directory_for("not_ended");
-    let recording = RingRecording::start(&directory).unwrap();
-    let mut bus = recording.of(Echo::default());
+    let recorder = Recorder::start(&directory).unwrap();
+    let mut bus = recorder.ring(Echo::default());
     bus.devices().sdo_read(POSITION, READABLE, 0).unwrap();
     let begin = Instant::now();
     let end = loop {

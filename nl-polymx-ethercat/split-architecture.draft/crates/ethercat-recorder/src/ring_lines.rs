@@ -1,19 +1,18 @@
-//! A recording of the ring, read, and which of its lines the playback is at.
+//! What went over the ring, and which of its lines the playback is at.
 
 use crate::clock::Moment;
-use crate::ring::BOOT_ID;
-use flate2::read::GzDecoder;
+use crate::play::Playback;
 use std::collections::BTreeMap;
-use std::io::{self, ErrorKind, Read};
+use std::sync::Arc;
 
-/// The lines of a recording of the ring, by period.
-pub struct RingLines {
+/// The lines of the ring, by period.
+pub(crate) struct RingLines {
     lines: Vec<RingLine>,
 }
 
-struct RingLine {
-    period: u64,
-    text: String,
+pub(crate) struct RingLine {
+    pub(crate) period: u64,
+    pub(crate) text: String,
 }
 
 impl RingLine {
@@ -32,33 +31,10 @@ impl RingLine {
 }
 
 impl RingLines {
-    /// Reads a recording, also one that was cut off.
-    pub fn read(file: impl Read) -> io::Result<RingLines> {
-        let mut text = Vec::new();
-        match GzDecoder::new(file).read_to_end(&mut text) {
-            Err(error) if error.kind() != ErrorKind::UnexpectedEof => return Err(error),
-            _ => {}
-        }
-        let text = String::from_utf8(text).map_err(|error| io::Error::new(ErrorKind::InvalidData, error))?;
-        // What follows the last line's end was cut off.
-        let whole = text.rfind('\n').map_or("", |end| &text[..end]);
-        let line = |text: &str| {
-            let period = text.split(' ').next().and_then(|period| period.parse().ok());
-            let not_one = || io::Error::new(ErrorKind::InvalidData, format!("no line of a recording: {text:?}"));
-            Ok(RingLine { period: period.ok_or_else(not_one)?, text: text.to_owned() })
-        };
-        let mut lines = whole.lines().map(line).collect::<io::Result<Vec<RingLine>>>()?;
+    pub(crate) fn new(mut lines: Vec<RingLine>) -> RingLines {
         // Two threads write them, each in its own order.
         lines.sort_by_key(|line| line.period);
-        Ok(RingLines { lines })
-    }
-
-    /// The server's start it is of.
-    pub(crate) fn boot_id(&self) -> Option<u64> {
-        self.lines.iter().find_map(|line| {
-            let mut words = line.words().skip(1);
-            (words.next()? == BOOT_ID).then(|| words.next()?.parse().ok())?
-        })
+        RingLines { lines }
     }
 
     fn up_to(&self, period: u64) -> usize {
@@ -78,25 +54,26 @@ impl RingLines {
 
 /// Follows a playback through the lines of the ring.
 pub(crate) struct RingFollower {
-    ring: RingLines,
+    playback: Arc<Playback>,
     jumps: Option<u64>,
     told_up_to: u64,
 }
 
 impl RingFollower {
-    pub(crate) fn new(ring: RingLines) -> RingFollower {
-        RingFollower { ring, jumps: None, told_up_to: 0 }
+    pub(crate) fn new(playback: Arc<Playback>) -> RingFollower {
+        RingFollower { playback, jumps: None, told_up_to: 0 }
     }
 
     /// The lines from the last moment to this one. At the start and after a jump, the state the ring is
     /// in there.
     pub(crate) fn due(&mut self, moment: &Moment) -> Vec<String> {
+        let ring = &self.playback.recording.ring;
         let present = moment.recorded;
         let told: Vec<String> = if self.jumps == Some(moment.jumps) {
-            let new = &self.ring.lines[self.ring.up_to(self.told_up_to)..self.ring.up_to(present)];
+            let new = &ring.lines[ring.up_to(self.told_up_to)..ring.up_to(present)];
             new.iter().map(|line| line.text.clone()).collect()
         } else {
-            let state = self.ring.state(present).into_iter().map(|line| line.text.clone());
+            let state = ring.state(present).into_iter().map(|line| line.text.clone());
             std::iter::once(format!("-- period {present}")).chain(state).collect()
         };
         (self.jumps, self.told_up_to) = (Some(moment.jumps), present);
@@ -108,10 +85,10 @@ impl RingFollower {
 mod tests {
     use super::*;
     use crate::clock::Clock;
-    use ethercat_grpc::proto::{Float, value::Is};
-    use flate2::{Compression, write::GzEncoder};
+    use crate::properties::{file, lines as of_clients};
+    use crate::recording::Recording;
+    use ethercat_grpc::proto::{Float, Reading, value::Is};
     use proptest::prelude::*;
-    use std::io::Write;
     use std::time::{Duration, Instant};
 
     const PERIOD: Duration = Duration::from_millis(1);
@@ -122,15 +99,15 @@ mod tests {
         prop::collection::vec((0..LAST, 0..3u8, any::<bool>()), 0..40)
     }
 
-    fn read(lines: &[(u64, u8, bool)]) -> RingLines {
-        let mut file = GzEncoder::new(Vec::new(), Compression::default());
-        for (number, (period, position, image)) in lines.iter().enumerate() {
+    /// A playback of these lines of the ring, among those of a target that is read from period 0 on.
+    fn played(lines: &[(u64, u8, bool)]) -> RingFollower {
+        let mut all = of_clients(0, &vec![vec![Reading::default()]; LAST as usize + 1], 1, 0);
+        all.extend(lines.iter().enumerate().map(|(number, (period, position, image))| {
             let call = if *image { "inputs" } else { "sdo-read" };
-            writeln!(file, "{period} {position} {call} {number}").unwrap();
-        }
-        // Cut off in the middle of a line.
-        write!(file, "7 1 inp").unwrap();
-        RingLines::read(file.finish().unwrap().as_slice()).unwrap()
+            format!("{period} {position} {call} {number}")
+        }));
+        let recording = Recording::read(file(&all).as_slice()).unwrap();
+        RingFollower::new(Arc::new(Playback::new(recording, Instant::now()).unwrap()))
     }
 
     proptest! {
@@ -143,7 +120,7 @@ mod tests {
             lines in lines(),
             goes in prop::collection::vec((0..20u32, prop::option::of(0..LAST)), 1..12),
         ) {
-            let mut ring = RingFollower::new(read(&lines));
+            let mut ring = played(&lines);
             let mut now = Instant::now();
             let mut clock = Clock::new((0, LAST), PERIOD, now);
             let mut in_order: Vec<(usize, &(u64, u8, bool))> = lines.iter().enumerate().collect();

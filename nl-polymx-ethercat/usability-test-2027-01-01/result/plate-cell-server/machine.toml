@@ -1,0 +1,226 @@
+# The plate inspection cell. Every key: `cargo run -p ethercat-stock-server --bin machine-file-reference`.
+# `signal.<name>.channel` and `port` count from 0, the terminals' labels from 1.
+
+machine = "plate inspection cell"
+period_us = 10000
+
+device = [
+    { position = 0, model = "EK1100" },
+    { position = 1, model = "EL1008" },
+    { position = 2, model = "EL1008" },
+    { position = 3, model = "EL2008" },
+    { position = 4, model = "EL2008" },
+    { position = 5, model = "EL2008" }, # nothing wired
+    { position = 6, model = "EL4002", group = "Vision" },
+    { position = 7, model = "EL6224", group = "Distance sensors", sensors = [
+        { port = 0, sensor = "ILR1040" },
+        { port = 1, sensor = "ILR1040" },
+        { port = 2, sensor = "ILR1040" },
+    ] },
+    { position = 8, model = "EL1084", group = "Pallet" },
+    { position = 9, model = "EK1960-0000", group = "Safety", inputs = 40, outputs = 8 },
+    { position = 10, model = "ECOMODUL", group = "Light lift", axis.1.increments_per_revolution = 8000, axis.2.increments_per_revolution = 8000 },
+    { position = 11, model = "iX7NH", group = "Sled", encoder_output_pulses = 1024 },
+]
+
+[signal]
+
+# -- 2nd device: inputs --
+Start                = { device = 1, channel = 0, group = "Operator panel" }
+Stop                 = { device = 1, channel = 1, group = "Operator panel" }
+Reset                = { device = 1, channel = 2, group = "Operator panel" }
+RobotVacuumPresent   = { device = 1, channel = 3, group = "Robot gripper" }
+FlipperVacuumPresent = { device = 1, channel = 4, group = "Flipper" }
+SledVacuumPresent    = { device = 1, channel = 5, group = "Sled vacuum" }
+FlipperAtUp          = { device = 1, channel = 6, group = "Flipper" }
+FlipperAtDown        = { device = 1, channel = 7, group = "Flipper" }
+
+# -- 3rd device: inputs --
+# Normally closed, so on means pressed, and a cut cable reads as pressed.
+RobotGripperPressed = { device = 2, channel = 0, group = "Robot gripper", active_low = true }
+UPSBatteryFail      = { device = 2, channel = 7, group = "UPS" }
+
+# -- 4th device: outputs --
+Red           = { device = 3, channel = 0, group = "Operator panel" }
+Yellow        = { device = 3, channel = 1, group = "Operator panel" }
+Green         = { device = 3, channel = 2, group = "Operator panel" }
+FlipperUp     = { device = 3, channel = 3, group = "Flipper" }
+FlipperDown   = { device = 3, channel = 4, group = "Flipper" }
+FlipperVacuum = { device = 3, channel = 5, group = "Flipper" }
+# These blow the plate off.
+FlipperRelease = { device = 3, channel = 6, group = "Flipper" }
+SledVacuum     = { device = 3, channel = 7, group = "Sled vacuum" }
+
+# -- 5th device: outputs --
+RobotVacuum           = { device = 4, channel = 0, group = "Robot gripper" }
+RobotRelease          = { device = 4, channel = 1, group = "Robot gripper" }
+SledRelease           = { device = 4, channel = 2, group = "Sled vacuum" }
+StartButtonLight      = { device = 4, channel = 3, group = "Operator panel" }
+VisionLightTopEnable  = { device = 4, channel = 4, group = "Vision" }
+VisionLightSideEnable = { device = 4, channel = 5, group = "Vision" }
+ResetButtonLight      = { device = 4, channel = 6, group = "Operator panel" }
+BarcodeLaser          = { device = 4, channel = 7, group = "Barcode" }
+
+# -- 7th device: 0 to 10 V on the counts 0 to 32767; the bars dim as the voltage rises --
+VisionLightTop  = { device = 6, channel = 0, scale = { unit = "%", points = [[0, 100], [32767, 35]] }, limits.value = { min = 35, max = 100 } }
+VisionLightSide = { device = 6, channel = 1, scale = { unit = "%", points = [[0, 100], [32767, 35]] }, limits.value = { min = 35, max = 100 } }
+
+# -- 8th device --
+Distance0 = { device = 7, port = 0 }
+Distance1 = { device = 7, port = 1 }
+Distance2 = { device = 7, port = 2 }
+
+# -- 9th device: on is a pallet present. Wired in the order A, C, D, B --
+PalletAtA = { device = 8, channel = 0 }
+PalletAtC = { device = 8, channel = 1 }
+PalletAtD = { device = 8, channel = 2 }
+PalletAtB = { device = 8, channel = 3 }
+
+# -- 10th device: the safety controller --
+# When it falls, each block below keeps its state of that moment in `<block>.at_stop`.
+SafetyActive                  = { device = 9, channel = 0, stop_trigger = true }
+SafetyRestartPossible         = { device = 9, channel = 1 }
+SafetyEthercatSafeEcho        = { device = 9, channel = 2 }
+SafetyEstop1Ok                = { device = 9, channel = 3 }
+SafetyEstop2Ok                = { device = 9, channel = 4 }
+SafetyEstop3Ok                = { device = 9, channel = 5 }
+SafetyEstop4Ok                = { device = 9, channel = 6 }
+SafetyRobotEstopOk            = { device = 9, channel = 7 }
+SafetyLightCurtainClear       = { device = 9, channel = 8 }
+SafetyDoorClosed              = { device = 9, channel = 9 }
+SafetyEdmClosed               = { device = 9, channel = 10 }
+SafetyDumpValveSensorE        = { device = 9, channel = 11 }
+SafetyDumpValveSensor2        = { device = 9, channel = 12 }
+SafetyReset1Pressed           = { device = 9, channel = 13 }
+SafetyReset2Pressed           = { device = 9, channel = 14 }
+SafetyEstop1Fault             = { device = 9, channel = 15 }
+SafetyEstop2Fault             = { device = 9, channel = 16 }
+SafetyEstop3Fault             = { device = 9, channel = 17 }
+SafetyEstop4Fault             = { device = 9, channel = 18 }
+SafetyRobotEstopFault         = { device = 9, channel = 19 }
+SafetyLightCurtainFault       = { device = 9, channel = 20 }
+SafetyDoorFault               = { device = 9, channel = 21 }
+SafetyDumpValveFault          = { device = 9, channel = 22 }
+SafetyResetStep1Done          = { device = 9, channel = 23 }
+SafetyResetLightCurtainPassed = { device = 9, channel = 24 }
+SafetyResetWindowExpired      = { device = 9, channel = 25 }
+SafetyDumpValveTestRunning    = { device = 9, channel = 26 }
+SafetyDumpValveTestPassed     = { device = 9, channel = 27 }
+SafetyDumpValveTestFailed     = { device = 9, channel = 28 }
+SafetyDoorLocked              = { device = 9, channel = 29 }
+SafetyDoorLockCommanded       = { device = 9, channel = 30 }
+SafetyDoorUnlockDelayRunning  = { device = 9, channel = 31 }
+SafetyDoorLockFault           = { device = 9, channel = 32 }
+
+SafetyErrorAcknowledge = { device = 9, channel = 0, output = true }
+# The safety logic stops the cell while this is off.
+SafetyEthercatSafe  = { device = 9, channel = 1, output = true }
+SafetyDumpValveTest = { device = 9, channel = 2, output = true }
+
+FB_EStop_S11    = { device = 9, state = "0xF188:0F", diag = "0xF18C:0F" }
+FB_EStop_S12    = { device = 9, state = "0xF188:10", diag = "0xF18C:10" }
+FB_EStop_S15    = { device = 9, state = "0xF188:11", diag = "0xF18C:11" }
+FB_EStop_S16    = { device = 9, state = "0xF188:12", diag = "0xF18C:12" }
+FB_EStop_Robot  = { device = 9, state = "0xF188:13", diag = "0xF18C:13" }
+FB_LightCurtain = { device = 9, state = "0xF188:14", diag = "0xF18C:14" }
+FB_Door         = { device = 9, state = "0xF188:15", diag = "0xF18C:15" }
+
+# -- 11th device: the lights, in micrometers above their own homing sensor --
+#
+# The drive counts down where a light goes up, so its "positive" side is the bottom, where the sensor is.
+
+[signal.Light1]
+device = 10
+axis = 1
+features = ["positioning"]
+scale = { unit = "um", device = -8000, units = 1000 }
+limits.position = { min = 0, max = 78000 }
+limits.speed.max = 5000
+limits.acceleration.max = 5000
+homing.method.limit_switch = { at = "positive", at_index_pulse = false }
+homing.switch_speed = 5000
+homing.zero_speed = 100
+homing.acceleration = 50000
+inputs.positive_limit = { input = 1, normally_closed = false }
+# A worm screw holds the light while its power is off; there is no encoder.
+keeps_reference = true
+disable_while_moving = "refuse"
+
+[signal.Light2]
+device = 10
+axis = 2
+features = ["positioning"]
+scale = { unit = "um", device = -8000, units = 1000 }
+limits.position = { min = 0, max = 78000 }
+limits.speed.max = 5000
+limits.acceleration.max = 5000
+homing.method.limit_switch = { at = "positive", at_index_pulse = false }
+homing.switch_speed = 5000
+homing.zero_speed = 100
+homing.acceleration = 50000
+inputs.positive_limit = { input = 2, normally_closed = false }
+keeps_reference = true
+disable_while_moving = "refuse"
+
+# -- 12th device: the sled --
+
+[signal.Sled]
+device = 11
+features = ["positioning", "hold"]
+scale = { unit = "mm", device = 40330 }
+# The stoppers are at 0 and 1207: an axis sent onto one goes on pushing against it.
+limits.position = { min = 5, max = 1206 }
+limits.speed.max = 1000
+limits.acceleration.max = 6000
+position_window = 0.248
+homing.method.stop = { at = "negative", at_index_pulse = false }
+homing.switch_speed = 12.398
+homing.zero_speed = 0.124
+stopper = { torque_percent = 100, hold_ms = 1000 }
+
+# -- The light lift: the two lights as one axis, at the height of the first --
+
+[abstraction.LightLift]
+group = "Light lift"
+height_of = "Light1"
+beside = "Light2"
+# What `beside` reads where the two are level and `height_of` reads 0: its sensor is 2 mm lower.
+beside_reads_more = 2000
+
+# -- Function blocks, in the order they run: the last has the last word --
+
+[function.Interlock1]
+type = "mutually_exclusive"
+members = ["FlipperUp", "FlipperDown"]
+
+[function.Interlock2]
+type = "mutually_exclusive"
+members = ["FlipperVacuum", "FlipperRelease"]
+
+[function.Interlock3]
+type = "mutually_exclusive"
+members = ["RobotVacuum", "RobotRelease"]
+
+[function.SledVacuumInterlock]
+type = "mutually_exclusive"
+members = ["SledVacuum", "SledRelease"]
+
+[function.SledProfile]
+type = "move_profile"
+axis = "Sled"
+
+# After SledProfile, which sends the sled moves of its own.
+[function.SledFlipperProtection]
+type = "flipper_over_sled"
+sled = "Sled"
+lower = "FlipperDown"
+at_up = "FlipperAtUp"
+at_down = "FlipperAtDown"
+lands_on_edge = { min = 506, max = 1204 }
+
+[function.Supervision]
+type = "fallback"
+quiet_ms = 200
+set = { FlipperUp = false, FlipperDown = false, FlipperRelease = false, RobotRelease = false, SledRelease = false, BarcodeLaser = false, SafetyErrorAcknowledge = false, SafetyEthercatSafe = false, SafetyDumpValveTest = false }
+hold = ["FlipperVacuum", "RobotVacuum", "SledVacuum"]
+stop = ["Sled", "Light1", "Light2"]

@@ -2,7 +2,7 @@
 
 use crate::clock::{Clock, Control, Moment};
 use crate::recording::Recording;
-use crate::ring_lines::{RingFollower, RingLines};
+use crate::ring_lines::RingFollower;
 use ethercat_grpc::proto::machine_server::{Machine, MachineServer};
 use ethercat_grpc::proto::{
     Commands, DescribeRequest, Description, DeviceReply, FollowRequest, HelloRequest, ObjectRequest, ObjectWrite,
@@ -32,26 +32,21 @@ pub enum PlayError {
     NameTaken(&'static str),
     #[error("the recorded machine states no period")]
     NoPeriod,
-    #[error("the recording of the ring is of another start of the server")]
-    OtherStart,
     #[error("the recording cannot be served: {0}")]
     Serving(#[from] tonic::transport::Error),
     #[error("the listening socket cannot be used: {0}")]
     Listener(Box<dyn std::error::Error + Send + Sync>),
 }
 
-/// Serves the recording on `listener` as the machine it is of, from its start on. With a recording of the
-/// ring from the same start of the server, it prints the ring's lines as the playback passes them.
-pub async fn play(recording: Recording, ring: Option<RingLines>, listener: TcpListener) -> Result<(), PlayError> {
-    if ring.as_ref().is_some_and(|ring| ring.boot_id() != Some(recording.description.boot_id)) {
-        return Err(PlayError::OtherStart);
-    }
-    let playback = Playback::new(recording, Instant::now())?;
+/// Serves the recording on `listener` as the machine it is of, from its start on. With `prints_ring` it
+/// prints what went over the ring as the playback passes it.
+pub async fn play(recording: Recording, prints_ring: bool, listener: TcpListener) -> Result<(), PlayError> {
+    let playback = Arc::new(Playback::new(recording, Instant::now())?);
     let connections = TcpIncoming::from_listener(listener, true, None).map_err(PlayError::Listener)?;
-    if let Some(ring) = ring {
-        tokio::spawn(print_ring(RingFollower::new(ring), playback.clock.subscribe()));
+    if prints_ring {
+        tokio::spawn(print_ring(RingFollower::new(playback.clone()), playback.clock.subscribe()));
     }
-    let service = MachineServer::new(Service(Arc::new(playback)));
+    let service = MachineServer::new(Service(playback));
     Ok(Server::builder().add_service(service).serve_with_incoming(connections).await?)
 }
 

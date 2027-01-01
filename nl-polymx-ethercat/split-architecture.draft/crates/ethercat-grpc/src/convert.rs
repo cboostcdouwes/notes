@@ -1,16 +1,16 @@
 //! The port's types as the interface's messages, and a command's message as a port value.
 
-use crate::proto;
-use ethercat_frontend::{Answer, NotQueued, block_name, explanation};
+use crate::{proto, version};
+use ethercat_frontend::{Answer, Clients, NotQueued, block_name, explanation};
 use ethercat_port as port;
 
+/// The machine as clients are told of it, without access to the devices' objects.
+pub fn described(clients: &Clients) -> proto::Description {
+    description(clients.description(), |target| clients.display_group(target).map(str::to_owned))
+}
+
 /// `display_group` gives the group a target is shown in, by its place in the description.
-pub(crate) fn description(
-    of: &port::Description,
-    version: &str,
-    object_access: bool,
-    display_group: impl Fn(port::TargetId) -> Option<String>,
-) -> proto::Description {
+fn description(of: &port::Description, display_group: impl Fn(port::TargetId) -> Option<String>) -> proto::Description {
     let targets = of.targets.iter().enumerate().map(|(place, info)| proto::Target {
         display_group: display_group(place as port::TargetId),
         ..target(info, of)
@@ -20,12 +20,12 @@ pub(crate) fn description(
         boot_id: of.boot_id,
         fingerprint: of.fingerprint,
         period_us: of.period.as_micros() as u64,
-        interface_version: version.to_owned(),
+        interface_version: version::current().to_owned(),
         targets: targets.collect(),
         devices: of.devices.iter().map(device).collect(),
         function_blocks: of.functions.iter().map(|function| function.name.clone()).collect(),
         ring_mismatches: of.ring_mismatches.clone(),
-        object_access,
+        object_access: false,
         simulated: of.simulated,
     }
 }
@@ -93,7 +93,8 @@ fn quantity(of: port::Quantity) -> proto::Quantity {
     }
 }
 
-pub(crate) fn reading(of: port::Reading) -> proto::Reading {
+/// A reading as clients are told it.
+pub fn reading(of: port::Reading) -> proto::Reading {
     proto::Reading { value: Some(value(of.value)), fresh_at: of.fresh_at }
 }
 
@@ -368,7 +369,7 @@ mod tests {
     fn a_refusal_names_its_function_block_as_the_machine_does_and_else_by_its_place() {
         let blocks = ["Interlock", "Guard"];
         let machine = machine_with_blocks(Vec::new(), &blocks);
-        assert_eq!(description(&machine, "", false, |_| None).function_blocks, blocks);
+        assert_eq!(description(&machine, |_| None).function_blocks, blocks);
         for (function, told) in [(0, "Interlock"), (1, "Guard"), (7, "7")] {
             assert_eq!(block_told(port::Reason::Refused { function, why: "not now" }, &machine), told);
             let held_in_the_start_state = port::NotReached::AskedFor(function);

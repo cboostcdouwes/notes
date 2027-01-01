@@ -272,8 +272,8 @@ impl<D: Drive> Device for Drives<D> {
 
     fn encode(&mut self, outputs: &mut [u8]) {
         let (_, bytes) = self.process_data.image();
-        for (slot, image) in self.axes.iter().zip(outputs.chunks_exact_mut(bytes)) {
-            self.process_data.pack(&slot.axis.sent(), image);
+        for (slot, image) in self.axes.iter_mut().zip(outputs.chunks_exact_mut(bytes)) {
+            self.process_data.pack(&slot.axis.send(), image);
         }
     }
 }

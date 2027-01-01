@@ -5,7 +5,7 @@ use crate::RunError;
 use ethercat_machine_file::{Families, Machine};
 use ethercat_port::Port;
 use ethercat_realtime::{Config, CycleThread, RealtimeConfig};
-use ethercat_recorder::RingRecording;
+use ethercat_recorder::Recorder;
 use std::marker::PhantomData;
 
 /// The simulated devices a server runs on when its arguments ask for them in place of a ring.
@@ -32,7 +32,7 @@ impl<'a> SimulatedRing<'a> {
         _config: Config,
         _file: &Machine,
         _realtime: RealtimeConfig,
-        _recording: Option<&RingRecording>,
+        _recorder: Option<&Recorder>,
     ) -> Result<(Port, CycleThread, Kept), RunError> {
         Err(RunError::NoSimulatedRing)
     }

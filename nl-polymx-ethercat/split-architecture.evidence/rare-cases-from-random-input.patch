@@ -1,7 +1,7 @@
-diff -ru -x target -x .git -x proptest-regressions more7-both/crates/ethercat-devices-axis/tests/every_drive/main.rs more7-final/crates/ethercat-devices-axis/tests/every_drive/main.rs
---- more7-both/crates/ethercat-devices-axis/tests/every_drive/main.rs	2026-12-31 23:49:38.447805508 +0100
-+++ more7-final/crates/ethercat-devices-axis/tests/every_drive/main.rs	2026-12-31 23:53:36.876471614 +0100
-@@ -346,95 +346,47 @@
+diff -ruN -x target more8-draft/crates/ethercat-devices-axis/tests/every_drive/main.rs more8-rare/crates/ethercat-devices-axis/tests/every_drive/main.rs
+--- more8-draft/crates/ethercat-devices-axis/tests/every_drive/main.rs	2027-01-01 12:08:38.716250427 +0100
++++ more8-rare/crates/ethercat-devices-axis/tests/every_drive/main.rs	2027-01-01 12:18:20.816270323 +0100
+@@ -346,92 +346,47 @@
      });
  }
  
@@ -69,9 +69,6 @@ diff -ru -x target -x .git -x proptest-regressions more7-both/crates/ethercat-de
 -        (Commanded(Enable), THEN), (Commanded(Home), THEN), (Arrives, THEN),
 -        (Commanded(Move), Next::AtOnce(1)), (CircuitOpens, THEN),
 -    ]
--)]
--#[case::its_circuit_opened_and_closed_before_it_was_on(
--    Behaviour { late: 3, of_its_own: 0 }, &[(Commanded(Enable), Next::AtOnce(1)), (CircuitOpens, THEN), (CircuitCloses, Next::Settled(50))]
 -)]
 -// It begins what it was sent before the stop, and stands only then.
 -#[case::stopped_before_a_late_drive_began_its_homing(

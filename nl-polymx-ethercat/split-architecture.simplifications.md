@@ -255,7 +255,7 @@ The fault neither finds is in code that does nothing: [patch that removes it](sp
 
 **Mutants on the simulated drives:** 526 of 662 noticed by the old tests. The other 136 are in behavior no test relies on: refusals of a wrong mapping, ramps, torque mode, loss of supply. It does not tell whether a simulated drive acts as the real one; only recordings do.
 
-**Before the machine (was: low), by a late iX7NH, after a `Home` too:** a `Stop` or `Disable` given within the drive's delay after a `Move` or `Speed` reads as standing, so the axis tells it is at rest, or is switched off, while the drive begins to move.
+**Fixed in the draft (2027-01-01); by a late iX7NH, after a `Home` too:** a `Stop` or `Disable` given within the drive's delay after a `Move` or `Speed` reads as standing, so the axis tells it is at rest, or is switched off, while the drive begins to move.
 
 ## Two pull requests
 

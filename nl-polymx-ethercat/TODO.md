@@ -54,15 +54,15 @@
 - [x] Merged (2026-12-31): [described-starts-fallback-and-times](split-architecture.evidence/described-starts-fallback-and-times.patch): those tests; 9 of the 10 deleted, since the interlock test now names the machine's own protected pairs.
 - [x] User: the second set is accepted, with `Io::move_end` as `AxisReading::move_end` (2026-12-31)
 - [x] The second set of described tests is merged: [described-tests-second-set.patch](split-architecture.evidence/described-tests-second-set.patch)
-- [ ] User: whether the simplifications session's repair of the iX7NH (a `Stop` right behind a `Move` or `Home`) is merged. Until then `whatever_happens_the_axis_is_as_expected` fails in about 1 of 30 runs
+- [x] User: the simplifications session's repair of the iX7NH (a `Stop` right behind a `Move` or `Home`) is merged (2027-01-01)
 - [x] User: new tests use the four fixtures, and the existing tests are converted (2026-12-31)
 - [x] The existing tests are converted to the shared fixtures (2026-12-31)
 - [x] Merged (2026-12-31): [tests-on-shared-fixtures.patch](split-architecture.evidence/tests-on-shared-fixtures.patch), on the draft of 2026-12-31 after the second set
 - [ ] Low: `ethercat-testkit/tests/axis_at_rest_first.rs` looks redundant beside `moving_axis_without_control.rs`; only its case of a device that is back before the server first looks is nowhere else
-- [ ] iX7NH, before the machine: a `Stop` or `Disable` right behind a `Home` or `Move` reads as standing while the drive still begins. Repaired in the scratch copy `more7-driver` by the status bits. The second set's random histories fail on it in about 1 of 30 runs until the repair is merged. User: decide on the merge
-- [ ] Every drive, before the machine: a safety circuit that opens during an `Enable` and closes within 10 s lets the power stage come on without a new `Enable` (`ethercat-devices-axis/src/axis.rs`, `Stage::ComingOn`). Repaired in the same scratch copy. User: decide on the merge
+- [x] iX7NH: a `Stop` or `Disable` right behind a `Home` or `Move` read as standing while the drive still began. Merged (2027-01-01): the late stop of [late-stop-and-interrupted-enable.patch](split-architecture.evidence/late-stop-and-interrupted-enable.patch)
+- [ ] iX7NH, before the machine: a safety circuit that opens during an `Enable` and closes within 10 s lets the power stage come on without a new `Enable` (`ethercat-devices-axis/src/axis.rs`, `Stage::ComingOn`). The ECOMODUL does not tell of its circuit, so the repair changes nothing there. User: decide on [interrupted-enable.patch](split-architecture.evidence/interrupted-enable.patch), on the draft of 2027-01-01. The random tests notice the fault in every run only with the patch of the rare cases merged too
 - [ ] Every drive, low: `Enable`, `Disable`, `Enable` within a few periods leaves the axis off with `power_lost`, and needs one more `Enable`, where the drive acts 4 or more periods late (recorded: 2). It takes the on of the first `Enable` for that of the second (`ethercat-devices-axis/src/axis.rs`, `next_stage`). The random histories hit it about once in 100,000
-- [ ] User: decide on [rare-cases-from-random-input.patch](split-architecture.evidence/rare-cases-from-random-input.patch): eleven fixed histories of the axis tests replaced by a second random test. After the repair of the late stop
+- [ ] User: decide on [rare-cases-from-random-input.patch](split-architecture.evidence/rare-cases-from-random-input.patch): eleven fixed histories of the axis tests replaced by a second random test. On the draft of 2027-01-01; before or after `interrupted-enable.patch`
 - [ ] Next machine test: `Stop` right behind a `Move`, and right behind a `Home`, on the iX7NH, recorded. Not in any recording: whether the drive takes a motion while Halt is on, and what bit 10 then shows
 - [x] User: the gaps in the driver tests are closed in the most general way, and `end-of-a-move-forgotten-once.patch` is merged (2026-12-31)
 - [x] User: the other "Do" rows of that report are accepted (2026-12-31)
@@ -97,10 +97,13 @@
 - [x] The reference of the machine file, generated from the code (2026-12-31): `machine-file-reference` in the stock server's crate; [what it printed that day](split-architecture.machine-file-reference.preview.md)
 - [x] Recordings played back in the debug panel, (2026-12-31)
 - [x] One crate for the recording of the ring, of the interface, and their playback together: `ethercat-recorder` (user, 2026-12-31)
-- [ ] User: decide whether the playback in `ethercat-recorder` stays
+- [x] Playback stays, as a single system (user, 2027-01-01): the server records the ring and the clients' readings in one file, and `ethercat-playback` plays it
+- [x] Usability test again, with today's draft (user, 2027-01-01): the machine works on simulated devices, 17 of our 18 machine tests pass on the agent's server ([report](usability-test-2027-01-01/result/REPORT.md))
+- [ ] User: what to take from that test. Faults: the state of an axis on a `<text>` of a drawing stays empty, against the panel's README (`ethercat-debug-panel/page/panel.js`, `watch`); a `move_profile` after a machine's own protection of that axis stops the start only for PolyMX's own block; an own block's `Limits` with `min` above `max` are accepted. Wishes: an example of an abstraction, inputs of `--sim` that a client can set
 - [ ] User: decide on the section "Tests" of that report
 - [x] The drawing's format in the instructions for setting up a machine, with an example drawing (user, 2026-12-31)
-- [ ] User: nine advisories on `heapless` 0.8 (RUSTSEC-2026-0574 to 0582) make 0.0.5's release check (`server/deny.toml`, `scripts/check_release.sh`) fail, in 0.0.5 too. EtherCrab needs 0.8, so no update helps: list them as ignored with the reason, or wait for EtherCrab. `serde_json` is updated in the draft and still old in 0.0.5 (2026-12-31)
+- [ ] User: two licenses in the draft that 0.0.5's `deny.toml` does not allow: MPL-2.0 (`triple_buffer`, in the port) and Zlib (`foldhash`, through `serde_json`). `cargo deny check licenses` fails on them
+- [x] Ignored with the reason, in the draft's `deny.toml` (user, 2027-01-01): nine advisories on `heapless` 0.8 (RUSTSEC-2026-0574 to 0582) make 0.0.5's release check (`server/deny.toml`, `scripts/check_release.sh`) fail, in 0.0.5 too. EtherCrab needs 0.8, so no update helps. `serde_json` is updated in the draft and still old in 0.0.5 (2026-12-31)
 - [ ] With the drives: the open rows of the review of 2026-12-27, listed at the end of the [rounds file](device-support-growth.rounds.md)
 - [x] The lights' moves at a lower acceleration than their homing (2026-12-30, `LIGHTS_MOVE_ACCELERATION_UM_S2`)
 - [ ] Findings of the [review of the draft](split-architecture.review.md) (2026-12-29): 13 to fix before the machine, 6 checks on the machine

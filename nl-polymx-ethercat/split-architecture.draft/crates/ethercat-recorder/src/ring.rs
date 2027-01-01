@@ -1,193 +1,9 @@
-//! Records what a server asks of its ring and what the ring answers, while the server is in normal
-//! use. [`RecordedBus`] wraps any [`Bus`] and passes every call on, so the realtime part runs as
-//! without it. The README has the form of a recording, and [`RingLines`](crate::RingLines) reads one.
-//!
-//! In a period the lines go into memory that was allocated at the start, and the cycle never waits
-//! for the thread that writes the file.
+//! The bus whose calls are recorded: what the server asks of its ring and what the ring answers.
+//! It passes every call on, so the realtime part runs as without it.
 
+use crate::lines::Lines;
 use ethercat_realtime::{Bus, BusError, BusMailbox, ExchangeError, Identity, MailboxError};
-use flate2::Compression;
-use flate2::write::GzEncoder;
-use std::fmt::{self, Arguments, Debug, Display, Write as _};
-use std::fs::File;
-use std::io::{self, Write as _};
-use std::path::Path;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
-use std::thread::JoinHandle;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
-
-/// The line that names the server's start.
-pub(crate) const BOOT_ID: &str = "boot-id";
-
-/// How often the lines go to the file. A server that is killed loses those since the last time.
-const WRITTEN_EVERY: Duration = Duration::from_millis(100);
-/// Bytes of lines that wait for the file at most.
-const WAITING: usize = 1 << 20;
-/// Bytes of lines one thread holds at most, while others hand theirs over or the file is behind.
-const HELD: usize = 1 << 16;
-
-/// A recording in a file of its own. Dropped, it writes what still waits: drop it after the bus.
-pub struct RingRecording {
-    shared: Arc<Shared>,
-    writer: Option<JoinHandle<()>>,
-}
-
-struct Shared {
-    waiting: Mutex<String>,
-    /// The period of the last exchange.
-    period: AtomicU64,
-    ends: AtomicBool,
-}
-
-impl Shared {
-    fn waiting(&self) -> MutexGuard<'_, String> {
-        self.waiting.lock().unwrap_or_else(PoisonError::into_inner)
-    }
-
-    fn write_to(&self, file: File) {
-        let mut file = GzEncoder::new(file, Compression::default());
-        let mut lines = String::with_capacity(WAITING);
-        let mut written = Ok(());
-        loop {
-            let last = self.ends.load(Ordering::Acquire);
-            std::mem::swap(&mut *self.waiting(), &mut lines);
-            if written.is_ok() && !lines.is_empty() {
-                // Flushed, so that a server that is killed leaves a file that reads up to here.
-                written = file.write_all(lines.as_bytes()).and_then(|()| file.flush());
-                if let Err(error) = &written {
-                    tracing::error!("the recording of the ring ends here: {error}");
-                }
-            }
-            lines.clear();
-            if last {
-                if let (Ok(()), Err(error)) = (written, file.finish()) {
-                    tracing::error!("the end of the recording of the ring is missing: {error}");
-                }
-                return;
-            }
-            std::thread::park_timeout(WRITTEN_EVERY);
-        }
-    }
-}
-
-impl RingRecording {
-    /// Starts a recording in a new file in `directory`, named after the present time.
-    pub fn start(directory: &Path) -> io::Result<RingRecording> {
-        let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_millis();
-        let path = directory.join(format!("ring-{now}.txt.gz"));
-        let file = File::create_new(&path)?;
-        tracing::info!("the ring is recorded in {}", path.display());
-        let shared = Arc::new(Shared {
-            waiting: Mutex::new(String::with_capacity(WAITING)),
-            period: AtomicU64::new(0),
-            ends: AtomicBool::new(false),
-        });
-        let writes = shared.clone();
-        let writer = std::thread::Builder::new().name("recording".into()).spawn(move || writes.write_to(file))?;
-        Ok(RingRecording { shared, writer: Some(writer) })
-    }
-
-    /// Notes the server's start it is of, for [`play`](crate::play) to tell whether it belongs to another
-    /// recording.
-    pub fn belongs_to(&self, boot_id: u64) {
-        let mut lines = Lines::new(self.shared.clone());
-        lines.add('-', format_args!("{BOOT_ID} {boot_id}"));
-    }
-
-    /// The bus, with every call to it recorded.
-    pub fn of<B: Bus>(&self, bus: B) -> RecordedBus<B> {
-        RecordedBus {
-            bus,
-            lines: Lines::new(self.shared.clone()),
-            declared: Vec::new(),
-            images: Vec::new(),
-            exchanged: Ok(()),
-        }
-    }
-}
-
-impl Drop for RingRecording {
-    fn drop(&mut self) {
-        self.shared.ends.store(true, Ordering::Release);
-        if let Some(writer) = self.writer.take() {
-            writer.thread().unpark();
-            let _ = writer.join();
-        }
-    }
-}
-
-/// The lines of one thread that are not handed over yet.
-struct Lines {
-    text: String,
-    left_out: u64,
-    shared: Arc<Shared>,
-}
-
-/// Fails where the text has no room left, and never allocates.
-impl fmt::Write for Lines {
-    fn write_str(&mut self, more: &str) -> fmt::Result {
-        if self.text.len() + more.len() > HELD {
-            return Err(fmt::Error);
-        }
-        self.text.push_str(more);
-        Ok(())
-    }
-}
-
-impl Lines {
-    fn new(shared: Arc<Shared>) -> Lines {
-        Lines { text: String::with_capacity(HELD), left_out: 0, shared }
-    }
-
-    /// Adds a line about the device at `position`, or about the whole ring with `-`.
-    fn add(&mut self, position: impl Display, what: Arguments) {
-        let before = self.text.len();
-        let period = self.shared.period.load(Ordering::Relaxed);
-        if writeln!(self, "{period} {position} {what}").is_err() {
-            self.text.truncate(before);
-            self.left_out += 1;
-        }
-    }
-
-    /// Adds a call outside the period and hands it over.
-    fn call(&mut self, position: impl Display, call: Arguments, answer: impl Debug) {
-        self.add(position, format_args!("{call} -> {answer:02x?}"));
-        self.hand_over();
-    }
-
-    fn hand_over(&mut self) {
-        let shared = self.shared.clone();
-        self.hand_over_to(&mut shared.waiting());
-    }
-
-    /// The same without waiting: the lines are kept until the next time where another thread
-    /// hands over.
-    fn hand_over_in_a_period(&mut self) {
-        let shared = self.shared.clone();
-        if let Ok(mut waiting) = shared.waiting.try_lock() {
-            self.hand_over_to(&mut waiting);
-        }
-    }
-
-    fn hand_over_to(&mut self, waiting: &mut String) {
-        if waiting.len() + self.text.len() > WAITING {
-            return;
-        }
-        waiting.push_str(&self.text);
-        self.text.clear();
-        match std::mem::take(&mut self.left_out) {
-            0 => {}
-            left_out => self.add('-', format_args!("left-out {left_out}")),
-        }
-    }
-}
-
-impl Drop for Lines {
-    fn drop(&mut self) {
-        self.hand_over();
-    }
-}
+use std::sync::atomic::Ordering;
 
 /// A bus whose calls are recorded.
 pub struct RecordedBus<B> {
@@ -215,6 +31,12 @@ fn replaces(last: &mut Vec<u8>, image: &[u8]) -> bool {
         last.extend_from_slice(image);
     }
     differs
+}
+
+impl<B> RecordedBus<B> {
+    pub(crate) fn new(bus: B, lines: Lines) -> RecordedBus<B> {
+        RecordedBus { bus, lines, declared: Vec::new(), images: Vec::new(), exchanged: Ok(()) }
+    }
 }
 
 impl<B: Bus> Bus for RecordedBus<B> {
@@ -337,31 +159,5 @@ impl<M: BusMailbox> BusMailbox for RecordedMailbox<M> {
         let answer = self.mailbox.register_write(position, address, data);
         self.lines.call(position, format_args!("register-write {address:#06x} {data:02x?}"), &answer);
         answer
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn lines_that_find_no_room_are_left_out_and_counted() {
-        let shared = Arc::new(Shared {
-            waiting: Mutex::new("x".repeat(WAITING)),
-            period: AtomicU64::new(0),
-            ends: AtomicBool::new(false),
-        });
-        let mut lines = Lines::new(shared.clone());
-        let line = "y".repeat(HELD / 3);
-        for _ in 0..5 {
-            lines.add(0, format_args!("{line}"));
-            lines.hand_over_in_a_period();
-        }
-        shared.waiting().clear();
-        lines.hand_over_in_a_period();
-        lines.hand_over_in_a_period();
-        let handed_over = shared.waiting();
-        assert_eq!(handed_over.lines().filter(|told| told.ends_with(&line)).count(), 2);
-        assert_eq!(handed_over.lines().last(), Some("0 - left-out 3"));
     }
 }

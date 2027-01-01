@@ -27,6 +27,7 @@ mod serve;
 mod service;
 pub mod version;
 
+pub use convert::{described, reading};
 pub use extra_services::ExtraServices;
 pub use serve::{DESCRIPTOR_SET, ServeError, serve};
 pub use service::{MachineService, ServiceOptions, VERSION_KEY, service};

@@ -230,10 +230,8 @@ impl MachineService {
 #[tonic::async_trait]
 impl Machine for MachineService {
     async fn describe(&self, _: Request<proto::DescribeRequest>) -> Result<Response<proto::Description>, Status> {
-        let description = self.clients.description();
         let object_access = self.options.object_access;
-        let group = |target| self.clients.display_group(target).map(str::to_owned);
-        Ok(Response::new(convert::description(description, version::current(), object_access, group)))
+        Ok(Response::new(proto::Description { object_access, ..convert::described(&self.clients) }))
     }
 
     async fn hello(&self, request: Request<proto::HelloRequest>) -> Result<Response<proto::Welcome>, Status> {

@@ -169,7 +169,8 @@ node --test crates/ethercat-debug-panel/tests/
 
 - It has no login and no encryption: keep `--listen` on this computer or a trusted network.
 - It shows one machine per program.
-- It records nothing: no trend of a value over time, and the page's log is gone with the page.
+- It records nothing: no trend of a value over time, and the page's log is gone with the page. A server records with
+  `--record-in`, and the panel shows such a recording too: [`ethercat-recorder`](../ethercat-recorder/README.md).
 - An axis's `MoveTo` direction (for a rotary axis) is in the interface and not on the page.
 - A device's registers can be read and written with `/api/ReadRegister` and `/api/WriteRegister`; the page has
   objects only.

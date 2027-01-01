@@ -12,7 +12,7 @@ use ethercat_grpc::{ExtraServices, ServeError, ServiceOptions, serve};
 use ethercat_machine_file::Machine;
 use ethercat_port::Port;
 use ethercat_realtime::{Config, CycleThread, RealtimeConfig, StartError, check};
-use ethercat_recorder::RingRecording;
+use ethercat_recorder::Recorder;
 use std::net::TcpListener;
 
 /// Why a server did not run, or ended.
@@ -66,14 +66,10 @@ pub(crate) fn start_on(
     bus: impl ethercat_realtime::Bus,
     config: Config,
     realtime: RealtimeConfig,
-    recording: Option<&RingRecording>,
+    recorder: Option<&Recorder>,
 ) -> Result<(Port, CycleThread), RunError> {
-    Ok(match recording {
-        Some(recording) => {
-            let started = ethercat_realtime::start(config, recording.of(bus), realtime)?;
-            recording.belongs_to(started.0.description.boot_id);
-            started
-        }
+    Ok(match recorder {
+        Some(recorder) => ethercat_realtime::start(config, recorder.ring(bus), realtime)?,
         None => ethercat_realtime::start(config, bus, realtime)?,
     })
 }
@@ -83,11 +79,11 @@ fn start_on_interface(
     interface: &str,
     config: Config,
     realtime: RealtimeConfig,
-    recording: Option<&RingRecording>,
+    recorder: Option<&Recorder>,
 ) -> Result<(Port, CycleThread), RunError> {
     let bus = ethercat_realtime::EthercrabBus::open(interface, realtime.priority)
         .map_err(|error| StartError::Bus(error.to_string()))?;
-    start_on(bus, config, realtime, recording)
+    start_on(bus, config, realtime, recorder)
 }
 
 #[cfg(not(feature = "ethercrab"))]
@@ -95,7 +91,7 @@ fn start_on_interface(
     _interface: &str,
     _config: Config,
     _realtime: RealtimeConfig,
-    _recording: Option<&RingRecording>,
+    _recorder: Option<&Recorder>,
 ) -> Result<(Port, CycleThread), RunError> {
     Err(RunError::NoRealRing)
 }
@@ -175,22 +171,25 @@ pub fn run(
         lock_memory: arguments.priority.is_some(),
         ..RealtimeConfig::default()
     });
-    let recording = arguments.record_in.as_deref().map(RingRecording::start).transpose();
-    let recording = recording.map_err(io("starting the recording of the ring"))?;
+    let recorder = arguments.record_in.as_deref().map(Recorder::start).transpose();
+    let mut recorder = recorder.map_err(io("starting the recording"))?;
     // The handle of a simulated ring is kept until the end.
     let (port, cycle, _simulated_ring) = match &arguments.interface {
         Some(interface) => {
-            let (port, cycle) = start_on_interface(interface, config, realtime, recording.as_ref())?;
+            let (port, cycle) = start_on_interface(interface, config, realtime, recorder.as_ref())?;
             (port, cycle, None)
         }
         None => {
-            let (port, cycle, ring) = simulated.start(config, file, realtime, recording.as_ref())?;
+            let (port, cycle, ring) = simulated.start(config, file, realtime, recorder.as_ref())?;
             (port, cycle, Some(ring))
         }
     };
     let mismatches = port.description.ring_mismatches.clone();
     let served = match mismatches.is_empty() {
         true => clients(port, file, abstractions).and_then(|clients| {
+            if let Some(recorder) = &mut recorder {
+                recorder.readings(clients.clone()).map_err(io("recording what clients read"))?;
+            }
             let extra_services = extra_services(&clients);
             serving(clients, extra_services, arguments, listener)
         }),

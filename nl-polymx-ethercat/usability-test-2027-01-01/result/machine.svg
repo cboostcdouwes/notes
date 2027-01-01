@@ -1,0 +1,194 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- The plate inspection cell from the side, for the debug panel. A circle is an output and a click switches
+     it, a square is an input. The sled's travel is drawn at 0.7 to the millimeter with its start at the
+     right, a light's at 2 to the millimeter. Each axis is drawn where it is at the lower end of its limits. -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1240 960" font-family="system-ui, sans-serif" font-size="12"
+     fill="none" stroke="currentColor" stroke-width="1.5">
+  <style>
+    text { fill: currentColor; stroke: none; }
+    .head { font-weight: 600; }
+    .faint { opacity: .65; }
+    .panel { stroke-width: 1; opacity: .35; }
+    .edge { fill: currentColor; stroke: none; opacity: .12; }
+    .arm { stroke-width: 2; }
+    .alarm:not([data-level="raised"]) { visibility: hidden; }
+  </style>
+
+  <!-- The flipper: it stands at the left end and comes down to the left. -->
+  <text x="416" y="80" class="head">Flipper</text>
+  <g data-target="FlipperAtUp"><rect class="arm" x="394" y="100" width="12" height="190" /><text x="330" y="112">at the top</text></g>
+  <g data-target="FlipperAtDown"><rect class="arm" x="206" y="290" width="188" height="12" /><text x="206" y="284">at the bottom</text></g>
+  <circle cx="400" cy="296" r="9" />
+  <g data-target="FlipperUp"><circle cx="424" cy="104" r="6" /><text x="436" y="108">up</text></g>
+  <g data-target="FlipperDown"><circle cx="424" cy="126" r="6" /><text x="436" y="130">down</text></g>
+  <g data-target="FlipperVacuum"><circle cx="424" cy="148" r="6" /><text x="436" y="152">suction</text></g>
+  <g data-target="FlipperRelease"><circle cx="424" cy="170" r="6" /><text x="436" y="174">release</text></g>
+  <g data-target="FlipperVacuumPresent"><rect x="418" y="186" width="12" height="12" /><text x="436" y="196">plate held</text></g>
+
+  <!-- The barcode laser is beside the flipper. -->
+  <g data-target="BarcodeLaser"><path d="M540 100 H580 V124 H540 Z M560 124 L546 150 H574 Z" /><text x="530" y="90">barcode laser</text></g>
+
+  <!-- The light bars and their brightness. -->
+  <text x="660" y="80" class="head">Vision</text>
+  <g data-target="VisionLightTopEnable"><circle cx="666" cy="104" r="6" /><text x="678" y="108">top bar</text></g>
+  <text x="740" y="108" data-target="VisionLightTop" />
+  <g data-target="VisionLightSideEnable"><circle cx="666" cy="126" r="6" /><text x="678" y="130">side bar</text></g>
+  <text x="740" y="130" data-target="VisionLightSide" />
+
+  <!-- The sled. The stretch where the flipper would land on the edge of its carriage is shaded. -->
+  <rect class="edge" x="237.2" y="362" width="488.6" height="14" />
+  <text x="450" y="374" class="faint">sled here: the flipper stays up</text>
+  <path d="M235.1 362 H1080 M235.1 330 V376 M1080 330 V376" />
+  <text x="1066" y="392" class="faint">0 mm</text>
+  <text x="716" y="392" class="faint">506</text>
+  <text x="233" y="392" class="faint">1204</text>
+  <g data-target="Sled" data-travel="-840.7 0"><path d="M976.5 322 H1176.5 V340 H976.5 Z M1006.5 340 V360 H1146.5 V340 M1076.5 322 V340" /><text x="988.5" y="336">sled</text></g>
+  <text x="560" y="420" class="head">Sled</text>
+  <text x="600" y="420" data-target="Sled.position" />
+  <text x="680" y="420" data-target="Sled.speed" />
+  <g data-target="Sled.held"><rect x="774" y="410" width="12" height="12" /><text x="792" y="420">paused</text></g>
+  <g data-target="Sled.referenced"><rect x="854" y="410" width="12" height="12" /><text x="872" y="420">has its reference</text></g>
+  <g data-target="Sled.drive_fault"><rect x="994" y="410" width="12" height="12" /><text x="1012" y="420">drive fault</text></g>
+  <g data-target="SledVacuum"><circle cx="252" cy="416" r="6" /><text x="264" y="420">suction</text></g>
+  <g data-target="SledRelease"><circle cx="330" cy="416" r="6" /><text x="342" y="420">release</text></g>
+  <g data-target="SledVacuumPresent"><rect x="402" y="410" width="12" height="12" /><text x="420" y="420">plate held</text></g>
+
+  <!-- The protection of the flipper, and that it is off. -->
+  <g data-target="SledFlipperProtection.bypass"><circle cx="570" cy="210" r="6" /><text x="582" y="214">switch the flipper protection off</text></g>
+  <g class="alarm" data-target="Sled.flipper_protection_off"><rect x="560" y="226" width="210" height="26" rx="4" /><text class="head" x="574" y="244">FLIPPER PROTECTION IS OFF</text></g>
+
+  <!-- The two lights over the start of the travel, and the lift they are together. Light2's sensor is 2 mm lower. -->
+  <text x="1062" y="80" class="head">Lights</text>
+  <path class="faint" d="M1000 100 V292 M1160 100 V292" />
+  <rect data-target="Light1" data-travel="0 -156" x="980" y="260" width="40" height="18" />
+  <rect data-target="Light2" data-travel="0 -156" x="1140" y="264" width="40" height="18" />
+  <rect data-target="LightLift" data-travel="0 -152" x="1020" y="266" width="120" height="6" />
+  <text x="996" y="310">1</text>
+  <text x="1156" y="310">2</text>
+  <text x="1000" y="92" data-target="Light1.position" text-anchor="middle" />
+  <text x="1160" y="92" data-target="Light2.position" text-anchor="middle" />
+  <text x="1030" y="310">lift</text>
+  <text x="1056" y="310" data-target="LightLift.position" />
+  <g data-target="LightLift.referenced"><rect x="1030" y="116" width="12" height="12" /><text x="1048" y="126">referenced</text></g>
+  <g data-target="Light1.drive_fault"><rect x="1030" y="138" width="12" height="12" /><text x="1048" y="148">1: drive fault</text></g>
+  <g data-target="Light2.drive_fault"><rect x="1030" y="160" width="12" height="12" /><text x="1048" y="170">2: drive fault</text></g>
+
+  <!-- The operator panel. -->
+  <rect class="panel" x="20" y="450" width="250" height="170" rx="6" />
+  <text x="32" y="470" class="head">Operator panel</text>
+  <g data-target="Start"><rect x="36" y="488" width="12" height="12" /><text x="54" y="498">start</text></g>
+  <g data-target="Stop"><rect x="36" y="512" width="12" height="12" /><text x="54" y="522">stop</text></g>
+  <g data-target="Reset"><rect x="36" y="536" width="12" height="12" /><text x="54" y="546">reset</text></g>
+  <g data-target="StartButtonLight"><circle cx="130" cy="494" r="6" /><text x="142" y="498">lamp in start</text></g>
+  <g data-target="ResetButtonLight"><circle cx="130" cy="542" r="6" /><text x="142" y="546">lamp in reset</text></g>
+  <g data-target="Red"><circle cx="42" cy="574" r="6" /><text x="54" y="578">red</text></g>
+  <g data-target="Yellow"><circle cx="114" cy="574" r="6" /><text x="126" y="578">yellow</text></g>
+  <g data-target="Green"><circle cx="186" cy="574" r="6" /><text x="198" y="578">green</text></g>
+  <g data-target="UPSBatteryFail"><rect x="36" y="594" width="12" height="12" /><text x="54" y="604">UPS: battery bad</text></g>
+  <rect class="panel" x="290" y="450" width="200" height="170" rx="6" />
+  <text x="302" y="470" class="head">Robot gripper</text>
+  <g data-target="RobotVacuum"><circle cx="312" cy="494" r="6" /><text x="324" y="498">suction</text></g>
+  <g data-target="RobotRelease"><circle cx="312" cy="518" r="6" /><text x="324" y="522">release</text></g>
+  <g data-target="RobotVacuumPresent"><rect x="306" y="536" width="12" height="12" /><text x="324" y="546">plate held</text></g>
+  <g data-target="RobotGripperPressed"><rect x="306" y="560" width="12" height="12" /><text x="324" y="570">pressed</text></g>
+  <rect class="panel" x="510" y="450" width="160" height="170" rx="6" />
+  <text x="522" y="470" class="head">Pallets</text>
+  <g data-target="PalletAtA"><rect x="526" y="488" width="12" height="12" /><text x="544" y="498">place A</text></g>
+  <g data-target="PalletAtB"><rect x="526" y="512" width="12" height="12" /><text x="544" y="522">place B</text></g>
+  <g data-target="PalletAtC"><rect x="526" y="536" width="12" height="12" /><text x="544" y="546">place C</text></g>
+  <g data-target="PalletAtD"><rect x="526" y="560" width="12" height="12" /><text x="544" y="570">place D</text></g>
+  <rect class="panel" x="690" y="450" width="200" height="170" rx="6" />
+  <text x="702" y="470" class="head">Distance sensors</text>
+  <text x="712" y="498">0</text>
+  <text x="732" y="498" data-target="Distance0" />
+  <text x="712" y="522">1</text>
+  <text x="732" y="522" data-target="Distance1" />
+  <text x="712" y="546">2</text>
+  <text x="732" y="546" data-target="Distance2" />
+  <rect class="panel" x="910" y="450" width="310" height="170" rx="6" />
+  <text x="922" y="470" class="head">Programs</text>
+  <g data-target="Supervision.alive"><rect x="926" y="488" width="12" height="12" /><text x="944" y="498">a program is there</text></g>
+  <g data-target="Supervision.heartbeat"><circle cx="1080" cy="494" r="6" /><text x="1092" y="498">heartbeat</text></g>
+  <text x="932" y="524" class="faint">Speed changes of the next sled move</text>
+  <text x="1150" y="524" data-target="SledProfile.count" />
+  <text x="932" y="546">at</text>
+  <text x="952" y="546" data-target="SledProfile.at_1" />
+  <text x="1030" y="546">to</text>
+  <text x="1050" y="546" data-target="SledProfile.speed_1" />
+  <text x="932" y="568">at</text>
+  <text x="952" y="568" data-target="SledProfile.at_2" />
+  <text x="1030" y="568">to</text>
+  <text x="1050" y="568" data-target="SledProfile.speed_2" />
+  <g data-target="SledProfile.failed"><rect x="926" y="592" width="12" height="12" /><text x="944" y="602">a speed change failed: home the sled</text></g>
+
+  <!-- The safety controller. Of each safety function: what it is now, and what it was when the safety last fell. -->
+  <rect class="panel" x="20" y="640" width="1200" height="304" rx="6" />
+  <text x="32" y="660" class="head">Safety</text>
+  <text x="150" y="684" class="faint">now</text>
+  <text x="240" y="684" class="faint">when the safety fell</text>
+  <g data-target="FB_EStop_S11"><rect x="32" y="689" width="104" height="22" rx="3" /><text x="42" y="704">stop S11</text></g>
+  <text x="150" y="704" data-target="FB_EStop_S11" />
+  <text x="240" y="704" data-target="FB_EStop_S11.at_stop" />
+  <text x="320" y="704" data-target="FB_EStop_S11.diag.at_stop" />
+  <g data-target="FB_EStop_S12"><rect x="32" y="717" width="104" height="22" rx="3" /><text x="42" y="732">stop S12</text></g>
+  <text x="150" y="732" data-target="FB_EStop_S12" />
+  <text x="240" y="732" data-target="FB_EStop_S12.at_stop" />
+  <text x="320" y="732" data-target="FB_EStop_S12.diag.at_stop" />
+  <g data-target="FB_EStop_S15"><rect x="32" y="745" width="104" height="22" rx="3" /><text x="42" y="760">stop S15</text></g>
+  <text x="150" y="760" data-target="FB_EStop_S15" />
+  <text x="240" y="760" data-target="FB_EStop_S15.at_stop" />
+  <text x="320" y="760" data-target="FB_EStop_S15.diag.at_stop" />
+  <g data-target="FB_EStop_S16"><rect x="32" y="773" width="104" height="22" rx="3" /><text x="42" y="788">stop S16</text></g>
+  <text x="150" y="788" data-target="FB_EStop_S16" />
+  <text x="240" y="788" data-target="FB_EStop_S16.at_stop" />
+  <text x="320" y="788" data-target="FB_EStop_S16.diag.at_stop" />
+  <g data-target="FB_EStop_Robot"><rect x="32" y="801" width="104" height="22" rx="3" /><text x="42" y="816">robot stop</text></g>
+  <text x="150" y="816" data-target="FB_EStop_Robot" />
+  <text x="240" y="816" data-target="FB_EStop_Robot.at_stop" />
+  <text x="320" y="816" data-target="FB_EStop_Robot.diag.at_stop" />
+  <g data-target="FB_LightCurtain"><rect x="32" y="829" width="104" height="22" rx="3" /><text x="42" y="844">light curtain</text></g>
+  <text x="150" y="844" data-target="FB_LightCurtain" />
+  <text x="240" y="844" data-target="FB_LightCurtain.at_stop" />
+  <text x="320" y="844" data-target="FB_LightCurtain.diag.at_stop" />
+  <g data-target="FB_Door"><rect x="32" y="857" width="104" height="22" rx="3" /><text x="42" y="872">door</text></g>
+  <text x="150" y="872" data-target="FB_Door" />
+  <text x="240" y="872" data-target="FB_Door.at_stop" />
+  <text x="320" y="872" data-target="FB_Door.diag.at_stop" />
+  <text x="32" y="912" class="faint">To the safety controller</text>
+  <g data-target="SafetyErrorAcknowledge"><circle cx="38" cy="930" r="6" /><text x="50" y="934">acknowledge</text></g>
+  <g data-target="SafetyEthercatSafe"><circle cx="150" cy="930" r="6" /><text x="162" y="934">safe</text></g>
+  <g data-target="SafetyDumpValveTest"><circle cx="220" cy="930" r="6" /><text x="232" y="934">test the dump valve</text></g>
+  <g data-target="SafetyActive"><rect x="434" y="680" width="12" height="12" /><text x="452" y="690">active</text></g>
+  <g data-target="SafetyRestartPossible"><rect x="434" y="703" width="12" height="12" /><text x="452" y="713">restart possible</text></g>
+  <g data-target="SafetyEthercatSafeEcho"><rect x="434" y="726" width="12" height="12" /><text x="452" y="736">ethercat safe echo</text></g>
+  <g data-target="SafetyEstop1Ok"><rect x="434" y="749" width="12" height="12" /><text x="452" y="759">stop1 ok</text></g>
+  <g data-target="SafetyEstop2Ok"><rect x="434" y="772" width="12" height="12" /><text x="452" y="782">stop2 ok</text></g>
+  <g data-target="SafetyEstop3Ok"><rect x="434" y="795" width="12" height="12" /><text x="452" y="805">stop3 ok</text></g>
+  <g data-target="SafetyEstop4Ok"><rect x="434" y="818" width="12" height="12" /><text x="452" y="828">stop4 ok</text></g>
+  <g data-target="SafetyRobotEstopOk"><rect x="434" y="841" width="12" height="12" /><text x="452" y="851">robot stop ok</text></g>
+  <g data-target="SafetyLightCurtainClear"><rect x="434" y="864" width="12" height="12" /><text x="452" y="874">light curtain clear</text></g>
+  <g data-target="SafetyDoorClosed"><rect x="434" y="887" width="12" height="12" /><text x="452" y="897">door closed</text></g>
+  <g data-target="SafetyEdmClosed"><rect x="434" y="910" width="12" height="12" /><text x="452" y="920">EDM closed</text></g>
+  <g data-target="SafetyDumpValveSensorE"><rect x="694" y="680" width="12" height="12" /><text x="712" y="690">dump valve sensor e</text></g>
+  <g data-target="SafetyDumpValveSensor2"><rect x="694" y="703" width="12" height="12" /><text x="712" y="713">dump valve sensor2</text></g>
+  <g data-target="SafetyReset1Pressed"><rect x="694" y="726" width="12" height="12" /><text x="712" y="736">reset1 pressed</text></g>
+  <g data-target="SafetyReset2Pressed"><rect x="694" y="749" width="12" height="12" /><text x="712" y="759">reset2 pressed</text></g>
+  <g data-target="SafetyEstop1Fault"><rect x="694" y="772" width="12" height="12" /><text x="712" y="782">stop1 fault</text></g>
+  <g data-target="SafetyEstop2Fault"><rect x="694" y="795" width="12" height="12" /><text x="712" y="805">stop2 fault</text></g>
+  <g data-target="SafetyEstop3Fault"><rect x="694" y="818" width="12" height="12" /><text x="712" y="828">stop3 fault</text></g>
+  <g data-target="SafetyEstop4Fault"><rect x="694" y="841" width="12" height="12" /><text x="712" y="851">stop4 fault</text></g>
+  <g data-target="SafetyRobotEstopFault"><rect x="694" y="864" width="12" height="12" /><text x="712" y="874">robot stop fault</text></g>
+  <g data-target="SafetyLightCurtainFault"><rect x="694" y="887" width="12" height="12" /><text x="712" y="897">light curtain fault</text></g>
+  <g data-target="SafetyDoorFault"><rect x="694" y="910" width="12" height="12" /><text x="712" y="920">door fault</text></g>
+  <g data-target="SafetyDumpValveFault"><rect x="954" y="680" width="12" height="12" /><text x="972" y="690">dump valve fault</text></g>
+  <g data-target="SafetyResetStep1Done"><rect x="954" y="703" width="12" height="12" /><text x="972" y="713">reset step1 done</text></g>
+  <g data-target="SafetyResetLightCurtainPassed"><rect x="954" y="726" width="12" height="12" /><text x="972" y="736">reset light curtain passed</text></g>
+  <g data-target="SafetyResetWindowExpired"><rect x="954" y="749" width="12" height="12" /><text x="972" y="759">reset window expired</text></g>
+  <g data-target="SafetyDumpValveTestRunning"><rect x="954" y="772" width="12" height="12" /><text x="972" y="782">dump valve test running</text></g>
+  <g data-target="SafetyDumpValveTestPassed"><rect x="954" y="795" width="12" height="12" /><text x="972" y="805">dump valve test passed</text></g>
+  <g data-target="SafetyDumpValveTestFailed"><rect x="954" y="818" width="12" height="12" /><text x="972" y="828">dump valve test failed</text></g>
+  <g data-target="SafetyDoorLocked"><rect x="954" y="841" width="12" height="12" /><text x="972" y="851">door locked</text></g>
+  <g data-target="SafetyDoorLockCommanded"><rect x="954" y="864" width="12" height="12" /><text x="972" y="874">door lock commanded</text></g>
+  <g data-target="SafetyDoorUnlockDelayRunning"><rect x="954" y="887" width="12" height="12" /><text x="972" y="897">door unlock delay running</text></g>
+  <g data-target="SafetyDoorLockFault"><rect x="954" y="910" width="12" height="12" /><text x="972" y="920">door lock fault</text></g>
+</svg>
