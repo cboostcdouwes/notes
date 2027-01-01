@@ -134,6 +134,17 @@ test('a reading no exchange carried is told apart from one of the first cycle', 
   assert.deepEqual([freshAt({ fresh_at: '0' }), freshAt({}), freshAt(undefined)], [0, null, null]);
 });
 
+test('an element of the drawing has its level or state to be coloured by, and a text says every value but a level', () => {
+  const table = [
+    [LAMP, { boolean: true }, {}, { level: 'on' }], [LAMP, { boolean: false }, {}, { level: 'off' }], [LAMP, null, {}, { level: 'unknown' }],
+    [LAMP, { boolean: true }, { isCondition: true }, { level: 'raised' }],
+    [AXIS, { axis: 'not_homed' }, {}, { state: 'not_homed', text: 'said' }], [AXIS, null, {}, { state: 'unknown', text: 'said' }],
+    [COUNT, { integer: '4' }, { isState: true, meaning: 'run' }, { state: 'run', text: 'said' }],
+    [COUNT, { integer: '4' }, { isState: true }, { state: 'unknown', text: 'said' }], [LEVEL, { float: 1 }, {}, { text: 'said' }],
+  ];
+  for (const [target, value, is, drawn] of table) assert.deepEqual(sent(messages.drawnAs(target, value, 'said', is)), drawn);
+});
+
 test('a reading from before the one the page has does not replace it', () => {
   const table = [[5, undefined, false], [5, { period: 4 }, false], [5, { period: 5 }, false], [5, { period: 6 }, true]];
   for (const [period, kept, isOlder] of table) assert.equal(messages.isOlder({ period }, kept), isOlder);

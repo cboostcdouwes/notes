@@ -118,7 +118,7 @@ What the page does with a named element, by the target's kind:
   that has a name its name. On another element only `data-travel` applies.
 - An axis, or a device's number whose codes have names, such as a safety block's state: sets
   `data-state` to the state's name; the stylesheet strokes the element by it. On a `<text>`, the
-  text becomes the state.
+  text becomes the state, in its colour.
 - Every kind: `data-fresh` is `stale` or `never` where the reading is; the element is dimmed.
 
 A target the drawing names and the machine does not have is listed above the drawing, and its

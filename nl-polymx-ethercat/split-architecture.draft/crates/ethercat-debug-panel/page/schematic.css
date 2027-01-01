@@ -22,9 +22,12 @@ svg {
 [data-level="off"] { fill: var(--off); }
 [data-level="raised"] { fill: var(--fault); }
 [data-level="unknown"] { fill: none; }
-[data-state="moving"], [data-state="homing"] { stroke: var(--accent); }
-[data-state="error"] { stroke: var(--fault); }
-[data-state="idle"], [data-state="run"] { stroke: var(--on); }
+/* Not the state of what the element is drawn in. */
+[data-state] { --state: initial; }
+[data-state="moving"], [data-state="homing"] { --state: var(--accent); stroke: var(--accent); }
+[data-state="error"] { --state: var(--fault); stroke: var(--fault); }
+[data-state="idle"], [data-state="run"] { --state: var(--on); stroke: var(--on); }
 [data-state="not_homed"], [data-state="disabled"], [data-state="stop"], [data-state="safe"],
-[data-state="reset"], [data-state="start"] { stroke: var(--attention); }
+[data-state="reset"], [data-state="start"] { --state: var(--attention); stroke: var(--attention); }
+text[data-state], tspan[data-state] { stroke: none; fill: var(--state, currentColor); }
 [data-selected="true"] { outline: var(--selected-outline, 2px solid var(--accent)); outline-offset: 3px; }

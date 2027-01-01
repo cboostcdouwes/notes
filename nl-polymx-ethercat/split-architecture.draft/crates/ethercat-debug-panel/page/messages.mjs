@@ -83,6 +83,15 @@ export const readingOf = ({ target, reading, period }) => ({
   period: Number(period),
 });
 
+/** What a drawing's element shows of its target: the `level` or the `state` it is coloured by, and the
+ *  `text` of a `<text>`, which is none for a level. `value` is null while it is not known, `said` is the
+ *  value in words; `meaning` is what the code of a device's state means. */
+export function drawnAs(target, value, said, { isCondition = false, isState = false, meaning } = {}) {
+  if (target.kind === 'boolean') return { level: value === null ? 'unknown' : !value.boolean ? 'off' : isCondition ? 'raised' : 'on' };
+  if (target.kind === 'axis') return { state: value?.axis ?? 'unknown', text: said };
+  return { state: isState ? (value && meaning) ?? 'unknown' : undefined, text: said };
+}
+
 /** Whether a reading is from before the one the page has: what is read and what is followed come
  *  over two connections, in no order. */
 export const isOlder = (told, kept) => kept !== undefined && told.period < kept.period;

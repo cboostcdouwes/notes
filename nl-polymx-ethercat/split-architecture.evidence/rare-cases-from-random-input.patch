@@ -1,7 +1,7 @@
-diff -ruN -x target more8-draft/crates/ethercat-devices-axis/tests/every_drive/main.rs more8-rare/crates/ethercat-devices-axis/tests/every_drive/main.rs
---- more8-draft/crates/ethercat-devices-axis/tests/every_drive/main.rs	2027-01-01 12:08:38.716250427 +0100
-+++ more8-rare/crates/ethercat-devices-axis/tests/every_drive/main.rs	2027-01-01 12:18:20.816270323 +0100
-@@ -346,92 +346,47 @@
+diff -ruN -x target more9-draft/crates/ethercat-devices-axis/tests/every_drive/main.rs more9-rare/crates/ethercat-devices-axis/tests/every_drive/main.rs
+--- more9-draft/crates/ethercat-devices-axis/tests/every_drive/main.rs	2027-01-01 14:35:27.043331552 +0100
++++ more9-rare/crates/ethercat-devices-axis/tests/every_drive/main.rs	2027-01-01 15:00:13.155557318 +0100
+@@ -346,95 +346,47 @@
      });
  }
  
@@ -102,6 +102,9 @@ diff -ruN -x target more8-draft/crates/ethercat-devices-axis/tests/every_drive/m
 -)]
 -#[case::a_fault_while_it_came_on(
 -    Behaviour::default(), &[(Commanded(Enable), SOON), (Fault, THEN), (Commanded(Reset), Next::Settled(50))]
+-)]
+-#[case::its_circuit_opened_and_closed_before_it_was_on(
+-    Behaviour { late: 3, of_its_own: 0 }, &[(Commanded(Enable), Next::AtOnce(1)), (CircuitOpens, THEN), (CircuitCloses, Next::Settled(50))]
 -)]
 -#[case::the_reset_was_lost(Behaviour::default(), &[(Fault, THEN), (Commanded(Reset), SOON), (ExchangesFail(3), THEN)])]
 -fn an_axis_comes_through<D: DriveUnderTest>(

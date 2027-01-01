@@ -420,6 +420,9 @@ const THEN: Next = Next::Settled(5);
 #[case::a_fault_while_it_came_on(
     Behaviour::default(), &[(Commanded(Enable), SOON), (Fault, THEN), (Commanded(Reset), Next::Settled(50))]
 )]
+#[case::its_circuit_opened_and_closed_before_it_was_on(
+    Behaviour { late: 3, of_its_own: 0 }, &[(Commanded(Enable), Next::AtOnce(1)), (CircuitOpens, THEN), (CircuitCloses, Next::Settled(50))]
+)]
 #[case::the_reset_was_lost(Behaviour::default(), &[(Fault, THEN), (Commanded(Reset), SOON), (ExchangesFail(3), THEN)])]
 fn an_axis_comes_through<D: DriveUnderTest>(
     #[values(Ix7nh, Ecomodul)] _drive: D,
@@ -784,14 +787,12 @@ impl<D: DriveUnderTest> History<D> {
 
     /// A step that can happen, and what it makes of the axis.
     fn goes_on(&mut self, step: Step, next: Next) -> Result<(), TestCaseError> {
-        let (shown, state) = self.shows();
+        let (shown, _) = self.shows();
         let overtakes = match step {
             // A drive that is in its fault already shows nothing of another one.
             Fault => !shown.fault,
-            // The power stage comes on by itself once the circuit closes, up to 10 s after the enable.
-            CircuitOpens if self.expected.on => !matches!(state, AxisState::Disabled | AxisState::Error),
             // One that still brakes to go off loses its power, and tells.
-            CircuitOpens => !shown.on || self.stated.disable != StopFirst,
+            CircuitOpens => self.expected.on || !shown.on || self.stated.disable != StopFirst,
             _ => matches!(step, Commanded(_) | ExchangesFail(_)),
         };
         if !overtakes {

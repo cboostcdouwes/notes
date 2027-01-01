@@ -1,13 +1,26 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!-- The drawing of complete-example.toml for the debug panel. The attributes are described in
-     crates/ethercat-debug-panel/README.md, "The schematic". -->
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 700 300" font-family="system-ui, sans-serif" font-size="12"
+     crates/ethercat-debug-panel/README.md, "The schematic".
+
+     What the drawings of our machines have in common, so that who knows one reads the next:
+     - A circle is an output: a click switches it. A square is an input. A triangle is an error: it
+       fills red while the error is there.
+     - A symbol and its label are one group that names the target, so a click on the label counts too.
+     - A symbol sits where the thing is on the machine. What has no place there, such as the
+       buttons and the safety signals, goes in a row below.
+     - A part that moves is drawn as it looks from one side, which the drawing states, and moves along its real travel.
+     - The colours are the panel's (`page/schematic.css`) and mean a state: green is on or ready, grey
+       off, blue moving, amber not ready, red an error, dimmed an old reading. The drawing itself
+       has none of its own: `currentColor` follows the panel's light and dark theme. Cboost's yellow
+       is left out, since it would read as "not ready".
+     - Text is in Roboto, as in Cboost's documents, where the computer has it. -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 700 300" font-family="Roboto, system-ui, sans-serif" font-size="12"
      fill="none" stroke="currentColor" stroke-width="1.5">
   <style>
     text { fill: currentColor; stroke: none; }
   </style>
 
-  <!-- The stamp, over the stretch of the slide's travel it comes down on: a circle is an output, a square an input. -->
+  <!-- Seen from the side of the operator. The stamp, over the stretch of the slide's travel it comes down on. -->
   <rect x="320" y="40" width="140" height="30" />
   <text x="365" y="59">Stamp</text>
   <g data-target="StampUp"><circle cx="485" cy="45" r="6" /><text x="497" y="49">up</text></g>
@@ -21,6 +34,8 @@
   <g data-target="Slide" data-travel="480 0"><rect x="60" y="140" width="120" height="24" /><text x="105" y="156">Slide</text></g>
   <g data-target="Suction"><circle cx="66" cy="190" r="6" /><text x="78" y="194">suction</text></g>
   <text x="560" y="194" data-target="Slide.position" />
+  <text x="440" y="194" data-target="Slide" />
+  <g data-target="Slide.drive_fault"><path d="M322 196 l7 -12 l7 12 z" /><text x="342" y="194">drive fault</text></g>
 
   <!-- Two lamps that go up. -->
   <path d="M20 90 V270 M680 90 V270" />

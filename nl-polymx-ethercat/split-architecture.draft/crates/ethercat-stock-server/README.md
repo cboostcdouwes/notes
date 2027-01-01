@@ -21,4 +21,5 @@ signals. The format is in [its README](../ethercat-debug-panel/README.md#the-sch
 
 It is also the template for a machine that needs code of its own: a device model, a function block, an abstraction or a
 gRPC service. Copy this crate, name it after the machine, keep only the device families it has, and add those steps to
-`main`. `polymx-machine` is such a crate, with its deployment in `deploy/`.
+`main`. [`examples/stamp_as_one_target.rs`](examples/stamp_as_one_target.rs) is such a `main` with a small abstraction to
+copy from. `polymx-machine` is such a crate, with its deployment in `deploy/`.

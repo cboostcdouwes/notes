@@ -8,7 +8,6 @@ use schemars::JsonSchema;
 use serde::Deserialize;
 
 const COLLISION_PROTECTION: &str = "collision_protection";
-const MOVE_PROFILE: &str = "move_profile";
 
 /// Adds the function blocks the file names to the configuration, in the file's order.
 pub fn add_function_blocks(file: &Machine, config: &mut Config) {
@@ -17,19 +16,6 @@ pub fn add_function_blocks(file: &Machine, config: &mut Config) {
             collision_protection(config, name, &keys)
         });
     file.function_blocks(config, &types);
-
-    // A profile sends its axis moves, over which the stop of the protection has to have the last word.
-    for (place, protection) in file.functions.iter().enumerate() {
-        let after = file.functions[place..].iter();
-        let mut late = after
-            .filter(|block| block.block_type == MOVE_PROFILE && block.keys.get("axis") == protection.keys.get("axis"));
-        if protection.block_type == COLLISION_PROTECTION
-            && let Some(profile) = late.next()
-        {
-            let (profile, protection) = (&profile.name, &protection.name);
-            config.problem(format_args!("{profile}: it comes before {protection}, whose stop is the last word"));
-        }
-    }
 }
 
 /// Keeps an axis and an actuator that comes down on its path apart. A client lifts the protection by

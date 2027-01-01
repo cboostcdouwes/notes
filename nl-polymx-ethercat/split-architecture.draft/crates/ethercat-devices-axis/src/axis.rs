@@ -127,7 +127,7 @@ enum Begun {
 enum Off {
     /// From the start, after a `Disable`, a fault or its reset.
     Asked,
-    /// It went off without a `Disable` or a fault.
+    /// It went off without a `Disable` or a fault, or an open circuit kept it from coming on.
     Lost,
     /// The drive ignored the last `Enable` or fault reset for too long.
     DriveIgnored,
@@ -513,6 +513,8 @@ impl Axis {
                 _ => Stage::Resetting { in_fault, waited: waited + 1 },
             },
             _ if self.reported.fault() => Stage::Off(Off::Asked),
+            // It would come on by itself once the circuit closes.
+            Stage::ComingOn { .. } if self.reported.circuit_open() => Stage::Off(Off::Lost),
             Stage::ComingOn { .. } if on => Stage::On,
             Stage::ComingOn { waited } if waited + 1 >= self.enable_periods => Stage::Off(Off::DriveIgnored),
             Stage::ComingOn { waited } => Stage::ComingOn { waited: waited + 1 },

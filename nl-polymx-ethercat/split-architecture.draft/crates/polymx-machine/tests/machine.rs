@@ -662,17 +662,10 @@ fn a_protection_that_would_not_protect_stops_the_start() {
     let without_a_stretch = problems_with(|file| {
         file["function"][SLED_FLIPPER_PROTECTION].as_table_mut().unwrap().remove("partly_under");
     });
-    // The profile's moves would then have the last word over the protection's stop.
-    let before_the_profile = problems_with(|file| {
-        let blocks = file["function"].as_table_mut().unwrap();
-        let profile = blocks.remove(SLED_PROFILE).unwrap();
-        blocks.insert(SLED_PROFILE.into(), profile);
-    });
     for (told, named) in [
         (changed("partly_under", "{ from = 2, to = 1 }"), SLED_FLIPPER_PROTECTION),
         (changed("confirms_clear", "\"FlipperAtUpp\""), "FlipperAtUpp"),
         (without_a_stretch, "partly_under"),
-        (before_the_profile, SLED_PROFILE),
     ] {
         assert!(told.contains(named), "{named}: {told:?}");
     }

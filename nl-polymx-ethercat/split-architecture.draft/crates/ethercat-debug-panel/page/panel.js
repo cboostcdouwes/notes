@@ -1503,12 +1503,11 @@ function bindShape(shape, target) {
     const text = valueText(target);
     const said = text ? `${text[0]}${text[1] ? ` ${text[1]}` : ''}` : fresh === 'never' ? 'never read' : '—';
     if (title) say(title, `${target.name}: ${said}`);
-    if (target.kind === 'boolean') mark(shape, 'level', value === null ? 'unknown' : !value.boolean ? 'off' : isCondition(target) ? 'raised' : 'on');
-    else if (target.kind === 'axis') mark(shape, 'state', value?.axis ?? 'unknown');
-    else {
-      if (isState(target)) mark(shape, 'state', (value && meaningOf(target)) ?? 'unknown');
-      if (isText) say(shape, shape.dataset.unit === 'none' && text ? text[0] : said);
-    }
+    const drawn = messages.drawnAs(target, value, shape.dataset.unit === 'none' && text ? text[0] : said, {
+      isCondition: isCondition(target), isState: isState(target), meaning: meaningOf(target),
+    });
+    for (const by of ['level', 'state']) if (drawn[by] !== undefined) mark(shape, by, drawn[by]);
+    if (isText && drawn.text !== undefined) say(shape, drawn.text);
     const place = moves && where() !== null ? placedAt(where()) : null;
     if (place !== null && shape.getAttribute('transform') !== place) shape.setAttribute('transform', place);
   });
